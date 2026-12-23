@@ -20,6 +20,9 @@ port=$((20000 + $$ % 20000)) # the checker talks to a helper on this port; two r
 echo '{"maxHeap": "-Xmx1G"}' >"$out/tlc.json" # quint's own default is 8 GB, too much for a small machine
 
 # quint runs the checker it downloads without checking it, so fetch and check it here first.
+# quint cannot unpack a download of its own at all: package.json gives it tar 8, because every tar 7 has open
+# security alerts. "Downloading Apalache" and then "error: error" means that the version below is not the one
+# quint wants. Remove the override once quint accepts tar 8.
 APALACHE=0.62.4 # the version quint 0.35.0 asks for; change both together
 SHA256=8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2
 dist=${QUINT_HOME:-$HOME/.quint}/apalache-dist-$APALACHE

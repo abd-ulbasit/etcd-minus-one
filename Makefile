@@ -32,7 +32,7 @@ baseline: ## real API server and etcd: compare the request list, run etcd's chec
 contract: ## rewrite contract/requests.txt on purpose
 	lab/baseline.sh write
 
-specs: ## check the model (needs Java 21 and Node 20, or newer)
+specs: ## check the model (needs Java 21 and Node 22, or newer)
 	specs/check.sh
 
 clean: ## delete downloads and run files
