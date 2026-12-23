@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 
 # A seed picks one story, the same one every time. These were picked to differ from each other and,
 # for drop, to be stories our flag can play (see "tidy" below). If the model changes, pick again.
-DROP_SEEDS=(1 7 8 11 27)
+DROP_SEEDS=(1 7 8 11 27 30)
 INTACT_SEEDS=(1 3 12)
 
 mode=${1:-compare}
@@ -21,7 +21,8 @@ mkdir "$out/new"
 
 # tidy RAW MODULE SEED: quint's trace as plain JSON, one state per line, without the date.
 # It refuses a "drop" story that our flag cannot play: minus hides one change from every watch for
-# as long as it runs, so the story must drop once and never send that change.
+# as long as it runs. So the story must drop one change and never send it. Dropping that same change
+# again after a reconnect is what the flag does, so that is allowed.
 tidy() {
   node - "$@" <<'JS'
 const [file, main, seed] = process.argv.slice(2);
@@ -48,9 +49,9 @@ const states = JSON.parse(require('fs').readFileSync(file, 'utf8')).states.map((
 if (main === 'drop') {
   // Which change each such step dealt with, as key@revision.
   const dealt = (action) => states.filter((s) => s.action === action).map((s) => `${s.k}@${s.sent[s.k]}`);
-  const dropped = dealt('dropChange');
+  const dropped = [...new Set(dealt('dropChange'))];
   const bad = (why) => { console.error(`drop seed ${seed}: ${why}`); process.exit(1); };
-  if (dropped.length !== 1) bad(`drops ${dropped.length} times, must drop exactly once`);
+  if (dropped.length !== 1) bad(`drops ${dropped.length} different changes, must drop exactly one`);
   if (dealt('sendChange').includes(dropped[0])) bad(`sends the dropped change ${dropped[0]}`);
 }
 const lines = states.map((s) => JSON.stringify(s)).join(',\n');
@@ -58,19 +59,36 @@ console.log(`{"main":"${main}","seed":${Number(seed)},"states":[\n${lines}\n]}`)
 JS
 }
 
-# make_story MODULE INVARIANT SEED: a story in which the model checker breaks INVARIANT.
+# make_story MODULE INVARIANT SEED: prints a story in which the model checker breaks INVARIANT.
 make_story() {
   rm -f "$out/raw.json"
   npx --no-install quint run watch.qnt --main="$1" --invariant="$2" --mbt --backend=typescript \
     --seed="$3" --max-samples=20000 --out-itf="$out/raw.json" >"$out/log" 2>&1 || true
   # Without a violation the story does not reach the case it is saved for.
   grep -q '\[violation\]' "$out/log" || { cat "$out/log" >&2; echo "$1 seed $3: $2 was not broken" >&2; exit 1; }
-  tidy "$out/raw.json" "$1" "$3" >"$out/new/$1-$3.json"
+  tidy "$out/raw.json" "$1" "$3"
 }
 
+# refused SEED REASON: a known bad "drop" story must be refused for that reason. The saved seeds
+# never reach the two refusals, so without this they could be lost unnoticed.
+refused() {
+  if make_story drop copyIsTrue "$1" >/dev/null 2>"$out/why" || ! grep -qF "$2" "$out/why"; then
+    cat "$out/why" >&2
+    echo "drop seed $1 was not refused with \"$2\". If the model changed: pick another bad seed" >&2
+    exit 1
+  fi
+}
+refused 4 "sends the dropped change"
+refused 20 "must drop exactly one"
+
 # For drop the promise itself fails. For intact it cannot, so ask for the model's interesting case.
-for seed in "${DROP_SEEDS[@]}"; do make_story drop copyIsTrue "$seed"; done
-for seed in "${INTACT_SEEDS[@]}"; do make_story intact neverAllHappened "$seed"; done
+for seed in "${DROP_SEEDS[@]}"; do make_story drop copyIsTrue "$seed" >"$out/new/drop-$seed.json"; done
+for seed in "${INTACT_SEEDS[@]}"; do make_story intact neverAllHappened "$seed" >"$out/new/intact-$seed.json"; done
+
+# A minus that hides the change from the first watch only would let it through after a reconnect.
+# Only a story that drops it a second time can show that, so at least one must be saved.
+[ "$(grep -c '"action":"dropChange"' "$out"/new/drop-*.json | grep -c ':[2-9]')" -gt 0 ] ||
+  { echo "no drop story drops its change again after a reconnect" >&2; exit 1; }
 
 if [ "$mode" = write ]; then
   mkdir -p stories

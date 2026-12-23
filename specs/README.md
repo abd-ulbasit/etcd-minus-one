@@ -54,9 +54,10 @@ specs/stories.sh write   # replace them, after the model changed on purpose
 After the first line, each line is one state: the `action` that led to it, its arguments `k` (key) and `r` (revision),
 and then the variables of `watch.qnt`. The `stories.sh` script turns Quint's trace into this plain JSON.
 
-Our flag hides one change from every watch for as long as `minus` runs. So the script refuses a `drop` story that
-drops twice, or that sends the dropped change at any time. The model allows both. A replay of these files does not
-cover those orders.
+Our flag hides one change from every watch for as long as `minus` runs. So a `drop` story may drop that one change
+again after a reconnect, and at least one saved story must. The script refuses a story that drops two different
+changes, or that sends the dropped change at any time. The model allows both. A replay of these files does not cover
+those orders.
 
 ## What a pass does not mean
 
