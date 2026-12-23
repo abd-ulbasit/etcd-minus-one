@@ -9,7 +9,7 @@ specs/check.sh
 ```
 
 That checks four things: the promise holds when nothing is broken, each planted break is caught, the model really
-reaches the interesting case, and the file has no type errors. About a minute. It needs Java 17 and Node 20 or newer.
+reaches the interesting case, and the file has no type errors. About a minute. It needs Java 21 and Node 20, or newer.
 
 ## How to read `watch.qnt`
 

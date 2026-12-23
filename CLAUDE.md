@@ -22,7 +22,7 @@ can be trusted.
 - Every package opens with a comment that says what it does, why it exists, and what would go wrong if it were wrong.
 - Comments explain why. Names explain what.
 - Errors say what was being done and with which input. No silent fallbacks.
-- `make check` runs everything a change needs, and CI runs the same command.
+- `make check` for every change. Also `make specs` when `specs/` changes, and `make baseline` when `cmd/`, `lab/` or `contract/` changes. CI runs all three.
 
 ## Changes
 

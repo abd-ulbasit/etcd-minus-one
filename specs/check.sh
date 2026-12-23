@@ -2,23 +2,36 @@
 # Check the model: the promise holds, every planted break is caught, and the interesting case is reachable.
 # Usage: specs/check.sh          all of it
 #        specs/check.sh NAME     one break, and print the shortest story that goes wrong
-# Needs: Java 17 or newer and Node 20 or newer. The first run downloads the checker (about 240 MB).
+# Needs: Java 21 or newer and Node 20 or newer. The first run downloads the checker (about 240 MB).
 set -euo pipefail
 cd "$(dirname "$0")"
 
 SPEC=watch PROMISE=copyIsTrue REACHABLE=neverAllHappened
 BREAKS=(drop overtake unsynced)
 
-java -version >/dev/null 2>&1 || { echo "Java is needed. On a Mac: export PATH=/opt/homebrew/opt/openjdk/bin:\$PATH" >&2; exit 2; }
-[ -d node_modules ] || npm ci --silent
+# The checker is compiled for Java 21. An older one fails with an error that looks like a broken model.
+java=$(java -version 2>&1 | sed -n 's/.* version "\([0-9]*\).*/\1/p') || java=
+[ "${java:-0}" -ge 21 ] || { echo "Java 21 or newer is needed. On a Mac: export PATH=/opt/homebrew/opt/openjdk/bin:\$PATH" >&2; exit 2; }
+[ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --silent
 out=$(mktemp -d)
 trap 'rm -rf "$out" _apalache-out' EXIT
 port=$((20000 + $$ % 20000)) # the checker talks to a helper on this port; two runs must not share one
+echo '{"maxHeap": "-Xmx1G"}' >"$out/tlc.json" # quint's own default is 8 GB, too much for a small machine
+
+# quint runs the checker it downloads without checking it, so fetch and check it here first.
+APALACHE=0.62.4 # the version quint 0.35.0 asks for; change both together
+SHA256=8ac8488422c30d552735bae11b92a2d014d8e02e8608702acc08f9a2d8a9abb2
+dist=${QUINT_HOME:-$HOME/.quint}/apalache-dist-$APALACHE
+if [ ! -d "$dist/apalache" ]; then
+  curl -fsSL -o "$out/apalache.tgz" "https://github.com/apalache-mc/apalache/releases/download/v$APALACHE/apalache.tgz"
+  echo "$SHA256  $out/apalache.tgz" | shasum -a 256 -c - >/dev/null
+  mkdir -p "$dist" && tar -xzf "$out/apalache.tgz" -C "$dist"
+fi
 
 # verify MODULE INVARIANT: prints "holds" or "broken"; anything else is an error in the tool or the model.
 verify() {
   JVM_ARGS=-Xmx2G npx --no-install quint verify "$SPEC.qnt" --main="$1" --invariant="$2" --backend=tlc \
-    --server-endpoint="localhost:$port" >"$out/log" 2>&1 || true
+    --tlc-config="$out/tlc.json" --server-endpoint="localhost:$port" >"$out/log" 2>&1 || true
   if grep -q '\[ok\]' "$out/log"; then echo holds
   elif grep -q '\[violation\]' "$out/log"; then echo broken
   else cat "$out/log" >&2; exit 2; fi
@@ -39,7 +52,8 @@ expect() {
 }
 
 if [ $# -gt 0 ]; then
-  [ "$(verify "$1" "$PROMISE")" = broken ] || { echo "$1: the promise holds, so there is no story"; exit 0; }
+  got=$(verify "$1" "$PROMISE") || exit 2 # a misspelled name is an error, not a pass
+  [ "$got" = broken ] || { echo "$1: the promise holds, so there is no story"; exit 0; }
   story "$1"
   exit 0
 fi

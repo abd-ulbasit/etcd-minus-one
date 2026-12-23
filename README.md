@@ -12,8 +12,7 @@ The test bed only. Nothing breaks a promise yet. You need Go, make, git, curl an
 Mac or on Linux (amd64 or arm64). The tools downloaded into `.lab/` are pinned and checked by sha256.
 
 `make specs` also installs npm packages into `specs/node_modules`, pinned by the lock file, and downloads the
-model checker into `~/.quint`. The checker's version is fixed, but its sha256 is not checked.
-`make clean` removes neither.
+model checker into `~/.quint`, checked by sha256. `make clean` removes neither.
 
 ```bash
 make check      # formatting, vet, tests, shellcheck, text rules. No cluster.

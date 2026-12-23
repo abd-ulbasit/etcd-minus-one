@@ -8,7 +8,7 @@ help: ## list the targets
 check: fmt vet test shellcheck check-text ## all the cheap checks, no cluster needed
 
 fmt: ## fail if gofmt would change a Go file
-	@out=$$(gofmt -l cmd) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
+	@out=$$(gofmt -l .) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
 
 vet: ## run go vet
 	go vet ./...
@@ -18,7 +18,7 @@ test: ## run the Go tests
 
 shellcheck: ## check the shell scripts
 	@lab/fetch.sh shellcheck
-	@source lab/env.sh && "$$SHELLCHECK" -x lab/*.sh scripts/*.sh specs/check.sh
+	@source lab/env.sh && "$$SHELLCHECK" -x $$(git ls-files --cached --others --exclude-standard "*.sh")
 
 check-text: ## look for em dashes, home paths, emails and tokens
 	scripts/check-text.sh
