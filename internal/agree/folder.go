@@ -5,9 +5,11 @@ package agree
 //	want.json  a/minus.jsonl  a/saved/  b/minus.jsonl  b/observation.jsonl
 //	b/metrics.jsonl  b/apiserver-1.log  b/apiserver-2.log
 //
-// Every file under a/ and b/ may be NAME.gz instead.
+// Every file under a/ and b/ may be NAME.gz instead. The first line of each log of the API server
+// is "run ID", which the lab script writes before it starts the server.
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
@@ -61,9 +63,12 @@ func readFolder(dir string) *files {
 		func(m record.Metrics) record.Run { return m.Run })
 	f.readSaved(filepath.Join(dir, "a", "saved"))
 	for _, name := range []string{"b/apiserver-1.log", "b/apiserver-2.log"} {
-		if err := notEmptyLog(filepath.Join(dir, name)); err != nil {
+		id, err := readServerLog(filepath.Join(dir, name))
+		if err != nil {
 			f.fail("%s: %v", name, err)
+			continue
 		}
+		f.ids = append(f.ids, from{name, id})
 	}
 	for _, id := range f.ids {
 		if f.id != "" && id.value != f.id {
@@ -197,16 +202,30 @@ func openPlainOrZipped(path string) (io.ReadCloser, error) {
 	}{unzipped, file}, nil
 }
 
-// notEmptyLog reads the whole log, so that a cut off .gz is found too.
-func notEmptyLog(path string) error {
+// maxFirstLine is the most that is held of a log of the API server. Its lines can be very long.
+const maxFirstLine = 256
+
+// readServerLog returns the run ID on the first line of a log of the API server. It reads the
+// rest too and throws it away, so that a cut off .gz is found.
+func readServerLog(path string) (string, error) {
 	log, err := openPlainOrZipped(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer log.Close()
-	n, err := io.Copy(io.Discard, log)
-	if err == nil && n == 0 {
-		return errors.New("the file is empty")
+	input := bufio.NewReaderSize(log, maxFirstLine)
+	// ReadSlice stops with ErrBufferFull instead of growing to hold a long line.
+	line, err := input.ReadSlice('\n')
+	switch {
+	case err == io.EOF && len(line) == 0:
+		return "", errors.New("the file is empty")
+	case err != nil && err != io.EOF && !errors.Is(err, bufio.ErrBufferFull):
+		return "", err
 	}
-	return err
+	id, found := strings.CutPrefix(strings.TrimSuffix(string(line), "\n"), "run ")
+	if !found || id == "" || errors.Is(err, bufio.ErrBufferFull) {
+		return "", fmt.Errorf("the first line is not \"run ID\" of at most %d bytes", maxFirstLine)
+	}
+	_, err = io.Copy(io.Discard, input)
+	return id, err
 }

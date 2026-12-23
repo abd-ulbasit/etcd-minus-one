@@ -71,3 +71,23 @@ func FuzzDamagedFolder(f *testing.F) {
 		}
 	})
 }
+
+// A log of the API server is accepted only when it begins with "run ", an ID and the end of a line.
+func FuzzFirstLine(f *testing.F) {
+	for _, seed := range []string{"run id1\nI1223 ...\n", "run id1", "run \n", "run\n", "text\nrun id1\n",
+		"run " + strings.Repeat("1", maxFirstLine) + "\n", ``} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		path := filepath.Join(t.TempDir(), "apiserver.log")
+		check(t, os.WriteFile(path, []byte(text), 0o600))
+		id, err := readServerLog(path)
+		if err != nil {
+			return
+		}
+		first, _, _ := strings.Cut(text, "\n")
+		if id == "" || first != "run "+id || len(first) > maxFirstLine {
+			t.Errorf("accepted %q with ID %q", text, id)
+		}
+	})
+}

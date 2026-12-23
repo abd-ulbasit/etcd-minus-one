@@ -37,14 +37,15 @@ var base = time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC)
 func at(s float64) int64 { return base.UnixMicro() + int64(s*1e6) }
 
 type folder struct {
-	want          string
-	logA, logB    record.Log
-	observation   record.Observation
-	metrics       record.Metrics
-	log1, log2    string
-	savedRun      storejudge.Run
-	events        func([]model.WatchEvent) []model.WatchEvent // what the watch of run A got
-	restartSecond float64
+	want           string
+	logA, logB     record.Log
+	observation    record.Observation
+	metrics        record.Metrics
+	first1, first2 string // the first line of each log of the API server, apart from the klog lines
+	log1, log2     string
+	savedRun       storejudge.Run
+	events         func([]model.WatchEvent) []model.WatchEvent // what the watch of run A got
+	restartSecond  float64
 }
 
 // good is a run of the variant in which everything is as it must be.
@@ -55,6 +56,7 @@ func good(variant fired.Variant, id string) *folder {
 	if variant == fired.Break {
 		f.events = func(e []model.WatchEvent) []model.WatchEvent { return slices.Delete(e, 2, 3) }
 	}
+	f.first1, f.first2 = "run "+id+"\n", "run "+id+"\n"
 	f.logA, f.logB = minusLog(variant, id, record.PartA), minusLog(variant, id, record.PartB)
 	f.observation = observation(variant, id, f.restartSecond)
 	f.metrics, f.log1 = signals(variant, id, f.restartSecond)
@@ -233,8 +235,8 @@ func (f *folder) write(t testing.TB) string {
 	}
 	text := func(name, content string) { check(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600)) }
 	text("want.json", f.want)
-	text("b/apiserver-1.log", f.log1)
-	text("b/apiserver-2.log", f.log2)
+	text("b/apiserver-1.log", f.first1+f.log1)
+	text("b/apiserver-2.log", f.first2+f.log2)
 	writeRecord(t, dir, "a/minus.jsonl", record.MinusFile, f.logA.Run, f.logA.Lines)
 	writeRecord(t, dir, "b/minus.jsonl", record.MinusFile, f.logB.Run, f.logB.Lines)
 	writeRecord(t, dir, "b/observation.jsonl", record.ObservationFile, f.observation.Run, f.observation.Lines)

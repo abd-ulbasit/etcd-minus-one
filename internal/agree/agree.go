@@ -5,10 +5,6 @@
 // to one run, asks each judge, and holds the answers against what the variant must be. If it
 // were wrong, a run with nothing in it, a mix of two runs, or one run counted twice could fill
 // a row of the table.
-//
-// One gap is known: the two logs of the API server carry no run ID. Their times are held against
-// the restart, but the logs of two runs that restarted within about the length of a restart of
-// each other could be swapped.
 package agree
 
 import (
