@@ -75,24 +75,34 @@ func echo(_ any, s grpc.ServerStream) error {
 	}
 }
 
-// open builds the proxy in front of the etcd at target and starts one stream through it.
-// The timeout turns a message that never arrives into a failure.
-func open(ctx context.Context, t *testing.T, target string, log io.Writer) (func() grpc.ClientStream, context.CancelFunc) {
+// dial builds the proxy in front of the etcd at target and returns a client connected to it.
+func dial(t *testing.T, target string, log io.Writer, options ...grpc.DialOption) *grpc.ClientConn {
 	t.Helper()
 	proxy, err := New(target, log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := grpc.NewClient(serve(t, proxy), grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{}), grpc.MaxCallRecvMsgSize(math.MaxInt32)))
+	conn, err := grpc.NewClient(serve(t, proxy), append(options, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{}), grpc.MaxCallRecvMsgSize(math.MaxInt32)))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+var bothWays = &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}
+
+// open builds the proxy in front of the etcd at target. It returns a function that starts a new stream
+// through it each time it is called, and one that makes the client leave.
+// The timeout turns a message that never arrives into a failure.
+func open(ctx context.Context, t *testing.T, target string, log io.Writer) (func() grpc.ClientStream, context.CancelFunc) {
+	t.Helper()
+	conn := dial(t, target, log)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	t.Cleanup(cancel)
 	return func() grpc.ClientStream {
-		s, err := conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, method)
+		s, err := conn.NewStream(ctx, bothWays, method)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,19 +150,27 @@ func TestPassesBytesOnUnchangedAndLogsTheShape(t *testing.T) {
 	s := stream()
 	// Field 1000 is unknown to RangeRequest: a proxy that re-encoded the message could lose or move it.
 	roundTrip(t, s, append([]byte{0xc0, 0x3e, 0x01}, rangeRequest(t)...))
+	roundTrip(t, s, []byte{}) // a message with every field at its default has no bytes at all
 	if err := finish(t, s); err != io.EOF {
 		t.Errorf("want a clean end, got %v", err)
 	}
-	if log.String() != "KV/Range one-key\n" {
+	if log.String() != strings.Repeat("KV/Range one-key\n", 2) {
 		t.Errorf("log: %q", log.String())
 	}
 }
 
 func TestPassesHeadersTrailersAndStatusOn(t *testing.T) {
-	want, err := status.New(codes.OutOfRange, "from the store").WithDetails(&pb.ResponseHeader{Revision: 7})
+	failure, err := status.New(codes.OutOfRange, "from the store").WithDetails(&pb.ResponseHeader{Revision: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A stream can end cleanly or with an error. A clean end has no status, and the client reads EOF.
+	for name, want := range map[string]*status.Status{"a clean end": nil, "an error": failure} {
+		t.Run(name, func(t *testing.T) { passesHeadersTrailersAndStatusOn(t, want) })
+	}
+}
+
+func passesHeadersTrailersAndStatusOn(t *testing.T, want *status.Status) {
 	store := standIn(func(_ any, s grpc.ServerStream) error {
 		md, _ := metadata.FromIncomingContext(s.Context())
 		// The store answers with what it was told, so the client can see that it arrived.
@@ -169,9 +187,10 @@ func TestPassesHeadersTrailersAndStatusOn(t *testing.T) {
 	stream, _ := open(ctx, t, serve(t, store), io.Discard)
 	s := stream()
 	roundTrip(t, s, rangeRequest(t))
-	got := status.Convert(finish(t, s))
-	if !proto.Equal(got.Proto(), want.Proto()) {
-		t.Errorf("status changed on the way: %v", got.Proto())
+	if err := finish(t, s); want == nil && err != io.EOF {
+		t.Errorf("want a clean end, got %v", err)
+	} else if want != nil && !proto.Equal(status.Convert(err).Proto(), want.Proto()) {
+		t.Errorf("status changed on the way: %v", status.Convert(err).Proto())
 	}
 	header, err := s.Header()
 	if err != nil || !slices.Equal(header.Get("store-header"), []string{"c"}) {
