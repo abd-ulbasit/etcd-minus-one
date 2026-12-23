@@ -5,9 +5,11 @@ package agree
 //	want.json  a/minus.jsonl  a/saved/  b/minus.jsonl  b/observation.jsonl
 //	b/metrics.jsonl  b/apiserver-1.log  b/apiserver-2.log
 //
-// Every file under a/ and b/ may be NAME.gz instead.
+// Every file under a/ and b/ may be NAME.gz instead. The first line of each log of the API server
+// is "run ID", which the lab script writes before it starts the server. No later line is one.
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
@@ -61,9 +63,12 @@ func readFolder(dir string) *files {
 		func(m record.Metrics) record.Run { return m.Run })
 	f.readSaved(filepath.Join(dir, "a", "saved"))
 	for _, name := range []string{"b/apiserver-1.log", "b/apiserver-2.log"} {
-		if err := notEmptyLog(filepath.Join(dir, name)); err != nil {
+		id, err := readServerLog(filepath.Join(dir, name))
+		if err != nil {
 			f.fail("%s: %v", name, err)
+			continue
 		}
+		f.ids = append(f.ids, from{name, id})
 	}
 	for _, id := range f.ids {
 		if f.id != "" && id.value != f.id {
@@ -197,16 +202,59 @@ func openPlainOrZipped(path string) (io.ReadCloser, error) {
 	}{unzipped, file}, nil
 }
 
-// notEmptyLog reads the whole log, so that a cut off .gz is found too.
-func notEmptyLog(path string) error {
+// maxFirstLine is the most that is held of a log of the API server. Its lines can be very long.
+const maxFirstLine = 256
+
+// readServerLog returns the run ID on the first line of a log of the API server. It reads the
+// rest too, to find a cut off .gz, and the log of another run behind this one. That other log is
+// found only when it starts on a line of its own: after a last line without its end it is not.
+func readServerLog(path string) (string, error) {
 	log, err := openPlainOrZipped(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer log.Close()
-	n, err := io.Copy(io.Discard, log)
-	if err == nil && n == 0 {
-		return errors.New("the file is empty")
+	input := bufio.NewReaderSize(log, maxFirstLine)
+	// ReadSlice stops with ErrBufferFull instead of growing to hold a long line.
+	line, err := input.ReadSlice('\n')
+	switch {
+	case err == io.EOF && len(line) == 0:
+		return "", errors.New("the file is empty")
+	case err != nil && err != io.EOF && !errors.Is(err, bufio.ErrBufferFull):
+		return "", err
 	}
-	return err
+	// Without its end the line may be too long, or the writing stopped in the middle of the ID.
+	text, whole := strings.CutSuffix(string(line), "\n")
+	id, found := strings.CutPrefix(text, "run ")
+	if !whole || !found || id == "" {
+		return "", fmt.Errorf("the first line is not \"run ID\" of at most %d bytes", maxFirstLine)
+	}
+	return id, refuseLaterRunLine(input)
+}
+
+// refuseLaterRunLine reads a log from its second line to its end. A line "run WORD" there is
+// the start of another log, so the file would count the signals of two runs for one.
+func refuseLaterRunLine(input *bufio.Reader) error {
+	number, atStart := 2, true
+	for {
+		piece, err := input.ReadSlice('\n')
+		full := errors.Is(err, bufio.ErrBufferFull)
+		if err != nil && err != io.EOF && !full {
+			return err
+		}
+		// A line that does not fit is too long to be an ID line, and so is each piece of it.
+		if atStart && !full {
+			text := strings.TrimSuffix(string(piece), "\n")
+			if word, found := strings.CutPrefix(text, "run "); found && len(strings.Fields(word)) == 1 {
+				return fmt.Errorf("line %d is %q, and only the first line may be a \"run ID\" line", number, text)
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		atStart = !full
+		if atStart {
+			number++
+		}
+	}
 }
