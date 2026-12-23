@@ -1,0 +1,15 @@
+{"main":"drop","seed":27,"states":[
+{"action":"init","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":[],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"openWatch","k":"b","r":0,"at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":[],"open":["b"],"ready":[],"sent":{"a":0,"b":0},"stream":[{"tag":"Created","value":"b"}]},
+{"action":"reconnect","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":["reconnect"],"log":[],"open":["b"],"ready":["b"],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"b","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":["reconnect"],"log":["b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"a","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":["reconnect"],"log":["b","a"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"b","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":["reconnect"],"log":["b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"reconnect","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":["reconnect"],"log":["b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"sendChange","k":"b","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":["reconnect"],"log":["b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":1},"stream":[{"tag":"Change","value":{"key":"b","revision":1}}]},
+{"action":"receive","at":{"a":0,"b":1},"copy":{"a":0,"b":1},"happened":["change","reconnect"],"log":["b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":1},"stream":[]},
+{"action":"reconnect","at":{"a":0,"b":1},"copy":{"a":0,"b":1},"happened":["change","reconnect"],"log":["b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":1},"stream":[]},
+{"action":"dropChange","k":"b","at":{"a":0,"b":1},"copy":{"a":0,"b":1},"happened":["change","reconnect"],"log":["b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":3},"stream":[]},
+{"action":"sendProgress","at":{"a":0,"b":1},"copy":{"a":0,"b":1},"happened":["change","reconnect"],"log":["b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":3},"stream":[{"tag":"Progress","value":3}]},
+{"action":"receive","at":{"a":0,"b":3},"copy":{"a":0,"b":1},"happened":["change","progress","reconnect"],"log":["b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":3},"stream":[]}
+]}
