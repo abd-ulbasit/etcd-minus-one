@@ -3,7 +3,7 @@ module github.com/abd-ulbasit/etcd-minus-one
 go 1.26.2
 
 require (
-	github.com/anishathalye/porcupine v1.1.0
+	github.com/anishathalye/porcupine v1.3.1
 	go.etcd.io/etcd/api/v3 v3.7.5
 	go.etcd.io/etcd/client/v3 v3.7.5
 	go.etcd.io/etcd/tests/v3 v3.7.5
