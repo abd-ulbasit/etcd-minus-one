@@ -29,13 +29,15 @@ func TestDefaultScheduleIsTheOneOfTheDesign(t *testing.T) {
 // wholeRun plays one good run and reads both files back.
 func wholeRun(t *testing.T) (*cluster, record.Observation, record.Metrics) {
 	t.Helper()
-	return play(t, short)
+	// Read so often that /metrics would be read during the restart too.
+	return play(t, short, 10*time.Millisecond)
 }
 
-func play(t *testing.T, s Schedule) (*cluster, record.Observation, record.Metrics) {
+// play is wholeRun with its own schedule and its own time between two reads of /metrics.
+func play(t *testing.T, s Schedule, every time.Duration) (*cluster, record.Observation, record.Metrics) {
 	t.Helper()
 	c := newCluster(t)
-	c.every = 10 * time.Millisecond // so that /metrics would be read during the restart too
+	c.every = every
 	if err := c.Run(context.Background(), s, c.restartCommand()); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +193,7 @@ func TestARunReadsCloselyAndForTheWholeTime(t *testing.T) {
 	s := short
 	s.Sparse = time.Hour
 	s.Quiet, s.Dense, s.Wait, s.After = time.Second, time.Second, time.Second, time.Second
-	_, o, _ := play(t, s)
+	_, o, _ := play(t, s, 10*time.Millisecond)
 	if before, between, after := roundsOf(t, o); before < 2 || between < 2 || after < 2 {
 		t.Errorf("rounds: %d before the delete, %d before the restart, %d after it", before, between, after)
 	}
@@ -214,7 +216,7 @@ func TestARunReadsCloselyAndForTheWholeTime(t *testing.T) {
 func TestARunGoesOverToSparseRounds(t *testing.T) {
 	s := short
 	s.Dense, s.Wait, s.Sparse = time.Nanosecond, 2*time.Second, time.Hour
-	_, o, _ := play(t, s)
+	_, o, _ := play(t, s, 10*time.Millisecond)
 	if _, between, _ := roundsOf(t, o); between != 2 {
 		t.Errorf("%d rounds between the delete and the restart, want 2", between)
 	}
@@ -372,5 +374,15 @@ func TestTheMetricsCanBeJudged(t *testing.T) {
 	}
 	if after == 0 {
 		t.Error("metrics were not read again after the restart")
+	}
+}
+
+// The counters start at 0 again at the restart, so a run reads them once more just before it. Here
+// the reader beside the steps does not come round again, so only that reading can follow the delete.
+func TestTheMetricsAreReadOnceMoreBeforeTheRestart(t *testing.T) {
+	_, o, m := play(t, short, time.Hour)
+	restart, deleted := restartOf(t, o), o.Writes()[2]
+	if !slices.ContainsFunc(m.Lines, func(l record.Metric) bool { return l.T > deleted.End && l.T < restart.Start }) {
+		t.Error("metrics were not read between the delete and the restart")
 	}
 }
