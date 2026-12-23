@@ -4,7 +4,10 @@ package agree
 // not have, and the words that are printed. Each was a change to the code that no other test saw.
 
 import (
+	"bufio"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -240,5 +243,35 @@ func TestWhichCleanupsAreShown(t *testing.T) {
 	times, words := shown(11)
 	if !slices.Equal(times, []int64{0, 1, 2, 3, 4, 5, 7, 8, 9, 10}) || !strings.Contains(words, "and 1 more not") {
 		t.Errorf("got %v\n%s", times, words)
+	}
+}
+
+// The second log is read even when the first cannot be. Only this reading looks at the first line.
+func TestBothLogsOfTheServerAreLookedAt(t *testing.T) {
+	t.Parallel()
+	f := good(fired.Break, "id1")
+	f.first2 = "text\n"
+	dir := f.write(t)
+	check(t, os.Remove(filepath.Join(dir, "b", "apiserver-1.log")))
+	refused(t, dir, "apiserver-2.log: the first line is not")
+}
+
+var errDisk = errors.New("the disk is gone")
+
+// brokenDisk fails every read. A reader that does not give up on that would ask for ever.
+type brokenDisk struct{ reads int }
+
+func (d *brokenDisk) Read([]byte) (int, error) {
+	if d.reads++; d.reads > 100 {
+		panic("a read error was not returned")
+	}
+	return 0, errDisk
+}
+
+// Not t.Parallel, so that it runs before the tests with cut off files: a reading that never gives
+// up would hang in those, and this one ends the test run instead.
+func TestReadErrorEndsTheReading(t *testing.T) {
+	if err := refuseLaterRunLine(bufio.NewReader(&brokenDisk{})); !errors.Is(err, errDisk) {
+		t.Errorf("got %v", err)
 	}
 }
