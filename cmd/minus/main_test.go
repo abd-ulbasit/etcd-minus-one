@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+
 	"github.com/abd-ulbasit/etcd-minus-one/internal/minus"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
@@ -38,6 +40,38 @@ func TestWritesNoEndLineWhenServingFails(t *testing.T) {
 	}
 	if _, err := record.ReadLog(o.log); err == nil || !strings.Contains(err.Error(), "no end line") {
 		t.Errorf("want the log refused for its missing end line, got %v", err)
+	}
+}
+
+// filling is a file that takes writes until it is full.
+type filling struct{ full bool }
+
+func (f *filling) Write(p []byte) (int, error) {
+	if f.full {
+		return 0, io.ErrShortWrite
+	}
+	return len(p), nil
+}
+
+// minus must not end as if all were well when the end line is not in the log.
+func TestSaysWhenTheEndLineCannotBeWritten(t *testing.T) {
+	file := &filling{}
+	run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Setting: &record.Setting{}}
+	messages, err := record.NewWriter(file, record.MinusFile, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	file.full = true
+	err = serve(stopped, options{log: "minus.jsonl"}, grpc.NewServer(), listener, messages)
+	if err == nil || !strings.Contains(err.Error(), "finishing the message log minus.jsonl") {
+		t.Errorf("want the failure to write the end line, got %v", err)
 	}
 }
 

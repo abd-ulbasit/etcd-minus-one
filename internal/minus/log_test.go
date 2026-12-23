@@ -160,6 +160,19 @@ func TestCutsOnlyTheChangeAndOnlyOnAWatch(t *testing.T) {
 	}
 }
 
+// The flag looks at every answer of a watch, however many came before.
+func TestHidesAChangeAfterManyAnswers(t *testing.T) {
+	var sent [][]byte
+	for range 2 * queued {
+		sent = append(sent, response(t, later))
+	}
+	p := start(t, answers(t, nil, append(sent, response(t, gone))...), 0)
+	got, end := receive(call(context.Background(), t, p.addr, rawWatch, nil))
+	if end != io.EOF || len(got) != len(sent) {
+		t.Errorf("got %d answers and %v, want %d and a clean end", len(got), end, len(sent))
+	}
+}
+
 // The end of a stream is behind the held message too: the change is late, not lost.
 func TestAHeldChangeStillArrivesWhenEtcdEndsTheStream(t *testing.T) {
 	sent := [][]byte{response(t, gone), response(t, later)}
@@ -220,26 +233,34 @@ func checkHeldNeverLeft(t *testing.T, log record.Log) {
 	}
 }
 
-// Both end the program, so each runs in a program of its own.
+// Each of these ends the program, so each runs in a program of its own.
 func TestStopsRatherThanLeaveAHole(t *testing.T) {
 	fragment, err := proto.Marshal(&pb.WatchResponse{Fragment: true})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One held change, and one answer more than may wait behind it.
+	crowd := [][]byte{response(t, gone)}
+	for range queued + 1 {
+		crowd = append(crowd, response(t, later))
+	}
 	cases := map[string]struct {
-		late   time.Duration
-		answer []byte
-		says   string
+		late    time.Duration
+		answers [][]byte
+		says    string
 	}{
-		"a response the flag cannot judge": {0, fragment, "it is a fragment"},
-		"a response the log cannot read":   {-1, []byte{0xff}, "reading a watch response for the message log"},
+		"a response the flag cannot judge": {0, [][]byte{fragment}, "it is a fragment"},
+		"a response the log cannot read":   {-1, [][]byte{{0xff}}, "reading a watch response for the message log"},
 		// A key that is not UTF-8 would be changed by JSON, so the writer refuses the line.
-		"a line that cannot be written": {-1, response(t, change(mvccpb.Event_PUT, "\xff", 1)), "writing the message log"},
+		"a line that cannot be written": {-1,
+			[][]byte{response(t, change(mvccpb.Event_PUT, "\xff", 1))}, "writing the message log"},
+		// Reading would stop, and later answers would get a t_in from after the release.
+		"more waiting behind a held change than fit": {time.Hour, crowd, "no room"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			if os.Getenv("MINUS_HOLE") != "" {
-				p := start(t, answers(t, nil, c.answer), c.late)
+				p := start(t, answers(t, nil, c.answers...), c.late)
 				receive(call(context.Background(), t, p.addr, rawWatch, nil))
 				return
 			}

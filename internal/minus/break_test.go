@@ -168,12 +168,35 @@ func TestHidesTheChangeAlsoAfterAReconnect(t *testing.T) {
 	}
 }
 
+// No clock decides here: the change is held for an hour, so whatever arrives did not wait for it.
+func TestOtherStreamsGoOnWhileAChangeIsHeld(t *testing.T) {
+	etcd := fakeetcd.Start(t)
+	p := start(t, etcd.Addr(), time.Hour)
+	held, _ := watch(t, p.addr, ghost)
+	other, _ := watch(t, p.addr, keep)
+	story(etcd)
+	etcd.Send(ghost)
+	next(t, held, "PUT "+ghost)
+	etcd.Send(ghost) // the delete, which is held
+	etcd.Send(keep)
+	next(t, other, "PUT "+keep)
+	// The first may have passed before minus began to wait. These come well after it did.
+	for range 3 {
+		etcd.Write("PUT", keep)
+		etcd.Send(keep)
+		next(t, other, "PUT "+keep)
+	}
+	if len(held) != 0 {
+		t.Errorf("the held change did not wait: %q", <-held)
+	}
+}
+
+// Every time here is a lower bound or an order, so a machine that pauses cannot fail it.
 func TestTwinDeliversEverythingLateAndInOrder(t *testing.T) {
 	const late = time.Second
 	etcd := fakeetcd.Start(t)
 	p := start(t, etcd.Addr(), late)
 	held, _ := watch(t, p.addr, ghost)
-	other, _ := watch(t, p.addr, keep)
 	story(etcd)
 	etcd.Send(ghost)
 	next(t, held, "PUT "+ghost)
@@ -181,11 +204,6 @@ func TestTwinDeliversEverythingLateAndInOrder(t *testing.T) {
 	etcd.Send(ghost) // the delete, which is held
 	etcd.Write("PUT", ghost)
 	etcd.Send(ghost) // and one behind it
-	etcd.Send(keep)
-	next(t, other, "PUT "+keep)
-	if len(held) != 0 || time.Since(sent) >= late {
-		t.Errorf("another stream waited for the held one, or the held one did not wait: %v", time.Since(sent))
-	}
 	next(t, held, "DELETE "+ghost)
 	if waited := time.Since(sent); waited < late {
 		t.Errorf("the change arrived after %v, want %v or more", waited, late)
@@ -208,9 +226,8 @@ func TestTwinDeliversEverythingLateAndInOrder(t *testing.T) {
 				t.Errorf("the log says the held change left after %v", waited)
 			}
 		} else if m.Stream == held1.Stream && m.Pos > held1.Pos {
-			// It arrived while the change was held, and left after it.
 			behind++
-			if m.TIn >= held1.TOut || m.TOut < held1.TOut {
+			if m.TOut < held1.TOut {
 				t.Errorf("behind the held change %+v: %+v", held1, m)
 			}
 		}

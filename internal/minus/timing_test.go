@@ -3,12 +3,15 @@ package minus
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
@@ -123,7 +126,7 @@ func (c *slowClient) SendMsg(any) error {
 	return nil
 }
 
-// did_it_fire will read the delay of the twin from t_in and t_out. Planned times must not stand in.
+// internal/fired reads the delay of the twin from t_in and t_out. Planned times must not stand in.
 func TestLogsWhenAMessageReallyCameAndLeft(t *testing.T) {
 	p, finished := bare(t)
 	client := &slowClient{}
@@ -141,17 +144,63 @@ func TestLogsWhenAMessageReallyCameAndLeft(t *testing.T) {
 	}
 }
 
-type acceptingEtcd struct{ grpc.ClientStream }
+// quietClient has no request to send, and takes whatever the end of a stream sets on it.
+type quietClient struct{ grpc.ServerStream }
 
-func (acceptingEtcd) SendMsg(any) error { return nil }
+func (quietClient) Context() context.Context    { return context.Background() }
+func (quietClient) RecvMsg(any) error           { return io.EOF }
+func (quietClient) SetHeader(metadata.MD) error { return nil }
+func (quietClient) SetTrailer(metadata.MD)      {}
 
 func TestSendsAndLogsNoRequestOnceTheStreamIsOver(t *testing.T) {
 	p, finished := bare(t)
-	s := &stream{proxy: p, etcd: acceptingEtcd{}, over: true}
+	over := serve(t, standIn(func(any, grpc.ServerStream) error { return nil }))
+	conn, err := grpc.NewClient(over, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	p.etcd = conn
+	s := &stream{proxy: p, method: method, client: quietClient{}}
+	if err := p.relay(s); err != nil {
+		t.Fatal(err)
+	}
+	// A request that was still on its way when the stream ended.
 	if s.sendRequest(p.messages.received(1, requestSide, 1, time.Now(), []byte("a"))) {
 		t.Error("the request was sent")
 	}
 	if lines := finished().Lines; len(lines) != 0 {
 		t.Errorf("lines after the close line: %+v", lines)
+	}
+}
+
+// numberedEtcd answers left times and then ends.
+type numberedEtcd struct {
+	grpc.ClientStream
+	left int
+}
+
+func (*numberedEtcd) Header() (metadata.MD, error) { return nil, nil }
+func (e *numberedEtcd) RecvMsg(any) error {
+	if e.left--; e.left < 0 {
+		return io.EOF
+	}
+	return nil
+}
+
+// A full queue with nothing held is a slow client. etcd waits for it, and minus goes on.
+func TestWaitsForASlowClientWhenNothingIsHeld(t *testing.T) {
+	p, _ := bare(t)
+	const sent = 20
+	queue := make(chan message, 1)
+	go (&stream{proxy: p, etcd: &numberedEtcd{left: sent}}).answersFromEtcd(queue)
+	got := 0
+	for range queue {
+		got++
+		time.Sleep(time.Millisecond) // slower than the reading, so the queue is full
+	}
+	if got != sent {
+		t.Errorf("%d answers came through, want %d", got, sent)
 	}
 }

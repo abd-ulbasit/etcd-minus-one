@@ -18,7 +18,7 @@ import (
 const watchMethod = "/etcdserverpb.Watch/Watch"
 
 // queued is how many answers of one stream may wait to be sent. Behind a held message etcd is still
-// read; only past this many does etcd have to wait, as it would for any slow client.
+// read. If more than this pile up there, minus stops: see enqueue.
 const queued = 1024
 
 // stream is one call on its way through.
@@ -105,6 +105,7 @@ func (s *stream) sendRequest(m message) bool {
 // answersFromEtcd reads etcd's answers, decides about each and queues it. It never waits for a held one.
 func (s *stream) answersFromEtcd(queue chan<- message) {
 	defer close(queue)
+	var heldUntil time.Time // when the last of the held answers is due
 	for pos := 1; ; pos++ {
 		var response []byte
 		err := s.etcd.RecvMsg(&response)
@@ -122,7 +123,25 @@ func (s *stream) answersFromEtcd(queue chan<- message) {
 			s.ended = err
 			return
 		}
-		queue <- s.decide(pos, response)
+		m := s.decide(pos, response)
+		if m.at.After(heldUntil) {
+			heldUntil = m.at
+		}
+		s.enqueue(queue, m, heldUntil)
+	}
+}
+
+// enqueue queues an answer. With no room, a slow client makes etcd wait, as it would without minus.
+// But if minus itself is holding, waiting would give later answers a t_in from after the release, and
+// the log would blame etcd for a delay that minus made. That run is worth nothing.
+func (s *stream) enqueue(queue chan<- message, m message, heldUntil time.Time) {
+	select {
+	case queue <- m:
+	default:
+		if time.Now().Before(heldUntil) {
+			log.Fatalf("stream %d: no room for more than %d answers behind a held one", s.id, cap(queue))
+		}
+		queue <- m
 	}
 }
 
