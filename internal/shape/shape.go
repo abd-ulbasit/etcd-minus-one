@@ -1,4 +1,10 @@
-package main
+// Package shape describes an etcd request in one line that says its kind and the features it uses,
+// never a key or a stored value.
+//
+// It exists so that we can commit the list of requests Kubernetes makes and compare later runs with it.
+// If it mislabelled a request the list would promise the wrong thing, and if it let a key or a value
+// through, what Kubernetes stores would end up in files.
+package shape
 
 import (
 	"bytes"
@@ -8,10 +14,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// shape describes a request by the features it uses. It leaves out every key, value, number and ID:
+// Of describes a request by the features it uses. It leaves out every key, value, number and ID:
 // those change from run to run, and values are what Kubernetes stores.
 // A request we do not know is named as such, so that it shows up as a difference in the list.
-func shape(method string, data []byte) string {
+func Of(method string, data []byte) string {
 	name := strings.TrimPrefix(method, "/etcdserverpb.")
 	var request proto.Message
 	switch name {
