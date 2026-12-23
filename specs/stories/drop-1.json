@@ -1,0 +1,17 @@
+{"main":"drop","seed":1,"states":[
+{"action":"init","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":[],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"b","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["b"],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"b","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["b","b"],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"a","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["b","b","a"],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"b","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["b","b","a","b"],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"openWatch","k":"b","r":4,"at":{"a":0,"b":4},"copy":{"a":0,"b":4},"happened":[],"log":["b","b","a","b"],"open":["b"],"ready":[],"sent":{"a":0,"b":4},"stream":[{"tag":"Created","value":"b"}]},
+{"action":"sendProgress","at":{"a":0,"b":4},"copy":{"a":0,"b":4},"happened":[],"log":["b","b","a","b"],"open":["b"],"ready":[],"sent":{"a":0,"b":4},"stream":[{"tag":"Created","value":"b"},{"tag":"Progress","value":4}]},
+{"action":"receive","at":{"a":0,"b":4},"copy":{"a":0,"b":4},"happened":[],"log":["b","b","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":4},"stream":[{"tag":"Progress","value":4}]},
+{"action":"openWatch","k":"a","r":2,"at":{"a":2,"b":4},"copy":{"a":0,"b":4},"happened":[],"log":["b","b","a","b"],"open":["a","b"],"ready":["b"],"sent":{"a":2,"b":4},"stream":[{"tag":"Progress","value":4},{"tag":"Created","value":"a"}]},
+{"action":"receive","at":{"a":2,"b":4},"copy":{"a":0,"b":4},"happened":[],"log":["b","b","a","b"],"open":["a","b"],"ready":["b"],"sent":{"a":2,"b":4},"stream":[{"tag":"Created","value":"a"}]},
+{"action":"reconnect","at":{"a":2,"b":4},"copy":{"a":0,"b":4},"happened":["reconnect"],"log":["b","b","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":2,"b":4},"stream":[]},
+{"action":"reconnect","at":{"a":2,"b":4},"copy":{"a":0,"b":4},"happened":["reconnect"],"log":["b","b","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":2,"b":4},"stream":[]},
+{"action":"dropChange","k":"a","at":{"a":2,"b":4},"copy":{"a":0,"b":4},"happened":["reconnect"],"log":["b","b","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":3,"b":4},"stream":[]},
+{"action":"sendProgress","at":{"a":2,"b":4},"copy":{"a":0,"b":4},"happened":["reconnect"],"log":["b","b","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":3,"b":4},"stream":[{"tag":"Progress","value":4}]},
+{"action":"receive","at":{"a":4,"b":4},"copy":{"a":0,"b":4},"happened":["progress","reconnect"],"log":["b","b","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":3,"b":4},"stream":[]}
+]}
