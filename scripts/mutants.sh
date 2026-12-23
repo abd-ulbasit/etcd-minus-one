@@ -19,7 +19,7 @@ rerun_timeout=${MUTANTS_TIMEOUT:-60s}
 fuzz_time=30s
 # Without -fuzzminimizetime 1x, Go spends its time shrinking inputs and tries almost nothing. A run
 # under this many inputs did not really fuzz.
-min_execs=1000
+min_execs=10000
 # Every mutator gremlins has. Some are off by default, and a config file could turn others off.
 mutators=(arithmetic-base conditionals-boundary conditionals-negation increment-decrement
   invert-assignments invert-bitwise invert-bwassign invert-logical invert-loopctrl invert-negatives
@@ -49,10 +49,16 @@ check_allowed() {
     $6 ~ /^[ ]*$/ || $6 == "<reason>" { print "line " NR ": no reason"; bad = 1 }
     END { exit bad }
   ' "$allowed" >&2 || die "bad $allowed"
-  local file
+  local file folder
   while IFS=$'\t' read -r file _; do
     case $file in '' | '#'*) continue ;; esac
     [ -f "$root/$file" ] || die "$allowed names $file: no such file"
+    folder=${file%/*}
+    # A line for a package that is never mutated would sit there unchecked.
+    case " ${packages[*]} $* " in
+      *" ${folder#internal/} "*) ;;
+      *) die "$allowed names $file: its package is not mutated" ;;
+    esac
   done <"$allowed"
 }
 
@@ -145,7 +151,7 @@ survivors() {
     # gremlins takes what runs from the coverage profile, and Go's profile has no block for the
     # expression of a "case" or of a package constant. It never tries those, so they are tried here.
     if [ "$status" = 'not covered' ]; then
-      status=$(rerun "$name" "$file" "$line" "$column" "$type")
+      status=$(rerun "$name" "$file" "$line" "$column" "$type") || die "$name: could not try $file:$line"
       echo "$status $type at $file:$line:$column (run by this script)" >&2
       [ "$status" != 'not viable' ] || continue
     fi
@@ -202,7 +208,7 @@ compare() {
   local left=allowed
   [ "$ok" -eq 0 ] || left="not killed, see above"
   echo "$name: $((total)) mutants, $((killed)) killed, $(($(wc -l <"$tmp/$name.found"))) $left"
-  return "$ok"
+  [ "$ok" -eq 0 ] || failed=1
 }
 
 # unchanged NAME WHEN: go test fails the same way for a broken test, a full disk and a killed mutant,
@@ -214,12 +220,13 @@ unchanged() {
 }
 
 mutate() {
-  local name failed=0
+  local name
+  failed=0
   command -v jq >/dev/null || die "jq is needed to read the report"
   for name in "$@"; do
     [ -d "$root/internal/$name" ] || die "no such package: internal/$name"
   done
-  check_allowed
+  check_allowed "$@"
   gremlins=${MUTANTS_GREMLINS:-} # set only by scripts/mutants-test.sh
   if [ -z "$gremlins" ]; then
     # go checks what it downloads against the public checksum database.
@@ -230,8 +237,9 @@ mutate() {
   for name in "$@"; do
     unchanged "$name" before
     run_gremlins "$name"
+    # compare sets failed. "compare || ..." would switch set -e off inside it.
+    compare "$name"
     unchanged "$name" after
-    compare "$name" || failed=1
   done
   return "$failed"
 }
@@ -252,7 +260,10 @@ fuzz() {
 }
 
 case ${1:-all} in
-  all) mutate "${packages[@]}" && fuzz ;;
+  all)
+    mutate "${packages[@]}"
+    fuzz
+    ;;
   fuzz) fuzz ;;
   part)
     [ "${2:-0}" -ge 1 ] && [ "$2" -le "${3:-0}" ] || die "usage: mutants.sh part I N"

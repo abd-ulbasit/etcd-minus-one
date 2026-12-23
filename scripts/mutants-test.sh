@@ -74,6 +74,11 @@ allow "$(printf 'internal/gone/g.go\tCONDITIONALS_BOUNDARY\tlived\t7\tif a > b {
 expect fail 'no such file'
 allow
 
+mkdir -p "$dir/internal/r" && echo 'package r' >"$dir/internal/r/r.go"
+allow "$(printf 'internal/r/r.go\tCONDITIONALS_BOUNDARY\tlived\t7\tif a > b {\tother')"
+expect fail 'its package is not mutated'
+allow
+
 # A test that is taken away leaves a survivor.
 allow "$equivalent" && tests '1 1 1'
 expect fail 'CONDITIONALS_NEGATION.*lived'
