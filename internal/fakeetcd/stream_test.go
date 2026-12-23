@@ -57,6 +57,15 @@ func recv(t *testing.T, w pb.Watch_WatchClient) *pb.WatchResponse {
 	return m
 }
 
+func wait(t *testing.T, done <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(patience):
+		t.Fatalf("waited %v for %s", patience, what)
+	}
+}
+
 func TestProgressAndDisconnectReachEveryStream(t *testing.T) {
 	s := Start(t)
 	streams := []pb.Watch_WatchClient{open(t, s, "a"), open(t, s, "b"), open(t, s, "c")}
@@ -119,7 +128,7 @@ func TestStoppingWaitsForAHandlerThatIsFailingTheTest(t *testing.T) {
 	if err := w.Send(&pb.WatchRequest{RequestUnion: &pb.WatchRequest_CreateRequest{CreateRequest: r}}); err != nil {
 		t.Fatal(err)
 	}
-	<-h.entered
+	wait(t, h.entered, "the server to fail the test")
 	stopped := make(chan struct{})
 	go func() {
 		h.cleanup()
@@ -136,5 +145,5 @@ func TestStoppingWaitsForAHandlerThatIsFailingTheTest(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 	close(h.release)
-	<-stopped
+	wait(t, stopped, "the server to stop")
 }

@@ -9,6 +9,7 @@
 package fakeetcd
 
 import (
+	"errors"
 	"net"
 	"sync"
 	"testing"
@@ -49,7 +50,8 @@ func Start(t testing.TB) *Server {
 	go func() { done <- g.Serve(l) }()
 	t.Cleanup(func() {
 		g.Stop()
-		if err := <-done; err != nil {
+		// A short test can end before Serve has begun. Then Serve closes the listener and says this.
+		if err := <-done; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			t.Errorf("fakeetcd: serving on %s: %v", s.addr, err)
 		}
 	})

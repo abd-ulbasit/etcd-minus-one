@@ -90,6 +90,40 @@ func TestAWatchWeDoNotServeFailsTheTest(t *testing.T) {
 	}
 }
 
+// etcd's client never picks an ID, so this one speaks gRPC itself.
+func TestAWatchWithAChosenIDFailsTheTest(t *testing.T) {
+	f := &failures{TB: t}
+	w := open(t, Start(f), "a")
+	r := &pb.WatchCreateRequest{Key: []byte("a"), WatchId: 7}
+	if err := w.Send(&pb.WatchRequest{RequestUnion: &pb.WatchRequest_CreateRequest{CreateRequest: r}}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := w.Recv(); err == nil {
+		t.Errorf("got %v, want an error", m)
+	}
+	f.want(t, "chosen IDs are not served")
+}
+
+func TestCancelOfAnUnknownWatchIsNotAnswered(t *testing.T) {
+	w := open(t, Start(t), "a")
+	cancel := &pb.WatchCancelRequest{WatchId: 99}
+	if err := w.Send(&pb.WatchRequest{RequestUnion: &pb.WatchRequest_CancelRequest{CancelRequest: cancel}}); err != nil {
+		t.Fatal(err)
+	}
+	create(t, w, "a") // an answer to the cancel would come before this one
+}
+
+// Disconnect can cut a stream while a request is on its way. A watch added then would never be sent
+// anything, and an answer would come after the end.
+func TestARequestOnACutStreamIsDropped(t *testing.T) {
+	st := &stream{grpc: broken{}, watches: map[int64]*watch{}} // not among the streams of the server
+	r := &pb.WatchCreateRequest{Key: []byte("a")}
+	err := Start(t).handle(st, &pb.WatchRequest{RequestUnion: &pb.WatchRequest_CreateRequest{CreateRequest: r}})
+	if err != nil || len(st.watches) != 0 {
+		t.Errorf("got %v and %d watches, want nothing done", err, len(st.watches))
+	}
+}
+
 func TestRangeRefusesAnEmptyKey(t *testing.T) {
 	c, ctx := connect(t, Start(t))
 	if r, err := c.Get(ctx, ""); !errors.Is(err, rpctypes.ErrEmptyKey) {
