@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.etcd.io/etcd/tests/v3/robustness/model"
 )
 
 var testRun = Run{ID: "0123abcd", Part: "A", Commit: "unknown"}
@@ -131,6 +133,38 @@ func TestJudgeSavedRefusesAnotherName(t *testing.T) {
 	}
 }
 
+// readBack is given more than the folder holds, in ways that leave the verdict as it was.
+func TestReadBackWantsEverything(t *testing.T) {
+	pass := Result{Passed, Passed, Passed, Passed, "pass"}
+	dir, _ := saved(t, func(*run) {})
+	for name, more := range map[string]func(*run){
+		"one operation": func(r *run) {
+			later := r.writer.KeyValue[5]
+			later.Call, later.Return = 20, 21
+			r.writer.KeyValue = append(r.writer.KeyValue, later)
+		},
+		"one stored request": func(r *run) { // a transaction that does nothing
+			r.stored = append(r.stored, model.EtcdRequest{Type: model.Txn, Txn: &model.TxnRequest{}})
+		},
+		"one watch response": func(r *run) {
+			again := model.WatchResponse{Revision: 5, IsProgressNotify: true}
+			r.watcher.Watch[0].Responses = append(r.watcher.Watch[0].Responses, again)
+		},
+	} {
+		r := history()
+		if err := readBack(dir, r.reports(), r.stored, pass); err != nil {
+			t.Fatalf("the folder as saved: %v", err)
+		}
+		more(r)
+		if got, err := Judge(r.reports(), r.stored); err != nil || got != pass {
+			t.Fatalf("%s more: want the verdict unchanged, got %+v, %v", name, got, err)
+		}
+		if err := readBack(dir, r.reports(), r.stored, pass); err == nil || !strings.Contains(err.Error(), "differs") {
+			t.Errorf("%s more: want an error that the folder differs, got %v", name, err)
+		}
+	}
+}
+
 // etcd's writer keeps one folder per client ID, so the second report with an ID replaces the first. The
 // verdict stays the same, and only comparing what was read back shows that something is gone.
 func TestSaveRefusesAFolderThatLostSomething(t *testing.T) {
@@ -140,14 +174,23 @@ func TestSaveRefusesAFolderThatLostSomething(t *testing.T) {
 	if got, err := Judge(twice, r.stored); err != nil || got != pass {
 		t.Fatalf("want a pass before saving, got %+v, %v", got, err)
 	}
-	err := Save(filepath.Join(t.TempDir(), "out"), testRun, twice, r.stored, pass)
+	dir := filepath.Join(t.TempDir(), "out")
+	err := Save(dir, testRun, twice, r.stored, pass)
 	if err == nil || !strings.Contains(err.Error(), "read back") {
 		t.Fatalf("want an error that the folder reads back differently, got %v", err)
+	}
+	if got, err := JudgeSaved(dir); err == nil {
+		t.Errorf("a folder that Save refused must not be judged, got %+v", got)
 	}
 }
 
 // FuzzLoadAndJudge: whatever is in a folder, loading and judging it must not panic, and a folder that is
-// accepted can be saved and loaded again.
+// accepted can be saved and loaded again. To fuzz it:
+//
+//	go test ./internal/storejudge -run '^$' -fuzz FuzzLoadAndJudge -fuzztime 150s -fuzzminimizetime 1x
+//
+// Without -fuzzminimizetime 1x Go spends the time shrinking inputs and tries very few, so report the
+// number of execs, not the seconds.
 func FuzzLoadAndJudge(f *testing.F) {
 	files := []string{"result.json", "requests.jsonl", "clients/client-1/operations.json", "clients/client-2/watch.json"}
 	for _, damage := range []func(*run){func(*run) {}, drop(2), splitTxn} {

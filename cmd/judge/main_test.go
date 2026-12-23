@@ -50,7 +50,8 @@ func TestCommitSaysWhenItIsNotKnownOrNotClean(t *testing.T) {
 }
 
 // fake is a history written by hand in the shape of the real traffic: keep and ghost are created (revisions
-// 2 and 3), ghost is deleted (4), keep is updated (5), and a watch sees it all and then a progress message.
+// 2 and 3), ghost is deleted (4), keep is updated (5) and ghost is read as it was at revision 2. A watch sees
+// every change and then a progress message.
 type fake struct {
 	reports []report.ClientReport
 	stored  []model.EtcdRequest
@@ -70,12 +71,13 @@ func history() *fake {
 	h.AppendPut(ghost, "v1", 5, 6, &clientv3.PutResponse{Header: header(3)}, nil)
 	h.AppendDelete(ghost, 7, 8, &clientv3.DeleteResponse{Header: header(4), Deleted: 1}, nil)
 	h.AppendPut(keep, "v2", 9, 10, &clientv3.PutResponse{Header: header(5)}, nil)
+	h.AppendRange(ghost, "", 2, 0, false, 11, 12, &clientv3.GetResponse{Header: header(5)}, nil)
 	f := &fake{}
 	writer := report.ClientReport{ClientID: 1, KeyValue: h.History.Operations()}
-	for _, op := range writer.KeyValue[1:] {
+	for _, op := range writer.KeyValue[1:5] {
 		f.stored = append(f.stored, op.Input.(model.EtcdRequest))
 	}
-	watch := model.WatchRequest{Key: "/registry/", WithPrefix: true, Revision: 2}
+	watch := model.WatchRequest{Key: "/registry/", WithPrefix: true, Revision: 2, WithPrevKV: true}
 	changes := model.WatchResponse{Revision: 5, Time: time.Second}
 	for _, event := range model.NewReplay(f.stored).EventsForWatch(watch) {
 		changes.Events = append(changes.Events, model.WatchEvent{PersistedEvent: event})
@@ -138,6 +140,7 @@ func TestRunRefusesTrafficWithoutItsShape(t *testing.T) {
 	progress := func(f *fake, revision int64) {
 		(*f.responses())[1] = model.WatchResponse{Revision: revision, IsProgressNotify: true}
 	}
+	request := func(f *fake) *model.WatchRequest { return &f.reports[1].Watch[0].Request }
 	for name, c := range map[string]struct {
 		damage func(*fake)
 		want   string
@@ -150,12 +153,38 @@ func TestRunRefusesTrafficWithoutItsShape(t *testing.T) {
 		"one change before the delete": {func(f *fake) { f.stored = f.stored[1:] }, "before the delete"},
 		"no progress message":          {func(f *fake) { *f.responses() = (*f.responses())[:1] }, "progress"},
 		"progress from too early":      {func(f *fake) { progress(f, 4) }, "progress"},
+		"no read at an older revision": {func(f *fake) { f.reports[0].KeyValue = f.reports[0].KeyValue[:5] }, "not run"},
+		"no previous values":           {func(f *fake) { request(f).WithPrevKV = false }, "previous values"},
+		"watch of keep alone":          {func(f *fake) { request(f).Key, request(f).WithPrefix = keep, false }, "every change"},
+		"watch of ghost alone":         {func(f *fake) { request(f).Key, request(f).WithPrefix = ghost, false }, "every change"},
+		"watch after the first change": {func(f *fake) { request(f).Revision = 3 }, "every change"},
+		"watch after the delete":       {func(f *fake) { request(f).Revision = 5 }, "every change"},
+		"watch from now":               {func(f *fake) { request(f).Revision = 0 }, "no fixed revision"},
 	} {
 		f := history()
 		c.damage(f)
 		if err := run(options{expect: "pass"}, f.record); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: want an error with %q, got %v", name, c.want, err)
 		}
+	}
+}
+
+// A watch that times out is closed at the same moment, so both can be seen first. Try often.
+func TestCaughtUpSaysWhyTheWatchStopped(t *testing.T) {
+	ask := func(context.Context) error { return nil }
+	closed := make(chan clientv3.WatchResponse)
+	close(closed)
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 100 {
+		err := caughtUp(over, ask, closed, 5)
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "never caught up with revision 5") {
+			t.Fatalf("time is over: got %v", err)
+		}
+	}
+	err := caughtUp(context.Background(), ask, closed, 5)
+	if err == nil || !strings.Contains(err.Error(), "closed without an error before revision 5") {
+		t.Errorf("closed by itself: got %v", err)
 	}
 }
 

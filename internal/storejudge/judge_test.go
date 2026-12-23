@@ -35,8 +35,8 @@ func (r *run) response() *model.WatchResponse { return &r.watcher.Watch[0].Respo
 
 func header(revision int64) *pb.ResponseHeader { return &pb.ResponseHeader{Revision: revision} }
 
-// history creates keep and ghost, deletes ghost and updates keep (revisions 2 to 5),
-// with a watch that saw all four changes in one answer.
+// history creates keep and ghost, deletes ghost and updates keep (revisions 2 to 5), then reads ghost as
+// it was at revision 2, when it was not there yet. It has a watch that saw all four changes in one answer.
 func history() *run {
 	h := model.NewAppendableHistory(identity.NewIDProvider())
 	h.AppendRange(keep, "", 0, 0, false, 1, 2, &clientv3.GetResponse{Header: header(1)}, nil)
@@ -44,8 +44,9 @@ func history() *run {
 	h.AppendPut(ghost, "v1", 5, 6, &clientv3.PutResponse{Header: header(3)}, nil)
 	h.AppendDelete(ghost, 7, 8, &clientv3.DeleteResponse{Header: header(4), Deleted: 1}, nil)
 	h.AppendPut(keep, "v2", 9, 10, &clientv3.PutResponse{Header: header(5)}, nil)
+	h.AppendRange(ghost, "", 2, 0, false, 11, 12, &clientv3.GetResponse{Header: header(5)}, nil)
 	r := &run{writer: report.ClientReport{ClientID: 1, KeyValue: h.History.Operations()}}
-	for _, op := range r.writer.KeyValue[1:] {
+	for _, op := range r.writer.KeyValue[1:5] {
 		r.stored = append(r.stored, op.Input.(model.EtcdRequest))
 	}
 
@@ -132,6 +133,11 @@ var cases = []struct {
 		r.watcher.Watch = append(r.watcher.Watch, model.WatchOperation{Request: r.watcher.Watch[0].Request})
 	}, unheard},
 	{"no watch at all", func(r *run) { r.watcher.Watch = nil }, unheard},
+	// Without an answered read at an older revision, etcd's serializable check looks at nothing.
+	{"no read at an older revision", func(r *run) { r.writer.KeyValue = r.writer.KeyValue[:5] }, unread},
+	{"read at an older revision failed", func(r *run) {
+		r.writer.KeyValue[5].Output = model.MaybeEtcdResponse{Error: "no answer"}
+	}, unread},
 	{"no proof of an empty store", func(r *run) { r.writer.KeyValue = r.writer.KeyValue[1:] },
 		Result{Failed, NotRun, NotRun, NotRun, "assumptions"}},
 	{"read misses a confirmed write", func(r *run) { r.writer.KeyValue = append(r.writer.KeyValue, lateRead(0, 1)) },
@@ -141,7 +147,10 @@ var cases = []struct {
 		Result{Passed, Passed, Passed, Failed, "serializable"}},
 }
 
-var unheard = Result{Passed, Passed, NotRun, Passed, "not run"}
+var (
+	unheard = Result{Passed, Passed, NotRun, Passed, "not run"}
+	unread  = Result{Passed, Passed, Passed, NotRun, "not run"}
+)
 
 func watchFailed(name string) Result { return Result{Passed, Passed, Failed, Passed, name} }
 

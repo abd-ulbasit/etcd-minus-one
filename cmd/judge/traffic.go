@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -102,23 +103,35 @@ func caughtUp(ctx context.Context, ask func(context.Context) error, responses cl
 				return fmt.Errorf("asking for progress: %w", err)
 			}
 		case response, open := <-responses:
-			if !open || response.Err() != nil {
-				return fmt.Errorf("watch ended early: %w", response.Err())
+			// The client closes the channel when ctx ends, so a closed channel may mean that time is over.
+			if !open && ctx.Err() == nil {
+				return fmt.Errorf("watch closed without an error before revision %d", last)
+			}
+			if !open {
+				return neverCaughtUp(ctx, last)
+			}
+			if err := response.Err(); err != nil {
+				return fmt.Errorf("watch ended early: %w", err)
 			}
 			if response.IsProgressNotify() && response.Header.Revision >= last {
 				return nil
 			}
 		case <-ctx.Done():
-			return fmt.Errorf("watch never caught up with revision %d: %w", last, ctx.Err())
+			return neverCaughtUp(ctx, last)
 		}
 	}
+}
+
+func neverCaughtUp(ctx context.Context, last int64) error {
+	return fmt.Errorf("watch never caught up with revision %d: %w", last, ctx.Err())
 }
 
 // checkShape refuses traffic that could not show a hidden delete of ghost. The changes are read from what
 // etcd stored, not from the watch: a change that the watch missed is for the checker to name.
 func checkShape(reports []report.ClientReport, stored []model.EtcdRequest) error {
 	before, deletes, after, last := 0, 0, 0, int64(0)
-	for _, event := range model.NewReplay(stored).Events {
+	replay := model.NewReplay(stored)
+	for _, event := range replay.Events {
 		switch {
 		case event.Key == ghost && event.Type == model.DeleteOperation:
 			deletes++
@@ -139,6 +152,25 @@ func checkShape(reports []report.ClientReport, stored []model.EtcdRequest) error
 	}
 	if progress := lastProgress(reports); progress < last {
 		return fmt.Errorf("the last progress message is at revision %d, want %d or later", progress, last)
+	}
+	return checkWatches(reports, replay)
+}
+
+// checkWatches refuses a watch that would give etcd's watch checks less to look at than there is: without
+// previous values PrevKV is skipped, and a change the watch never asked for cannot be found missing.
+func checkWatches(reports []report.ClientReport, replay *model.EtcdReplay) error {
+	for _, r := range reports {
+		for _, watch := range r.Watch {
+			asked := watch.Request
+			switch {
+			case !asked.WithPrevKV:
+				return errors.New("the watch does not ask for previous values")
+			case asked.Revision == 0: // "from now" may be after the first changes
+				return errors.New("the watch starts at no fixed revision")
+			case len(replay.EventsForWatch(asked)) != len(replay.Events):
+				return fmt.Errorf("the watch of %q from revision %d does not cover every change", asked.Key, asked.Revision)
+			}
+		}
 	}
 	return nil
 }

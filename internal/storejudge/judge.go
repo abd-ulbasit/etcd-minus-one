@@ -54,6 +54,10 @@ func Judge(reports []report.ClientReport, stored []model.EtcdRequest) (result Re
 	if checked.Watch.Status == validate.Success && !answered(reports) {
 		checked.Watch.Status = validate.Unknown
 	}
+	// The same for the serializable check: without a read at an older revision it loops over nothing.
+	if checked.Serializable.Status == validate.Success && !readOlder(reports) {
+		checked.Serializable.Status = validate.Unknown
+	}
 	return read(checked)
 }
 
@@ -77,6 +81,21 @@ func answered(reports []report.ClientReport) bool {
 		}
 	}
 	return watches > 0
+}
+
+// readOlder says whether a read that names a revision was answered. etcd checks no other read there.
+func readOlder(reports []report.ClientReport) bool {
+	for _, r := range reports {
+		for _, operation := range r.KeyValue {
+			request, asked := operation.Input.(model.EtcdRequest)
+			response, got := operation.Output.(model.MaybeEtcdResponse)
+			if asked && got && request.Type == model.Range && request.Range.Revision != 0 &&
+				response.Error == "" && !response.Persisted {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // read turns etcd's answer into ours.

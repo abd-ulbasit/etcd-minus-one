@@ -77,7 +77,11 @@ func Save(dir string, run Run, reports []report.ClientReport, stored []model.Etc
 	if err := write(dir, sum, reports, stored); err != nil {
 		return fmt.Errorf("saving to %s: %w", dir, err)
 	}
-	return readBack(dir, reports, stored, result)
+	if err := readBack(dir, reports, stored, result); err != nil {
+		// Without result.json the folder cannot be loaded, so nobody judges what is known to be wrong.
+		return errors.Join(err, os.Remove(filepath.Join(dir, resultFile)))
+	}
+	return nil
 }
 
 // readBack wants the folder to hold everything it was given and to be judged the same.
@@ -128,7 +132,8 @@ func contents(reports []report.ClientReport, stored []model.EtcdRequest) ([]byte
 	return json.Marshal(values)
 }
 
-// write puts result.json last, so that a folder left half written cannot be loaded.
+// write puts result.json last, so that a folder left half written cannot be loaded. Save removes it again
+// if the folder does not read back as it should.
 func write(dir string, sum summary, reports []report.ClientReport, stored []model.EtcdRequest) error {
 	clients, err := report.NewTestReport(zap.NewNop(), filepath.Join(dir, clientsDir), nil, nil)
 	if err != nil {
