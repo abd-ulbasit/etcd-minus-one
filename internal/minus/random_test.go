@@ -24,6 +24,10 @@ func TestRandomStreamsAreLoggedAsTheyWere(t *testing.T) {
 	}
 }
 
+// lateOrHeld stands for the did of the picked change in the twin. Which one it is depends on when
+// the message arrived, so checkPicked reads that from the log.
+const lateOrHeld = "held, or nothing once due"
+
 // expected is what one stream should get, and the did of each line.
 type expected struct {
 	sent, got [][]byte
@@ -32,7 +36,6 @@ type expected struct {
 
 func randomStream(t *testing.T, r *rand.Rand, late time.Duration) (e expected) {
 	t.Helper()
-	held := false
 	for i := range 3 + r.IntN(30) {
 		other := change(mvccpb.Event_PUT, keep, int64(10+i))
 		events := [][]*mvccpb.Event{{}, {other}, {gone}, {gone, other}}[r.IntN(4)]
@@ -46,12 +49,8 @@ func randomStream(t *testing.T, r *rand.Rand, late time.Duration) (e expected) {
 				e.got = append(e.got, response(t, other))
 			}
 			continue
-		// The first one is held. Whether a later one is depends on the time it takes.
-		case hasGone && !held:
-			held = true
-			e.did = append(e.did, record.DidHeld)
 		case hasGone:
-			e.did = append(e.did, "any")
+			e.did = append(e.did, lateOrHeld)
 		default:
 			e.did = append(e.did, record.DidNothing)
 		}
@@ -89,11 +88,11 @@ func randomStreams(t *testing.T, r *rand.Rand, late time.Duration) {
 			t.Errorf("late %v, stream %d: got %d messages and %v, want %d", late, i, len(got), end, len(all[i].got))
 		}
 	}
-	checkLines(t, p.finished(t), all[:])
+	checkLines(t, p.finished(t), all[:], late)
 }
 
 // checkLines finds each stream's expected messages by the number it sent, as streams may open in any order.
-func checkLines(t *testing.T, log record.Log, all []expected) {
+func checkLines(t *testing.T, log record.Log, all []expected, late time.Duration) {
 	t.Helper()
 	which := map[int]int{}
 	for _, m := range log.Messages() {
@@ -104,19 +103,41 @@ func checkLines(t *testing.T, log record.Log, all []expected) {
 		}
 	}
 	seen := map[int]int{}
+	var picked []record.Message
 	for _, m := range log.Messages() {
 		if m.Dir != record.DirResponse {
 			continue
 		}
 		e, i := all[which[m.Stream]], seen[m.Stream]
 		seen[m.Stream]++
-		if m.Pos != i+1 || m.HashIn != sum(e.sent[i]) || (e.did[i] != "any" && m.Did != e.did[i]) {
+		if e.did[i] == lateOrHeld {
+			picked = append(picked, m)
+		}
+		if m.Pos != i+1 || m.HashIn != sum(e.sent[i]) || (e.did[i] != lateOrHeld && m.Did != e.did[i]) {
 			t.Errorf("stream %d, line %d: %+v, want did %q", m.Stream, i+1, m, e.did[i])
 		}
 	}
 	for stream, i := range which {
 		if seen[stream] != len(all[i].sent) {
 			t.Errorf("stream %d has %d lines, want %d", stream, seen[stream], len(all[i].sent))
+		}
+	}
+	checkPicked(t, picked, late)
+}
+
+// checkPicked holds the twin to its delay, counted from the first time any stream saw the change.
+// A held one leaves no earlier than late after that. One that was not held arrived no earlier than
+// that. So the earliest one must be held, and no pause of a busy machine can break either rule.
+func checkPicked(t *testing.T, picked []record.Message, late time.Duration) {
+	t.Helper()
+	if len(picked) == 0 {
+		return
+	}
+	first := slices.MinFunc(picked, func(a, b record.Message) int { return int(a.TIn - b.TIn) }).TIn
+	due := first + late.Microseconds()
+	for _, m := range picked {
+		if held := m.Did == record.DidHeld && m.TOut >= due; !held && (m.Did != record.DidNothing || m.TIn < due) {
+			t.Errorf("first seen at %d, due at %d: %+v", first, due, m)
 		}
 	}
 }

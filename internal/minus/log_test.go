@@ -168,16 +168,25 @@ func TestAHeldChangeStillArrivesWhenEtcdEndsTheStream(t *testing.T) {
 	if !slices.EqualFunc(got, sent, bytes.Equal) || status.Code(end) != codes.OutOfRange {
 		t.Fatalf("got %x and %v", got, end)
 	}
+	log := p.finished(t)
+	if closed, ok := log.Lines[len(log.Lines)-1].(record.Close); !ok || closed.Status != "OutOfRange" {
+		t.Errorf("want the close line to say OutOfRange, got %+v", log.Lines)
+	}
 }
 
 func TestLogsWhatNeverLeftWhenTheStreamEndsFirst(t *testing.T) {
 	for name, stop := range map[string]func(*logged, context.CancelFunc){
-		"the client leaves": func(_ *logged, leave context.CancelFunc) { leave() },
-		"minus is stopped":  func(p *logged, _ context.CancelFunc) { p.server.Stop() },
+		// The close line is waited for: stopping minus must not be what ends the stream.
+		"the client leaves": func(p *logged, leave context.CancelFunc) {
+			leave()
+			p.awaitClose(t)
+		},
+		"minus is stopped": func(p *logged, _ context.CancelFunc) { p.server.Stop() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := response(t)
-			p := start(t, answers(t, nil, before, response(t, gone), response(t, later)), time.Hour)
+			tap, queued := asked(4) // all three answers are decided about
+			p := start(t, answers(t, nil, before, response(t, gone), response(t, later)), time.Hour, tap)
 			ctx, leave := context.WithCancel(context.Background())
 			defer leave()
 			s := call(ctx, t, p.addr, rawWatch, nil)
@@ -185,9 +194,8 @@ func TestLogsWhatNeverLeftWhenTheStreamEndsFirst(t *testing.T) {
 			if err := s.RecvMsg(&got); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(100 * time.Millisecond) // for the other two to reach the proxy
+			await(t, queued)
 			stop(p, leave)
-			time.Sleep(100 * time.Millisecond)
 			checkHeldNeverLeft(t, p.finished(t))
 		})
 	}
@@ -203,10 +211,10 @@ func checkHeldNeverLeft(t *testing.T, log record.Log) {
 				lines = append(lines, fmt.Sprintf("%d %q sent=%v out=%d", l.Pos, l.Did, l.TOut != 0, len(l.EventsOut)))
 			}
 		case record.Close:
-			lines = append(lines, "close")
+			lines = append(lines, "close "+l.Status)
 		}
 	}
-	want := []string{`1 "" sent=true out=0`, `2 "held" sent=false out=0`, `3 "" sent=false out=0`, "close"}
+	want := []string{`1 "" sent=true out=0`, `2 "held" sent=false out=0`, `3 "" sent=false out=0`, "close Canceled"}
 	if !slices.Equal(lines, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}

@@ -17,6 +17,8 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"google.golang.org/grpc"
+
 	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/minus"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -62,6 +64,11 @@ func run(o options) error {
 		return fmt.Errorf("listening on %s: %w", o.listen, err)
 	}
 	log.Printf("listening on %s", listener.Addr())
+	return serve(stopping, o, server, listener, config.Log)
+}
+
+// serve serves on listener until stopping is done. messages is the message log, or nil.
+func serve(stopping context.Context, o options, server *grpc.Server, listener net.Listener, messages *record.Writer) error {
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	select {
@@ -70,10 +77,10 @@ func run(o options) error {
 	case <-stopping.Done():
 	}
 	server.Stop() // returns once every stream has written its close line
-	if config.Log == nil {
+	if messages == nil {
 		return nil
 	}
-	if err := config.Log.End(); err != nil {
+	if err := messages.End(); err != nil {
 		return fmt.Errorf("finishing the message log %s: %w", o.log, err)
 	}
 	return nil

@@ -23,30 +23,35 @@ type options struct {
 // a run that did something else than its command says would end up in the table.
 func parse(args []string) (options, error) {
 	var o options
-	var late time.Duration
-	var given int // how many promise flags
+	var target *string // nil: not given
+	var late *time.Duration
 	set := flag.NewFlagSet("minus", flag.ContinueOnError)
-	set.StringVar(&o.listen, "listen", "127.0.0.1:21791", "address to serve on")
-	set.StringVar(&o.etcd, "etcd", "127.0.0.1:21790", "address of the real etcd")
-	set.StringVar(&o.requests, "requests", "requests.log", "file for one line per request")
-	set.StringVar(&o.log, "log", "", "file for the message log; needs -run and -part")
-	set.StringVar(&o.run, "run", "", "random ID of this run, for the message log")
-	set.StringVar(&o.part, "part", "", "part of the row, A or B, for the message log")
-	// Not a plain string flag: that would let the last of two win without a word.
-	set.Func("skip-change", "hide one change from everybody: TYPE:KEY", func(value string) error {
-		o.target, given = value, given+1
+	text := func(into *string, name, standard, usage string) {
+		*into = standard
+		once(set, name, usage, func(value string) error { *into = value; return nil })
+	}
+	text(&o.listen, "listen", "127.0.0.1:21791", "address to serve on (default 127.0.0.1:21791)")
+	text(&o.etcd, "etcd", "127.0.0.1:21790", "address of the real etcd (default 127.0.0.1:21790)")
+	text(&o.requests, "requests", "requests.log", "file for one line per request (default requests.log)")
+	text(&o.log, "log", "", "file for the message log; needs -run and -part")
+	text(&o.run, "run", "", "random ID of this run, for the message log")
+	text(&o.part, "part", "", "part of the row, A or B, for the message log")
+	once(set, "skip-change", "hide one change from everybody: TYPE:KEY", func(value string) error {
+		target = &value
 		return nil
 	})
-	set.DurationVar(&late, "late", 0, "the legal twin: deliver that change this much later instead")
+	once(set, "late", "the legal twin: deliver that change this much later instead", func(value string) error {
+		delay, err := time.ParseDuration(value)
+		late = &delay
+		return err
+	})
 	if err := set.Parse(args); err != nil {
 		return o, err
 	}
 	if set.NArg() > 0 {
 		return o, fmt.Errorf("reading the command line: these arguments would be ignored: %s", strings.Join(set.Args(), " "))
 	}
-	lateGiven := false
-	set.Visit(func(f *flag.Flag) { lateGiven = lateGiven || f.Name == "late" })
-	if err := o.readFlag(given, lateGiven, late); err != nil {
+	if err := o.readFlag(target, late); err != nil {
 		return o, fmt.Errorf("reading the command line: %w", err)
 	}
 	if err := o.checkLog(); err != nil {
@@ -55,18 +60,37 @@ func parse(args []string) (options, error) {
 	return o, nil
 }
 
-func (o *options) readFlag(given int, lateGiven bool, late time.Duration) error {
+// once defines a flag that is refused the second time. With Go's plain flags the last of two wins
+// without a word, and a run would then not be what its command seems to say.
+func once(set *flag.FlagSet, name, usage string, keep func(string) error) {
+	given := false
+	set.Func(name, usage, func(value string) error {
+		if given {
+			return errors.New("given twice; a flag, and so only one promise flag, may be set once")
+		}
+		given = true
+		return keep(value)
+	})
+}
+
+func (o *options) readFlag(target *string, late *time.Duration) error {
+	var delay time.Duration
 	switch {
-	case given > 1:
-		return errors.New("only one promise flag may be set")
-	case given == 0 && lateGiven:
+	case target == nil && late != nil:
 		return errors.New("-late needs a promise flag to delay")
-	case given == 0:
+	case target == nil:
 		return nil
-	case lateGiven && late <= 0:
-		return fmt.Errorf("-late %v: the delay of a twin must be above 0", late)
+	case late == nil: // the break
+	case *late <= 0:
+		return fmt.Errorf("-late %v: the delay of a twin must be above 0", *late)
+	case *late%time.Microsecond != 0:
+		// The log keeps microseconds: a twin of less than one would be logged as the break.
+		return fmt.Errorf("-late %v: the delay must be in whole microseconds, as the log keeps it", *late)
+	default:
+		delay = *late
 	}
-	parsed, err := breaks.Parse(o.target, late)
+	o.target = *target
+	parsed, err := breaks.Parse(o.target, delay)
 	o.flag = &parsed
 	return err
 }

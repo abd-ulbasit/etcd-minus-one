@@ -84,7 +84,10 @@ func (l *messageLog) received(id int, s side, pos int, now time.Time, data []byt
 	}
 }
 
-// write writes the line of a message once it is known whether it left.
+// write writes the line of a message once it is known whether it left. t_out is when gRPC took the
+// message, not when the client got it: if the connection closes right after, as on SIGTERM, the last
+// messages before a close line may be logged as sent and never arrive. A reader of the log that needs
+// a message to have arrived must not count on the last ones of a stream.
 func (l *messageLog) write(m message, left bool) {
 	if l.out == nil {
 		return
@@ -99,10 +102,10 @@ func (l *messageLog) write(m message, left bool) {
 		line.TOut, line.HashOut = l.clock.Now(), hash(m.out)
 	}
 	if m.watch {
-		line.WatchResponse = watchFields(m.in)
+		line.WatchResponse = mustWatchFields(m.in)
 		line.EventsOut = nil
 		if left {
-			line.EventsOut = watchFields(m.out).EventsIn
+			line.EventsOut = mustWatchFields(m.out).EventsIn
 		}
 	}
 	l.add(line)
@@ -110,11 +113,20 @@ func (l *messageLog) write(m message, left bool) {
 
 func hash(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
+// mustWatchFields ends the program on a response it cannot read: its line would be a hole.
+func mustWatchFields(data []byte) *record.WatchResponse {
+	fields, err := watchFields(data)
+	if err != nil {
+		log.Fatalf("reading a watch response for the message log, %d bytes: %v", len(data), err)
+	}
+	return fields
+}
+
 // watchFields reads what the log keeps of a watch response: everything but the values.
-func watchFields(data []byte) *record.WatchResponse {
+func watchFields(data []byte) (*record.WatchResponse, error) {
 	var decoded pb.WatchResponse
 	if err := proto.Unmarshal(data, &decoded); err != nil {
-		log.Fatalf("reading a watch response for the message log, %d bytes: %v", len(data), err)
+		return nil, err
 	}
 	fields := &record.WatchResponse{Watch: decoded.WatchId, Revision: decoded.GetHeader().GetRevision()}
 	for _, e := range decoded.Events {
@@ -122,5 +134,5 @@ func watchFields(data []byte) *record.WatchResponse {
 			Type: e.GetType().String(), Key: string(e.GetKv().GetKey()), Revision: e.GetKv().GetModRevision(),
 		})
 	}
-	return fields
+	return fields, nil
 }

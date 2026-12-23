@@ -30,7 +30,7 @@ type logged struct {
 }
 
 // start builds a proxy with a message log in front of etcd. late < 0 means no flag.
-func start(t *testing.T, etcd string, late time.Duration) *logged {
+func start(t *testing.T, etcd string, late time.Duration, dial ...grpc.DialOption) *logged {
 	t.Helper()
 	p := &logged{path: filepath.Join(t.TempDir(), "minus.jsonl")}
 	file, err := os.Create(p.path)
@@ -42,7 +42,7 @@ func start(t *testing.T, etcd string, late time.Duration) *logged {
 	if p.writer, err = record.NewWriter(file, record.MinusFile, run); err != nil {
 		t.Fatal(err)
 	}
-	o := Options{Etcd: etcd, Requests: &syncBuffer{}, Log: p.writer}
+	o := Options{Etcd: etcd, Requests: &syncBuffer{}, Log: p.writer, dial: dial}
 	if late >= 0 {
 		flag, err := breaks.Parse("DELETE:"+ghost, late)
 		if err != nil {
@@ -193,6 +193,8 @@ func TestTwinDeliversEverythingLateAndInOrder(t *testing.T) {
 	next(t, held, "PUT "+ghost)
 
 	var did []string
+	var held1 record.Message // the line of the held change
+	behind := 0
 	for _, m := range p.finished(t).Messages() {
 		if m.Dir != record.DirResponse {
 			continue
@@ -201,11 +203,20 @@ func TestTwinDeliversEverythingLateAndInOrder(t *testing.T) {
 			t.Errorf("the twin changed a message: %+v %+v", m, m.WatchResponse)
 		}
 		if m.Did != record.DidNothing {
-			did = append(did, m.Did)
+			did, held1 = append(did, m.Did), m
 			if waited := time.Duration(m.TOut-m.TIn) * time.Microsecond; waited < late {
 				t.Errorf("the log says the held change left after %v", waited)
 			}
+		} else if m.Stream == held1.Stream && m.Pos > held1.Pos {
+			// It arrived while the change was held, and left after it.
+			behind++
+			if m.TIn >= held1.TOut || m.TOut < held1.TOut {
+				t.Errorf("behind the held change %+v: %+v", held1, m)
+			}
 		}
+	}
+	if behind != 1 {
+		t.Errorf("%d lines behind the held one, want 1", behind)
 	}
 	if !slices.Equal(did, []string{record.DidHeld}) {
 		t.Errorf("the flag did %q, want one held", did)

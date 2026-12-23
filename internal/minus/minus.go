@@ -69,14 +69,16 @@ type Options struct {
 	Requests io.Writer      // one line per request: its kind and shape
 	Log      *record.Writer // the message log, or nil for none. The caller writes its end line.
 	Break    *breaks.Break  // the flag, or nil for none
+
+	dial []grpc.DialOption // for tests that need to see what is read from etcd
 }
 
 // New builds the proxy. If a log cannot be written, or the flag meets a response it cannot judge,
 // it ends the program. Stop on the server returns once every stream has its close line.
 func New(o Options) (*grpc.Server, error) {
-	conn, err := grpc.NewClient(o.Etcd,
+	conn, err := grpc.NewClient(o.Etcd, append(o.dial,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{}), grpc.MaxCallRecvMsgSize(math.MaxInt32)))
+		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{}), grpc.MaxCallRecvMsgSize(math.MaxInt32)))...)
 	if err != nil {
 		return nil, fmt.Errorf("connecting to etcd at %s: %w", o.Etcd, err)
 	}
