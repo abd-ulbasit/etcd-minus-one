@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Start, stop or restart the kube-apiserver of one run. Usage: lab/apiserver.sh start|stop|restart
+# The run is the one of RUN_NAME and PORT_BASE (see env.sh), set up by lab/run.sh. COMPACTION is the
+# compaction interval, 5m by default. The first start writes it to compaction.txt in the run folder,
+# and a restart reads it there. The log is apiserver-1.log, after a restart apiserver-2.log.
+#
+# It exists so that there is one place that starts the API server, and so that run B can restart it
+# from another process. If it were wrong, a restart could leave the old server answering, so that a
+# run is judged on a restart that never happened.
+set -euo pipefail
+# shellcheck source=lab/env.sh
+source "$(dirname "$0")/env.sh"
+pidfile=$RUN/apiserver.pid
+
+fail() { echo "$1" >&2; exit 1; }
+
+# alive PID: is it still a kube-apiserver? A number in an old pid file may belong to anything by now.
+alive() { [[ $(ps -p "$1" -o command= 2>/dev/null) == *kube-apiserver* ]]; }
+
+# gone PID TENTHS: wait until nothing is left of the process group.
+gone() {
+  for _ in $(seq "$2"); do
+    kill -0 -- "-$1" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# stop returns only when the server is really gone, so that the next one cannot be mistaken for it.
+stop() {
+  local pid
+  [ -f "$pidfile" ] || return 0
+  pid=$(cat "$pidfile")
+  if alive "$pid"; then
+    kill -- "-$pid" 2>/dev/null || true
+    # While a client still watches, the server takes its whole request timeout of 60s to shut down
+    # (seen in our runs). Give it that, so that its log ends the normal way.
+    if ! gone "$pid" 750; then
+      echo "kube-apiserver did not stop on SIGTERM, killing it" >&2
+      kill -9 -- "-$pid" 2>/dev/null || true
+      gone "$pid" 100 || fail "kube-apiserver (process $pid) is still running"
+    fi
+  fi
+  rm -f "$pidfile"
+}
+
+# wanted: false once a signal arrived or run.sh began to clean up.
+interrupted=""
+wanted() { [ -z "$interrupted" ] && [ ! -e "$RUN/stopping" ]; }
+
+ready() { "$BIN/kubectl" get --raw /readyz --request-timeout=5s >/dev/null 2>&1; }
+
+# start returns 0 only when the new server is ready. Otherwise it leaves no server behind.
+start() {
+  local interval log n=1 pid end
+  [ -f "$RUN/pki/serving.crt" ] || fail "no run in .lab/$RUN_NAME: lab/run.sh all sets one up"
+  if [ -f "$pidfile" ] && alive "$(cat "$pidfile")"; then fail "the kube-apiserver of this run is already running"; fi
+  # Something else there would answer /readyz in place of the new server.
+  if port_in_use "$API_PORT"; then fail "port $API_PORT is already in use"; fi
+  if [ -f "$RUN/compaction.txt" ]; then
+    interval=$(cat "$RUN/compaction.txt")
+  else
+    interval=${COMPACTION:-5m}
+    echo "$interval" >"$RUN/compaction.txt"
+  fi
+  while [ -e "$RUN/apiserver-$n.log" ]; do n=$((n + 1)); done
+  log=apiserver-$n.log
+  wanted || fail "not starting kube-apiserver: the run is stopping"
+  echo "starting kube-apiserver with compaction interval $interval, log .lab/$RUN_NAME/$log"
+
+  # Inside the run folder, so that the log names no home folder. TZ=UTC because klog writes local
+  # time without a zone, and the judge reads it as UTC. Its own process group, so that it outlives
+  # this script and Ctrl-C does not reach it. No pipe of the caller's, or the caller would hang.
+  cd "$RUN"
+  set -m
+  TZ=UTC "../${BIN##*/}/kube-apiserver" --etcd-servers="http://127.0.0.1:$MINUS_PORT" \
+    --etcd-compaction-interval="$interval" \
+    --bind-address=127.0.0.1 --advertise-address=127.0.0.1 --endpoint-reconciler-type=none --secure-port="$API_PORT" \
+    --tls-cert-file=pki/serving.crt --tls-private-key-file=pki/serving.key \
+    --client-ca-file=pki/ca.crt --authorization-mode=RBAC \
+    --service-account-issuer=https://lab.local --service-account-key-file=pki/sa.pub \
+    --service-account-signing-key-file=pki/sa.key </dev/null >"$log" 2>&1 &
+  pid=$!
+  set +m
+  echo "$pid" >"$pidfile"
+
+  # Seconds, not tries: run B gives a restart three minutes, and stopping the old server takes from those.
+  end=$((SECONDS + 90))
+  while wanted && kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do
+    if ready && kill -0 "$pid" 2>/dev/null; then return 0; fi
+    sleep 0.2 || true # a signal to the whole group ends sleep too, and the server must still be stopped
+  done
+  stop
+  wanted || fail "stopped kube-apiserver before it was ready: interrupted, or the run is stopping"
+  echo "kube-apiserver did not become ready; the end of .lab/$RUN_NAME/$log:" >&2
+  tail -n 20 "$log" >&2
+  exit 1
+}
+
+trap 'interrupted=1' HUP INT TERM
+case "${1:-} $#" in
+  "start 1") start ;;
+  "stop 1") stop ;;
+  "restart 1")
+    stop
+    start ;;
+  *) echo "usage: lab/apiserver.sh start|stop|restart" >&2; exit 2 ;;
+esac
