@@ -22,8 +22,10 @@ import (
 
 // Note says in a report what was looked at.
 const Note = "Signals are counters that grew and warning or error lines of the API server's log, " +
-	"between the delete and the restart. Gauges are not looked at, because they go up and down " +
-	"in healthy runs. Alerts that read a metric only through a recording rule are not listed."
+	"between the delete and the restart. Only counters named _total or _count are looked at. " +
+	"Gauges are not looked at, because they go up and down in healthy runs. What grew after the " +
+	"last reading of the metrics before the restart is lost. Alerts that read a metric only " +
+	"through a recording rule are not listed."
 
 // The kinds of a signal.
 const (

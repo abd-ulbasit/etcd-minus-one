@@ -14,14 +14,17 @@ var klogLine = regexp.MustCompile(`^([IWEF])(\d{4} \d\d:\d\d:\d\d\.\d{6}) +\d+ (
 
 // What differs between two runs of the same line: UUIDs, addresses, digests, then any digits.
 var (
-	longIDs = regexp.MustCompile(`\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|0x[0-9a-f]+)\b`)
-	words   = regexp.MustCompile(`\b[0-9a-f]{8,}\b`)
-	digits  = regexp.MustCompile(`[0-9]+`)
+	// No word boundary around a UUID: the API server writes one right after "_".
+	uuids     = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	addresses = regexp.MustCompile(`\b0x[0-9a-f]+\b`)
+	words     = regexp.MustCompile(`\b[0-9a-f]{8,}\b`)
+	digits    = regexp.MustCompile(`[0-9]+`)
 )
 
 // plain takes out of a message what may differ between two runs that saw the same thing.
 func plain(message string) string {
-	message = longIDs.ReplaceAllString(message, "#")
+	message = uuids.ReplaceAllString(message, "#")
+	message = addresses.ReplaceAllString(message, "#")
 	// A digest is hex and as often letters as digits. A word like "deadbeef" without a digit stays.
 	message = words.ReplaceAllStringFunc(message, func(word string) string {
 		if digits.MatchString(word) {

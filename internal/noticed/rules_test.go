@@ -26,6 +26,10 @@ spec:
       expr: code:apiserver_request_total:rate5m > 0
     - alert: Terminations
       expr: rate(apiserver_request_terminations_total[5m]) > 0
+    - alert: LongerName
+      expr: planted_total_seconds > 1 or request_seconds_count_total > 1
+    - alert: Sum
+      expr: rate(request_seconds_sum[5m]) > 1
     - record: other
       expr: planted_total
   - name: next
@@ -59,9 +63,9 @@ func TestNaming(t *testing.T) {
 	}
 	for metric, want := range map[string][]string{
 		"planted_total":                        {"Planted"},
-		"apiserver_request_total":              nil, // only a recording rule, and longer names, hold it
+		"apiserver_request_total":              nil, // only a recording rule, and its name, hold it
 		"apiserver_request_terminations_total": {"Terminations"},
-		"request_seconds_count":                {"Latency"}, // the histogram is read through its buckets
+		"request_seconds_count":                {"Latency", "Sum"}, // read through its buckets or sum
 		"seconds_count":                        nil,
 		"planted_in_a_group_name_total":        nil,
 		"request_seconds_total":                nil,

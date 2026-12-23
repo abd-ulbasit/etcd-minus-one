@@ -89,3 +89,11 @@ func TestCompareWantsThreeAndSix(t *testing.T) {
 		}
 	}
 }
+
+func TestNoteSaysWhatWasNotLookedAt(t *testing.T) {
+	for _, limit := range []string{"Gauges", "_total or _count", "after the last reading", "recording rule"} {
+		if !strings.Contains(Note, limit) {
+			t.Errorf("the note does not speak of %q: %s", limit, Note)
+		}
+	}
+}
