@@ -39,7 +39,7 @@ func TestParseMetrics(t *testing.T) {
 	for _, bad := range []string{
 		"a", "a ", "{x=\"1\"} 1", "a one", "a{ 1", "a{x} 1", "a{x=1} 1", "a{x=\"1} 1", "a{x=\"1\"", "a{x=\"1\\",
 		"a{x=\"1\"y=\"2\"} 1", "a{x=\"1\"}1", "a 1 2 3", "a 1 soon", "a{=\"1\"} 1",
-		"a 1\na 2", `a{x="1",y="2"} 1` + "\n" + `a{y="2",x="1"} 2`,
+		"", "# TYPE a counter\n", "a 1\na 2", `a{x="1",y="2"} 1` + "\n" + `a{y="2",x="1"} 2`,
 	} {
 		if got, err := parseMetrics([]byte(bad)); err == nil {
 			t.Errorf("%q was read as %+v", bad, got)
@@ -106,10 +106,13 @@ func TestAReadOfMetricsThatFailsIsReturned(t *testing.T) {
 		"hung up":      {hangUp, false},
 		"server error": {answer(500, "no"), false},
 		"unreadable":   {answer(200, "a one\n"), true},
+		"empty":        {answer(200, ""), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t, c.handler)
-			if err := f.Metrics(context.Background()); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := f.Metrics(ctx); err == nil {
 				t.Error("no error")
 			}
 			if err := f.met.End(); (err != nil) != c.spoils {

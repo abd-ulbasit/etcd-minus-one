@@ -41,6 +41,8 @@ type Config struct {
 
 // Client asks one API server. A method that returns an error either got no good answer, and has
 // recorded that, or could not write a line. In the second case the Writer refuses its end line too.
+// Two errors leave no trace in a file, so the caller must not end the files after them: a read of
+// /metrics that got no good answer, and a Watch from a list without a version.
 type Client struct {
 	config  Config
 	http    *http.Client
@@ -66,7 +68,10 @@ func New(c Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("making a client: reading admin.crt and admin.key: %w", err)
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{admin}}}
+	// Without keep-alives each request has its own connection. On a reused one, net/http would send
+	// a GET again by itself when the connection breaks, and the file would not show the failure.
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{admin}},
+		DisableKeepAlives: true}
 	// A redirect would be a second request that the file does not show.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{config: c, http: &http.Client{Transport: transport, CheckRedirect: noRedirect},
@@ -136,6 +141,10 @@ func (c *Client) ask(ctx context.Context, method, path string, body []byte) (r r
 	}
 	defer response.Body.Close()
 	r.body, err = io.ReadAll(response.Body)
+	if err == nil {
+		// A server may end its answer cleanly when we give up. It is still not the whole answer.
+		err = ctx.Err()
+	}
 	return r, err
 }
 

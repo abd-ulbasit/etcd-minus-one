@@ -76,6 +76,9 @@ func parseMetrics(data []byte) ([]record.Metric, error) {
 		seen[m.Name+"{"+m.Labels] = true
 		series = append(series, m)
 	}
+	if len(series) == 0 {
+		return nil, errors.New("no series in the answer")
+	}
 	return series, nil
 }
 

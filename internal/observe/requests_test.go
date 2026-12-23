@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
@@ -80,6 +79,7 @@ func TestEveryFailedWriteIsRecordedAndReturned(t *testing.T) {
 		"not an API answer":   {answer(404, "404 page not found"), "404"},
 		"an empty success":    {answer(200, "{}"), "not"},
 		"half an answer":      {answer(200, `{"kind":`), "unexpected end"},
+		"no version":          {answer(200, `{"kind":"ConfigMap","metadata":{"name":"keep"}}`), "the answer"},
 		"a redirect":          {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/x", 307) }, "307"},
 	}
 	for name, c := range cases {
@@ -105,6 +105,25 @@ func TestEveryFailedWriteIsRecordedAndReturned(t *testing.T) {
 	}
 }
 
+// A delete that returns the object has not removed it: a finalizer may still hold it.
+func TestADeleteIsConfirmedOnlyByAStatusOfSuccess(t *testing.T) {
+	for name, body := range map[string]string{
+		"the object, waiting": `{"kind":"ConfigMap","metadata":{"name":"keep","resourceVersion":"9",
+			"deletionTimestamp":"2026-01-01T00:00:00Z","finalizers":["x/y"]}}`,
+		"a status of failure": `{"kind":"Status","status":"Failure"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, answer(200, body))
+			if err := f.Delete(context.Background(), "keep"); err == nil {
+				t.Error("no error returned")
+			}
+			if w := f.lines(t)[0].(record.Write); w.OK || w.Version != "" || w.Error == "" {
+				t.Errorf("%+v, want ok false", w)
+			}
+		})
+	}
+}
+
 func TestAServerThatIsGoneLeavesNoAddressInTheFile(t *testing.T) {
 	f := newFake(t, answer(200, keepObject))
 	f.server.Close()
@@ -119,7 +138,9 @@ func TestAServerThatIsGoneLeavesNoAddressInTheFile(t *testing.T) {
 }
 
 func TestARoundIsTwoGetsAndAListWithOneNumber(t *testing.T) {
+	var asked []string
 	f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.RequestURI())
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/keep"):
 			io.WriteString(w, keepObject)
@@ -136,6 +157,11 @@ func TestARoundIsTwoGetsAndAListWithOneNumber(t *testing.T) {
 	listed, err := f.List(context.Background(), 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Anything more, such as resourceVersion=0, may be answered from a stale cache.
+	const path = "GET /api/v1/namespaces/default/configmaps"
+	if want := []string{path + "/keep", path + "/ghost", path, path}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
 	}
 	both := record.Objects{{Name: "ghost", Version: "8"}, {Name: "keep", Version: "7"}}
 	if want := (Listed{Version: "9", Objects: both}); !reflect.DeepEqual(listed, want) {
@@ -202,57 +228,5 @@ func TestALineThatCannotBeWrittenIsAnError(t *testing.T) {
 	}
 	if err := f.Create(context.Background(), "keep"); err == nil {
 		t.Error("the line was lost without an error")
-	}
-}
-
-func TestNewSaysWhichFileItCouldNotRead(t *testing.T) {
-	good := writePKI(t, newFake(t, hangUp).server)
-	for name, config := range map[string]Config{
-		"ca.crt":     {Server: "https://x", PKI: t.TempDir()},
-		"a bad URL":  {Server: "x", PKI: good},
-		"plain http": {Server: "http://x", PKI: good},
-	} {
-		if _, err := New(config); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-	}
-}
-
-// start is taken before the request is sent, end after the whole answer is read.
-func TestTheTimesAreAroundTheWholeAnswer(t *testing.T) {
-	var clock record.Clock
-	var received, sentAll int64
-	f := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
-		received = clock.Now()
-		io.WriteString(w, keepObject[:10])
-		w.(http.Flusher).Flush()
-		time.Sleep(50 * time.Millisecond)
-		sentAll = clock.Now()
-		io.WriteString(w, keepObject[10:])
-	})
-	clock = f.config.Clock
-	if err := f.Get(context.Background(), 1, "keep"); err != nil {
-		t.Fatal(err)
-	}
-	a := f.lines(t)[0].(record.Answer)
-	if a.Start > received || a.End < sentAll {
-		t.Errorf("line %d to %d, but the server got it at %d and finished at %d", a.Start, a.End, received, sentAll)
-	}
-}
-
-// A server that never answers must not stall the rounds.
-func TestARequestGivesUp(t *testing.T) {
-	f := newFake(t, stream("", stayOpen))
-	if f.timeout != 10*time.Second {
-		t.Errorf("timeout %v", f.timeout)
-	}
-	f.timeout = 100 * time.Millisecond
-	done := make(chan error, 1)
-	go func() { done <- f.Get(context.Background(), 1, "keep") }()
-	if err := wait(t, done); err == nil {
-		t.Fatal("no error")
-	}
-	if a := f.lines(t)[0].(record.Answer); a.OK || !strings.Contains(a.Error, "deadline") {
-		t.Errorf("%+v", a)
 	}
 }

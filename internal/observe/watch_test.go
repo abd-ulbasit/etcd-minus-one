@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -46,6 +46,21 @@ func wait(t *testing.T, done <-chan error) error {
 	}
 }
 
+// awaitText waits until the file holds the text.
+func awaitText(t *testing.T, path, text string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), text) {
+			return
+		}
+	}
+	t.Fatalf("%s never held %s", path, text)
+}
+
 // watched strips the times, after checking that they do not go back.
 func watched(t *testing.T, lines []record.ObservationLine) []record.Watch {
 	t.Helper()
@@ -63,13 +78,13 @@ func watched(t *testing.T, lines []record.ObservationLine) []record.Watch {
 }
 
 func TestEveryEventOfAWatchIsALine(t *testing.T) {
-	var asked url.Values
+	var asked string
 	body := event("ADDED", "ghost", "10") + event("MODIFIED", "keep", "11") + event("DELETED", "ghost", "12") +
 		event("BOOKMARK", "", "13") + gone
 	calls := 0
 	f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		asked = r.URL.Query()
+		asked = r.URL.RequestURI()
 		stream(body, end)(w, r)
 	})
 	done, err := f.Watch(context.Background(), 2, from)
@@ -79,10 +94,9 @@ func TestEveryEventOfAWatchIsALine(t *testing.T) {
 	if err := wait(t, done); err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]string{"watch": "true", "resourceVersion": "9", "allowWatchBookmarks": "true"} {
-		if asked.Get(key) != want {
-			t.Errorf("asked %s=%q, want %q", key, asked.Get(key), want)
-		}
+	const uri = "/api/v1/namespaces/default/configmaps?allowWatchBookmarks=true&resourceVersion=9&watch=true"
+	if asked != uri {
+		t.Errorf("asked %q, want %q", asked, uri)
 	}
 	want := []record.Watch{
 		{Watch: 2, Type: "OPEN", Version: "9", Objects: from.Objects},
@@ -118,7 +132,8 @@ func TestAWatchThatBreaksOrIsStoppedIsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			if strings.HasPrefix(name, "stopped") {
-				time.AfterFunc(100*time.Millisecond, cancel)
+				awaitText(t, f.obsPath, `"type":"ADDED"`)
+				cancel()
 			}
 			if err := wait(t, done); err != nil {
 				t.Fatal(err)

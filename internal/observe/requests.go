@@ -66,18 +66,23 @@ func (c *Client) write(ctx context.Context, op, method, path, name string) error
 	return errors.Join(wrap(op+" "+name, err), c.config.Observations.Add(line))
 }
 
-// writtenVersion checks that a success is one, and returns the version if the answer has one.
+// writtenVersion checks that a success is one, and returns the new version. A delete has none.
 func writtenVersion(op string, body []byte) (string, error) {
 	var o object
 	if err := json.Unmarshal(body, &o); err != nil {
 		return "", fmt.Errorf("reading the answer: %w", err)
 	}
-	switch {
-	case op == record.OpDelete && o.Kind == "Status" && o.Status == "Success":
+	if op == record.OpDelete {
+		// The object itself as the answer means it is still there, for example held by a finalizer.
+		if o.Kind != "Status" || o.Status != "Success" {
+			return "", fmt.Errorf("the answer is a %q, not a Status of success: the object may still be there", o.Kind)
+		}
 		return "", nil
+	}
+	switch {
 	case o.Kind != "ConfigMap":
 		return "", fmt.Errorf("the answer is a %q, not a ConfigMap", o.Kind)
-	case o.Metadata.ResourceVersion == "" && op != record.OpDelete:
+	case o.Metadata.ResourceVersion == "":
 		return "", errors.New("the answer has no version")
 	}
 	return o.Metadata.ResourceVersion, nil

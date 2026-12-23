@@ -36,7 +36,11 @@ func newFake(t *testing.T, handler http.HandlerFunc) *fake {
 	server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
 	server.Config.ErrorLog = log.New(io.Discard, "", 0)
 	server.StartTLS()
-	t.Cleanup(server.Close)
+	// Close waits for handlers, and one that holds a watch open ends only with its connection.
+	t.Cleanup(func() {
+		server.CloseClientConnections()
+		server.Close()
+	})
 
 	dir := t.TempDir()
 	f := &fake{server: server, obsPath: filepath.Join(dir, "observation.jsonl"), metPath: filepath.Join(dir, "metrics.jsonl")}
