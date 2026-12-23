@@ -73,7 +73,13 @@ if [ $# -gt 0 ]; then
       set -m
       "$api" restart >"$T/late.log" 2>&1 &
       set +m
-      while [ "$(server)" = "$old" ] && kill -0 $! 2>/dev/null; do sleep 0.05; done ;;
+      late=$!
+      echo "$late" >"$T/late.pid"
+      while [ "$(server)" = "$old" ] && kill -0 "$late" 2>/dev/null; do sleep 0.05; done
+      # Frozen with the lock held, it goes on only well after cleanup began, which has to wait for it.
+      kill -STOP "$late"
+      set -m
+      (while [ ! -e "$RUN/stopping" ]; do sleep 0.1; done; sleep 10; kill -CONT "$late") >/dev/null 2>&1 & ;;
     kill-minus) pkill -9 -f "minus -listen 127.0.0.1:$MINUS_PORT " && sleep 1 ;;
     kill-etcd) pkill -9 -f "etcd --data-dir=etcd-data --listen-client-urls=http://127.0.0.1:$ETCD_PORT " && sleep 1 ;;
     kill-apiserver) kill -9 "$(server)" && sleep 1 ;;
@@ -99,7 +105,7 @@ unset RUN_NAME PORT_BASE ETCD_PORT ETCD_PEER_PORT MINUS_PORT API_PORT MINUS_FLAG
 source "$(dirname "$0")/env.sh"
 T=$(mktemp -d)
 export T
-trap ': >"$T/release"; rm -rf "$T"' EXIT
+trap ': >"$T/release"; [ ! -f "$T/squatter.pid" ] || kill "$(cat "$T/squatter.pid")" 2>/dev/null; rm -rf "$T"' EXIT
 
 free() { # PORT_BASE: nothing may be left on its four ports
   for port in "$1" $(($1 + 1)) $(($1 + 2)) $(($1 + 3)); do
@@ -161,6 +167,7 @@ RUN_NAME=test-api PORT_BASE=$ports RUN_ID=test-$$ TZ=Etc/GMT+12 \
   MINUS_FLAGS="-late=1s -skip-change=DELETE:/registry/configmaps/default/ghost" \
   "$ROOT/lab/run.sh" all "$self" api || fail "the run with a flag and restarts failed"
 [[ $(tail -n 1 "$LAB/test-api/minus.jsonl") == *'"end"'* ]] || fail "minus.jsonl has no end line"
+! kill -0 "$(cat "$T/late.pid")" 2>/dev/null || fail "the run ended while a restart of it was still going on"
 [ ! -e "$LAB/test-api/apiserver.pid" ] || fail "apiserver.pid is left after the run"
 free "$ports"
 
@@ -184,6 +191,33 @@ dies etcd kill-minus "minus ended before the run did"
 dies etcd kill-etcd "etcd ended before the run did"
 dies etcd fail-minus-at-stop "minus ended with status"
 dies all kill-apiserver "kube-apiserver ended before the run did"
+
+# A run started at the same moment can take a port after run.sh looked at it. Ours then fails to bind,
+# and the other one answers there. To make that happen every time, the go that run.sh builds with first
+# starts an etcd on the port.
+mkdir "$T/bin"
+cat >"$T/bin/go" <<'EOF'
+#!/usr/bin/env bash
+"$SQUATTER" --data-dir="$T/squatter" --listen-client-urls="http://127.0.0.1:$TAKE" \
+  --advertise-client-urls="http://127.0.0.1:$TAKE" --listen-peer-urls="http://127.0.0.1:$PEER" >"$T/squatter.log" 2>&1 &
+echo $! >"$T/squatter.pid"
+for _ in $(seq 300); do curl -fsS "http://127.0.0.1:$TAKE/health" >/dev/null 2>&1 && break; sleep 0.2; done
+exec "$REAL_GO" "$@"
+EOF
+chmod +x "$T/bin/go"
+taken() { # PORT NAME: the server NAME, whose port is taken, must not count as ready
+  if env SQUATTER="$BIN/etcd" TAKE="$1" PEER=$((ports + 4)) REAL_GO="$(command -v go)" PATH="$T/bin:$PATH" \
+    RUN_NAME=test-taken PORT_BASE="$ports" "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1; then
+    fail "the run passed although port $1 was taken"
+  fi
+  kill "$(cat "$T/squatter.pid")" || fail "the etcd that takes port $1 did not last"
+  while port_in_use "$1"; do sleep 0.1; done
+  rm -rf "$T/squatter" "$T/squatter.pid"
+  said "$2 did not become ready"
+  free "$ports"
+}
+taken "$ports" etcd
+taken $((ports + 1)) minus
 
 # together WANT NAME BASE NAME BASE: two runs started at once. WANT of them get as far as their
 # command: both when they share nothing, one when they share a folder or ports.
@@ -209,5 +243,5 @@ together() {
 together 2 test-one "$ports" test-two $((ports + 4))
 together 1 test-one "$ports" test-one $((ports + 4))
 together 1 test-one "$ports" test-two "$ports"
-rm -rf "$LAB"/test-{api,dies,exit,one,two}
+rm -rf "$LAB"/test-{api,dies,exit,one,taken,two}
 echo "lab/test.sh: pass"

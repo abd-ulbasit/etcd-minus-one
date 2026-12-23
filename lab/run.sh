@@ -127,7 +127,8 @@ trap cleanup EXIT
 # Ready means that our own server says in its own log that it listens. An answer on the port alone
 # may come from another run's server, started at the same moment, while ours fails to bind.
 etcd_up() { grep -q '"ready to serve client requests"' etcd.log && curl -fsS "http://127.0.0.1:$ETCD_PORT/health"; }
-minus_up() { grep -q "listening on " minus.log; }
+# The whole line: when minus cannot bind, its error says "listening on ..." too.
+minus_up() { grep -qE 'listening on [0-9.]+:[0-9]+$' minus.log; }
 
 # wait_for NAME CHECK...: wait until CHECK passes, as long as the newest server stays alive.
 wait_for() {
