@@ -78,7 +78,7 @@ func echo(_ any, s grpc.ServerStream) error {
 // dial builds the proxy in front of the etcd at target and returns a client connected to it.
 func dial(t *testing.T, target string, log io.Writer, options ...grpc.DialOption) *grpc.ClientConn {
 	t.Helper()
-	proxy, err := New(target, log)
+	proxy, err := New(Options{Etcd: target, Requests: log})
 	if err != nil {
 		t.Fatal(err)
 	}
