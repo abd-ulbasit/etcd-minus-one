@@ -142,12 +142,11 @@ func (m Message) check() error {
 		return fmt.Errorf("t_out %d and hash_out %q: a message has both, or was not sent and has neither", m.TOut, m.HashOut)
 	}
 	if m.WatchResponse != nil {
-		for _, events := range []Events{m.EventsIn, m.EventsOut} {
-			for _, e := range events {
-				if err := first(oneOf("event type", e.Type, EventPut, EventDelete), notEmpty("key", e.Key)); err != nil {
-					return err
-				}
-			}
+		if m.Dir != DirResponse {
+			return fmt.Errorf("only a response has watch fields: dir %q", m.Dir)
+		}
+		if err := m.WatchResponse.check(); err != nil {
+			return err
 		}
 	}
 	return first(
@@ -158,6 +157,22 @@ func (m Message) check() error {
 		notEmpty("hash_in", m.HashIn),
 		utf8Text("hash_out", m.HashOut),
 		oneOf("did", m.Did, DidNothing, DidHid, DidHeld))
+}
+
+// A header revision of 0 is real: etcd 3.7.5 sends it when it cancels a watch from a compacted revision.
+func (w WatchResponse) check() error {
+	if w.Revision < 0 {
+		return fmt.Errorf("revision %d is below 0", w.Revision)
+	}
+	for _, events := range []Events{w.EventsIn, w.EventsOut} {
+		for _, e := range events {
+			if err := first(oneOf("event type", e.Type, EventPut, EventDelete),
+				notEmpty("key", e.Key), atLeast1("event revision", e.Revision)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (c Close) check() error {

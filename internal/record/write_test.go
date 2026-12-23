@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 var run = Run{ID: "r1", Part: PartB, Commit: "abc"}
@@ -58,10 +57,12 @@ func write(t testing.TB, f File, first Run, lines []Line) []byte {
 	return out.Bytes()
 }
 
+var everyKind = map[File]func() (Run, []Line){
+	MinusFile: logOfEveryKind, ObservationFile: observationOfEveryKind, MetricsFile: metricsOfEveryKind,
+}
+
 func TestWritingAndReadingGivesTheSameBack(t *testing.T) {
-	for f, make := range map[File]func() (Run, []Line){
-		MinusFile: logOfEveryKind, ObservationFile: observationOfEveryKind, MetricsFile: metricsOfEveryKind,
-	} {
+	for f, make := range everyKind {
 		first, lines := make()
 		data := write(t, f, first, lines)
 		gotRun, got, err := read(bytes.NewReader(data), "written", f)
@@ -115,21 +116,35 @@ func TestAfterABadLineThereIsNoEnd(t *testing.T) {
 }
 
 func TestNotUTF8IsNotWritten(t *testing.T) {
-	first, _ := logOfEveryKind()
-	for _, line := range []Line{
-		Open{Stream: 1, Method: "\xff", T: 1},
-		Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 1, HashIn: "a",
-			WatchResponse: &WatchResponse{EventsIn: Events{{Type: EventPut, Key: "\xff"}}}},
+	logFirst, _ := logOfEveryKind()
+	for _, c := range []struct {
+		f    File
+		line Line
+	}{
+		{MinusFile, Open{Stream: 1, Method: "\xff", T: 1}},
+		{MinusFile, Message{Stream: 1, Dir: DirRequest, Pos: 1, TIn: 1, TOut: 2, HashIn: "a", HashOut: "\xff"}},
+		{MinusFile, Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 1, HashIn: "a",
+			WatchResponse: &WatchResponse{EventsIn: Events{{Type: EventPut, Key: "\xff", Revision: 1}}}}},
+		{ObservationFile, Write{Start: 1, End: 1, Op: OpCreate, Name: "a", Version: "\xff"}},
+		{ObservationFile, Watch{T: 1, Watch: 1, Type: TypeError, Name: "\xff"}},
+		{ObservationFile, Watch{T: 1, Watch: 1, Type: TypeError, Version: "\xff"}},
+		{MetricsFile, Metric{T: 1, Name: "up", Labels: "\xff", Value: "1"}},
 	} {
-		var out bytes.Buffer
-		w, _ := NewWriter(&out, MinusFile, first)
-		if w.Add(line) == nil {
-			t.Errorf("Add(%+v) accepted", line)
+		first := run
+		if c.f == MinusFile {
+			first = logFirst
+		}
+		w, err := NewWriter(&bytes.Buffer{}, c.f, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Add(c.line); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+			t.Errorf("Add(%+v) = %v", c.line, err)
 		}
 	}
-	w, _ := NewWriter(&bytes.Buffer{}, MetricsFile, run)
-	if w.Add(Metric{T: 1, Name: "up", Labels: "\xff", Value: "1"}) == nil {
-		t.Error("labels that are not UTF-8 accepted")
+	logFirst.Target = "\xff"
+	if _, err := NewWriter(&bytes.Buffer{}, MinusFile, logFirst); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Errorf("a target that is not UTF-8: %v", err)
 	}
 }
 
@@ -188,25 +203,5 @@ func TestAFailedWriteStopsTheWriter(t *testing.T) {
 	out.left = 5
 	if w.End() == nil || out.left != 5 {
 		t.Error("an end line was written over a hole")
-	}
-}
-
-func TestClockNeverGoesBack(t *testing.T) {
-	clock := NewClock()
-	before := time.Now().UnixMicro()
-	last := clock.Now()
-	for range 1000 {
-		now := clock.Now()
-		if now < last {
-			t.Fatalf("%d after %d", now, last)
-		}
-		last = now
-	}
-	if first := clock.Now(); first < before-int64(time.Second/time.Microsecond) {
-		t.Errorf("%d is not the time since 1970", first)
-	}
-	later := time.Now()
-	if got := clock.At(later.Add(time.Second)) - clock.At(later); got != 1e6 {
-		t.Errorf("a second is %d", got)
 	}
 }

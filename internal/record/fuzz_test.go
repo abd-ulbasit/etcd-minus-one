@@ -11,9 +11,11 @@ func fuzz(f *testing.F, file File) {
 	f.Add([]byte(join(goodLines(file))))
 	for _, c := range broken {
 		if c.file == file {
-			f.Add([]byte(join(append(goodLines(file), c.new))))
+			f.Add([]byte(edited(f, file, c.line, c.old, c.new)))
 		}
 	}
+	firstLine, body := everyKind[file]()
+	f.Add(write(f, file, firstLine, body))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		first, lines, err := read(bytes.NewReader(data), "fuzz", file)
 		if err != nil {

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // encoding/json is too forgiving for a judge: a missing field reads as zero, "T" fills the field "t",
@@ -72,6 +75,41 @@ func strict(data []byte, into any, required []string, optional ...string) (map[s
 		}
 	}
 	return found, json.Unmarshal(data, into)
+}
+
+// loneSurrogate looks for a \u escape that is half of a surrogate pair without its other half.
+// encoding/json reads it as U+FFFD without an error, so two different keys could become the same.
+// A backslash is only valid inside a string, so the whole line can be searched.
+func loneSurrogate(data []byte) bool {
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		r, ok := escapedRune(data[i:])
+		if !ok {
+			i++ // another escape: skip its letter, which may be a second backslash
+			continue
+		}
+		i += 5
+		if !utf16.IsSurrogate(r) {
+			continue
+		}
+		other, _ := escapedRune(data[i+1:])
+		if utf16.DecodeRune(r, other) == utf8.RuneError {
+			return true
+		}
+		i += 6
+	}
+	return false
+}
+
+// escapedRune reads the \uXXXX that data starts with.
+func escapedRune(data []byte) (rune, bool) {
+	if len(data) < 6 || data[0] != '\\' || data[1] != 'u' {
+		return 0, false
+	}
+	value, err := strconv.ParseUint(string(data[2:6]), 16, 16)
+	return rune(value), err == nil
 }
 
 // allOrNone is for fields that only make sense together.

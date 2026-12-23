@@ -207,6 +207,13 @@ func (w Watch) check() error {
 			return err
 		}
 	}
+	// Each of these names a state of the data. Without its version the line has a hole.
+	switch w.Type {
+	case TypeOpen, TypeAdded, TypeModified, TypeDeleted, TypeBookmark:
+		if err := notEmpty("version", w.Version); err != nil {
+			return err
+		}
+	}
 	if w.Watch != 1 && w.Watch != 2 {
 		return fmt.Errorf("watch %d is not 1 or 2", w.Watch)
 	}

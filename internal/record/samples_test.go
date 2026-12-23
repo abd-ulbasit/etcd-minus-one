@@ -1,6 +1,12 @@
 package record
 
-// Good lines, written by hand, so the tests also pin the field names on disk.
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// Good lines, written by hand. With the values below they pin which field on disk fills which Go field.
 const (
 	logRun     = `{"kind":"run","run":"r1","part":"A","commit":"abc","flag":"skip-change","target":"DELETE:/k","late_us":0}`
 	logOpen    = `{"kind":"open","stream":1,"method":"/etcdserverpb.Watch/Watch","t":5}`
@@ -28,5 +34,38 @@ func goodLines(f File) []string {
 		return []string{obsRun, obsWrite, obsGet, obsList, obsOpen, obsAdded, obsRestart, `{"kind":"end","lines":7}`}
 	default:
 		return []string{metRun, metMetric, `{"kind":"end","lines":2}`}
+	}
+}
+
+func TestSamplesAreReadAsTheseValues(t *testing.T) {
+	logFirst := Run{ID: "r1", Part: PartA, Commit: "abc", Setting: &Setting{Flag: FlagSkipChange, Target: "DELETE:/k"}}
+	other := Run{ID: "r1", Part: PartB, Commit: "abc"}
+	keep := Objects{{Name: "keep", Version: "10"}}
+	for f, want := range map[File]struct {
+		run   Run
+		lines []Line
+	}{
+		MinusFile: {logFirst, []Line{
+			Open{Stream: 1, Method: "/etcdserverpb.Watch/Watch", T: 5},
+			Message{Stream: 1, Dir: DirRequest, Pos: 1, TIn: 6, TOut: 7, HashIn: "aa", HashOut: "aa"},
+			Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 8, HashIn: "bb", Did: DidHid,
+				WatchResponse: &WatchResponse{Revision: 4, EventsOut: Events{},
+					EventsIn: Events{{Type: EventDelete, Key: "/k", Revision: 4}}}},
+			Close{Stream: 1, Status: "Canceled", T: 9},
+		}},
+		ObservationFile: {other, []Line{
+			Write{Start: 1, End: 2, Op: OpCreate, Name: "keep", OK: true, Version: "10"},
+			Answer{Start: 3, End: 4, Round: 1, How: HowGet, Name: "keep", OK: true, Objects: keep},
+			Answer{Start: 3, End: 4, Round: 1, How: HowList, Objects: Objects{}, Error: "refused"},
+			Watch{T: 5, Watch: 1, Type: TypeOpen, Version: "10", Objects: Objects{}},
+			Watch{T: 6, Watch: 2, Type: TypeAdded, Name: "keep", Version: "11"},
+			Restart{Start: 7, Ready: 8},
+		}},
+		MetricsFile: {other, []Line{Metric{T: 1, Name: "up", Labels: `a="b"`, Value: "+Inf"}}},
+	} {
+		run, lines, err := read(strings.NewReader(join(goodLines(f))), "good", f)
+		if err != nil || !reflect.DeepEqual(run, want.run) || !reflect.DeepEqual(lines, want.lines) {
+			t.Errorf("file %d: %v\nread %+v %+v\nwant %+v %+v", f, err, run, lines, want.run, want.lines)
+		}
 	}
 }

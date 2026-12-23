@@ -129,6 +129,9 @@ func parseLine(data []byte) (any, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("not UTF-8")
 	}
+	if loneSurrogate(data) {
+		return nil, errors.New(`a \u escape for half a surrogate pair`)
+	}
 	found, err := fields(bytes.TrimSpace(data))
 	if err != nil {
 		return nil, err

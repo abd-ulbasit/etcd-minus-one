@@ -97,6 +97,25 @@ var broken = []struct {
 	{"OPEN without a list", ObservationFile, 5, `,"objects":[]`, ``, `objects`},
 	{"change with a list", ObservationFile, 6, `"version":"11"`, `"version":"11","objects":[]`, `objects`},
 	{"change without a name", ObservationFile, 6, `"name":"keep"`, `"name":""`, `name is empty`},
+	{"empty part", MinusFile, 1, `"part":"A"`, `"part":""`, `part ""`},
+	{"time below 0", MinusFile, 2, `"t":5`, `"t":-1`, `time t is 0 or below`},
+	{"t_out below 0", MinusFile, 3, `"t_out":7`, `"t_out":-1`, `t_out`},
+	{"event type sent on", MinusFile, 4, `"events_out":[]`, `"events_out":[{"type":"GONE","key":"/k","revision":4}]`, `event type "GONE"`},
+	{"event key sent on", MinusFile, 4, `"events_out":[]`, `"events_out":[{"type":"PUT","key":"","revision":4}]`, `key is empty`},
+	{"event revision 0", MinusFile, 4, `"revision":4}`, `"revision":0}`, `event revision 0`},
+	{"header revision below 0", MinusFile, 4, `"revision":4,"events_in"`, `"revision":-5,"events_in"`, `revision -5`},
+	{"request with watch fields", MinusFile, 3, `"did":""`, `"did":"","watch":0,"revision":4,"events_in":[],"events_out":[]`, `only a response`},
+	{"lone high surrogate", MinusFile, 4, `"key":"/k"`, `"key":"/k\ud800"`, `surrogate`},
+	{"lone low surrogate", MinusFile, 4, `"key":"/k"`, `"key":"\udc00/k"`, `surrogate`},
+	{"high surrogate before a letter", MinusFile, 4, `"key":"/k"`, `"key":"\ud800\u0041"`, `surrogate`},
+	{"object in an OPEN", ObservationFile, 5, `"objects":[]`, `"objects":[{"name":"keep","version":""}]`, `object`},
+	{"MODIFIED without a name", ObservationFile, 6, `"ADDED","name":"keep"`, `"MODIFIED","name":""`, `name is empty`},
+	{"DELETED without a name", ObservationFile, 6, `"ADDED","name":"keep"`, `"DELETED","name":""`, `name is empty`},
+	{"OPEN without a version", ObservationFile, 5, `"version":"10"`, `"version":""`, `version is empty`},
+	{"ADDED without a version", ObservationFile, 6, `"version":"11"`, `"version":""`, `version is empty`},
+	{"MODIFIED without a version", ObservationFile, 6, `"ADDED","name":"keep","version":"11"`, `"MODIFIED","name":"keep","version":""`, `version is empty`},
+	{"DELETED without a version", ObservationFile, 6, `"ADDED","name":"keep","version":"11"`, `"DELETED","name":"keep","version":""`, `version is empty`},
+	{"BOOKMARK without a version", ObservationFile, 6, `"ADDED","name":"keep","version":"11"`, `"BOOKMARK","name":"","version":""`, `version is empty`},
 	{"restart start", ObservationFile, 7, `"start":7`, `"start":0`, `time start is 0`},
 	{"restart ready", ObservationFile, 7, `"ready":8`, `"ready":0`, `time ready is 0`},
 	{"metric time", MetricsFile, 2, `"t":1`, `"t":0`, `time t is 0`},
@@ -104,16 +123,44 @@ var broken = []struct {
 	{"metric value", MetricsFile, 2, `"+Inf"`, `"much"`, `value "much"`},
 }
 
+// edited is the good file with old replaced by new on one line.
+func edited(t testing.TB, f File, line int, old, new string) string {
+	t.Helper()
+	lines := goodLines(f)
+	if !strings.Contains(lines[line-1], old) {
+		t.Fatalf("the sample line has no %q to replace", old)
+	}
+	lines[line-1] = strings.Replace(lines[line-1], old, new, 1)
+	return join(lines)
+}
+
 func TestBrokenSamplesAreRefused(t *testing.T) {
 	for _, c := range broken {
 		t.Run(c.rule, func(t *testing.T) {
-			lines := goodLines(c.file)
-			if !strings.Contains(lines[c.line-1], c.old) {
-				t.Fatalf("the sample line has no %q to replace", c.old)
-			}
-			lines[c.line-1] = strings.Replace(lines[c.line-1], c.old, c.new, 1)
-			refused(t, c.file, join(lines), c.line, c.want)
+			refused(t, c.file, edited(t, c.file, c.line, c.old, c.new), c.line, c.want)
 		})
+	}
+}
+
+// Unusual lines that a real run can hold. Refusing one would throw away a good run.
+func TestUnusualLinesAreAccepted(t *testing.T) {
+	for _, c := range []struct {
+		file     File
+		line     int
+		old, new string
+	}{
+		// etcd cancels a watch from a compacted revision with header revision 0.
+		{MinusFile, 4, `"revision":4,"events_in"`, `"revision":0,"events_in"`},
+		{MinusFile, 4, `"key":"/k"`, `"key":"\ud83d\ude00"`}, // both halves of a surrogate pair
+		{MinusFile, 4, `"key":"/k"`, `"key":"\\ud800"`},      // a backslash, then letters
+		{MinusFile, 5, `"Canceled"`, `"OK"`},
+		{MinusFile, 5, `"Canceled"`, `"Unauthenticated"`}, // the last gRPC code
+		{ObservationFile, 6, `"ADDED","name":"keep","version":"11"`, `"ERROR","name":"","version":""`},
+	} {
+		data := edited(t, c.file, c.line, c.old, c.new)
+		if _, _, err := read(strings.NewReader(data), "good", c.file); err != nil {
+			t.Errorf("%s: %v", c.new, err)
+		}
 	}
 }
 
@@ -132,9 +179,13 @@ func TestBrokenFilesAreRefused(t *testing.T) {
 
 func refused(t *testing.T, f File, data string, line int, want string) {
 	t.Helper()
-	_, _, err := read(strings.NewReader(data), "some.jsonl", f)
+	run, lines, err := read(strings.NewReader(data), "some.jsonl", f)
 	if err == nil {
 		t.Fatalf("accepted:\n%s", data)
+	}
+	// Half a file must not be usable by mistake.
+	if run != (Run{}) || lines != nil {
+		t.Errorf("returned %+v %+v with the error", run, lines)
 	}
 	where := "some.jsonl:" + string(rune('0'+line)) + ":"
 	if !strings.Contains(err.Error(), where) || !strings.Contains(err.Error(), want) {
