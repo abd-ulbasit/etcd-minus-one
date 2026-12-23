@@ -8,8 +8,9 @@ set at the top of the file, and looks for one that breaks the promise. If it fin
 specs/check.sh
 ```
 
-That checks four things: the promise holds when nothing is broken, each planted break is caught, the model really
-reaches the interesting case, and the file has no type errors. About a minute. It needs Java 21 and Node 22, or newer.
+That checks five things: the promise holds when nothing is broken, each planted break is caught, the model really
+reaches the interesting case, the file has no type errors, and the saved stories are still what the model gives.
+About a minute. It needs Java 21 and Node 22, or newer.
 
 ## How to read `watch.qnt`
 
@@ -35,6 +36,28 @@ specs/check.sh unsynced
 Each prints the shortest story there is, one step at a time, showing only what that step changed.
 
 After that, remove one condition from the unbroken model yourself, predict, and run the check again. Put it back.
+
+## Saved stories
+
+`stories/` holds some of the model's stories as files. A Go test will play them against the real `minus` and compare
+after every step.
+
+```bash
+specs/stories.sh         # make them again and compare; specs/check.sh runs this too
+specs/stories.sh write   # replace them, after the model changed on purpose
+```
+
+- `drop-N.json`: one change is never sent, and at the end a client's copy is wrong. N is the seed.
+- `intact-N.json`: nothing is removed. The story has a change, a progress message that told the client something, and
+  a reconnect that lost messages.
+
+After the first line, each line is one state: the `action` that led to it, its arguments `k` (key) and `r` (revision),
+and then the variables of `watch.qnt`. The `stories.sh` script turns Quint's trace into this plain JSON.
+
+Our flag hides one change from every watch for as long as `minus` runs. So a `drop` story may drop that one change
+again after a reconnect, and at least one saved story must. The script refuses a story that drops two different
+changes, or that sends the dropped change at any time. The model allows both. A replay of these files does not cover
+those orders.
 
 ## What a pass does not mean
 

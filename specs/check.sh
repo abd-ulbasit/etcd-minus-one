@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Check the model: the promise holds, every planted break is caught, and the interesting case is reachable.
+# Then check that the saved stories are what the model gives (stories.sh).
 # Usage: specs/check.sh          all of it
 #        specs/check.sh NAME     one break, and print the shortest story that goes wrong
 # Needs: Java 21 or newer and Node 22 or newer. The first run downloads the checker (about 240 MB).
@@ -64,4 +65,6 @@ expect holds intact "$PROMISE" "nothing removed: the promise holds" || failed=1
 grep -oE '[0-9]+ distinct states' "$out/log" | tail -1 | sed 's/^/        checked every reachable state: /'
 expect broken intact "$REACHABLE" "the interesting case is reachable" || failed=1
 for b in "${BREAKS[@]}"; do expect broken "$b" "$PROMISE" "planted break is caught" || failed=1; done
+# The saved stories must still be what the model gives.
+./stories.sh || failed=1
 exit $failed
