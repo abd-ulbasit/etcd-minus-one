@@ -8,7 +8,9 @@
 # from being trusted fails too: it must never look like "no survivors".
 set -euo pipefail
 
-packages=(breaks record storejudge follow fired noticed questions agree)
+# The order decides which part of the CI job a package is in. agree takes much longer than the others, and
+# stands where its part has the three quick ones.
+packages=(record breaks storejudge follow fired noticed questions agree)
 fuzzed=(record breaks)
 
 gremlins_version=v0.6.0

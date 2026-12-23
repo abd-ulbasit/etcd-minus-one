@@ -2,6 +2,7 @@
 # file, mutator, kind (lived, timed out), column, text of the line, reason.
 # The text of the line stands in for its number, so that adding code above does not unmake a line.
 # For a bare continue or break it is the line above and then the word.
+internal/agree/answers.go	INVERT_LOOPCTRL	lived	5	if w.Name != keep && w.Name != ghost { continue	this is inside a switch, where break leaves the switch only, and the switch is the last statement of the loop body, so break and continue both go on with the next watch line
 internal/breaks/cut.go	CONDITIONALS_BOUNDARY	lived	11	if size < 0 {	protowire.ConsumeField returns a negative size for an error and at least 1 for a field, never 0
 internal/noticed/log.go	CONDITIONALS_BOUNDARY	lived	24	if oldest == 0 || t < oldest {	when t equals oldest, the branch puts the same value into oldest
 internal/fired/variants.go	INVERT_LOOPCTRL	lived	5	if m.WatchResponse == nil { continue	checkMessages runs first and makes every message of one flow (stream and direction) alike: all have a WatchResponse or none has, so leaving the flow at the first without one skips nothing
