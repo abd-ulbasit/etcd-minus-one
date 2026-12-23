@@ -7,6 +7,6 @@
 {"action":"receive","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["a"],"open":["a","b"],"ready":["a","b"],"sent":{"a":0,"b":0},"stream":[]},
 {"action":"sendChange","k":"a","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["a"],"open":["a","b"],"ready":["a","b"],"sent":{"a":1,"b":0},"stream":[{"tag":"Change","value":{"key":"a","revision":1}}]},
 {"action":"sendProgress","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["a"],"open":["a","b"],"ready":["a","b"],"sent":{"a":1,"b":0},"stream":[{"tag":"Change","value":{"key":"a","revision":1}},{"tag":"Progress","value":1}]},
-{"action":"receive","at":{"a":1,"b":0},"copy":{"a":1,"b":0},"happened":[],"log":["a"],"open":["a","b"],"ready":["a","b"],"sent":{"a":1,"b":0},"stream":[{"tag":"Progress","value":1}]},
-{"action":"receive","at":{"a":1,"b":1},"copy":{"a":1,"b":0},"happened":[],"log":["a"],"open":["a","b"],"ready":["a","b"],"sent":{"a":1,"b":0},"stream":[]}
+{"action":"receive","at":{"a":1,"b":0},"copy":{"a":1,"b":0},"happened":["change"],"log":["a"],"open":["a","b"],"ready":["a","b"],"sent":{"a":1,"b":0},"stream":[{"tag":"Progress","value":1}]},
+{"action":"receive","at":{"a":1,"b":1},"copy":{"a":1,"b":0},"happened":["change","progress"],"log":["a"],"open":["a","b"],"ready":["a","b"],"sent":{"a":1,"b":0},"stream":[]}
 ]}

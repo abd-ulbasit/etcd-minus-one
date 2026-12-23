@@ -31,6 +31,7 @@ type proxy struct {
 type logLine struct {
 	Kind, Method, Did string
 	Stream            int
+	TIn               int64         `json:"t_in"`
 	TOut              int64         `json:"t_out"`
 	Watch             *int64        `json:"watch"` // nil when the line is not about a watch response
 	EventsIn          record.Events `json:"events_in"`

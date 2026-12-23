@@ -57,11 +57,13 @@ func (p *player) changed(c change) error {
 	if err != nil {
 		return err
 	}
-	line := record.Watch{Type: record.TypeModified, Name: want.Key, Version: version(want.Revision)}
+	// The copy takes what arrived, not what was wanted, so that compare judges it as well.
+	got := response.Events[0]
+	line := record.Watch{Type: record.TypeModified, Name: string(got.Kv.Key), Version: version(got.Kv.ModRevision)}
 	switch {
-	case want.Type == record.EventDelete:
+	case got.Type == clientv3.EventTypeDelete:
 		line.Type = record.TypeDeleted
-	case response.Events[0].IsCreate():
+	case got.IsCreate():
 		line.Type = record.TypeAdded
 	}
 	return p.copies[c.key].Apply(line)

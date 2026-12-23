@@ -29,6 +29,11 @@ func replay(t *testing.T, s story, late time.Duration) error {
 	if err != nil {
 		return err
 	}
+	return p.play(s, late)
+}
+
+// play is replay on a player that the caller keeps, to read minus's log afterwards.
+func (p *player) play(s story, late time.Duration) error {
 	bothOpened := false
 	for i := 1; i < len(s.States); i++ {
 		err := p.step(s.States[i-1], s.States[i])
@@ -46,6 +51,8 @@ func replay(t *testing.T, s story, late time.Duration) error {
 		bothOpened = bothOpened || len(s.States[i].Open) == len(keys)
 		p.played++
 	}
+	// No story can make this fail. It guards the loop itself: with a wrong bound, steps would be
+	// left out and the rest could still agree.
 	if p.played != len(s.States)-1 || p.played == 0 {
 		return fmt.Errorf("%s: %d of %d steps were played", s.name, p.played, len(s.States)-1)
 	}
@@ -105,11 +112,30 @@ func TestDropStoriesFailWithoutTheFlag(t *testing.T) {
 // No saved story sends progress while a change is held, so none would see it overtake. This one is
 // written by hand, by the rules of watch.qnt, and is not the model checker's.
 func TestProgressWaitsBehindAHeldChange(t *testing.T) {
+	t.Parallel()
 	s, err := readStory("testdata/progress-behind-held.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := replay(t, s, twin); err != nil {
-		t.Error(err)
+	pl, err := planOf(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Longer than the twin's delay: the progress message has to reach minus while the change is
+	// still held, or nothing could overtake and the test would say nothing.
+	const held = 5 * time.Second
+	p, err := newPlayer(t, pl, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.play(s, held); err != nil {
+		t.Fatal(err)
+	}
+	met, err := p.progressMetHeld()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !met {
+		t.Skip("not tested: the machine paused, and the change had left before the progress message came")
 	}
 }

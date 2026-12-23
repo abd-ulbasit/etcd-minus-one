@@ -43,6 +43,12 @@ func TestTheReplayCatchesAChangedStory(t *testing.T) {
 		{"a message is left over", "intact-3.json", 19, func(s []state) {
 			s[18].Ready, s[19].At["a"] = []string{"b"}, s[18].At["a"]
 		}, noFlag, true, "after the last step: the client and the model differ: watch a: want progress"},
+		// Step 15 takes the first message on the way at step 14.
+		{"a change is another one", "intact-3.json", 19, func(s []state) { s[14].Stream[0].revision = 2 },
+			noFlag, true, "step 15 (receive): the client and the model differ: watch a: want {Type:"},
+		{"a change is a created message", "intact-3.json", 19,
+			func(s []state) { s[14].Stream[0] = message{tag: "Created", key: "a"} },
+			noFlag, true, "step 15 (receive): the client and the model differ: watch a: want created"},
 		// The story ends at the dropChange, before any later message makes the copy wrong.
 		{"no copy is wrong at the end of a drop story", "drop-1.json", 12, func([]state) {},
 			hide, true, "a drop story, but no copy is wrong at its end"},
@@ -110,6 +116,36 @@ func TestTheLogCheckRefuses(t *testing.T) {
 		{"a twin that also hid", twin, record.DidHeld, func(l []logLine) []logLine {
 			return append(l, logLine{Kind: "message", Stream: 1, Did: record.DidHid})
 		}, "the twin should hold"},
+		{"a break that also hid something else", hide, record.DidHid, func(l []logLine) []logLine {
+			return append(l, logLine{Kind: "message", Stream: 1, Did: record.DidHid})
+		}, "and did map[hid:2]"},
+		{"a break that also held something", hide, record.DidHid, func(l []logLine) []logLine {
+			return append(l, logLine{Kind: "message", Stream: 1, Did: record.DidHeld})
+		}, "and did map[held:1 hid:1]"},
+		{"a hidden answer with another change in it", hide, record.DidHid, func(l []logLine) []logLine {
+			l[2].EventsIn = record.Events{target, target}
+			return l
+		}, "minus hid it 0 times"},
+		{"a hidden change with a time it was sent", hide, record.DidHid, func(l []logLine) []logLine {
+			l[2].TOut = 1
+			return l
+		}, "minus hid it 0 times"},
+		// After a reconnect the change comes again, and by then it is due.
+		{"a twin that sent the change again", twin, record.DidHeld, func(l []logLine) []logLine {
+			return append(l, logLine{Kind: "message", Stream: 1, Did: record.DidNothing, EventsIn: record.Events{target}})
+		}, ""},
+		{"a twin that hid instead", twin, record.DidHid, nil, "the twin should hold"},
+		{"a twin that also held something else", twin, record.DidHeld, func(l []logLine) []logLine {
+			return append(l, logLine{Kind: "message", Stream: 1, Did: record.DidHeld})
+		}, "the twin should hold"},
+		{"a second Watch stream that is not one", noFlag, record.DidNothing, func(l []logLine) []logLine {
+			return append(l, logLine{Kind: "open", Method: "/etcdserverpb.KV/Range", Stream: 2})
+		}, ""},
+		{"one watch and a progress message", noFlag, record.DidNothing, func(l []logLine) []logLine {
+			all := int64(-1)
+			l[2].Watch = &all
+			return l
+		}, "do not share a stream"},
 		{"one stream too many", noFlag, record.DidNothing, func(l []logLine) []logLine {
 			return append(l, l[0])
 		}, "2 Watch streams for 1 clients"},
@@ -126,6 +162,47 @@ func TestTheLogCheckRefuses(t *testing.T) {
 		err := p.checkLog(c.late, true)
 		if (c.wantMessage == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.wantMessage)) {
 			t.Errorf("%s: checkLog says %v, want %q", c.change, err, c.wantMessage)
+		}
+	}
+}
+
+// A story can drop its change more than once, and minus has to hide it every time.
+func TestTheLogCheckCountsEveryDrop(t *testing.T) {
+	pl := plan{target: change{"a", 1}}
+	target := (&player{plan: pl}).event(pl.target)
+	sentAllTheSame := logLine{Kind: "message", Stream: 1, Did: record.DidHid,
+		EventsIn: record.Events{target}, EventsOut: record.Events{target}}
+	lines := append(goodLog(target, record.DidHid), sentAllTheSame)
+	p := &player{plan: pl, clients: 1, drops: 2, minus: &proxy{stop: func() {}, read: lines}}
+	if err := p.checkLog(hide, true); err == nil || !strings.Contains(err.Error(), "minus hid it 1 times") {
+		t.Errorf("checkLog of a drop that was sent: %v", err)
+	}
+	// A story that drops nothing cannot be a break, even if the flag did one thing.
+	p = &player{plan: pl, clients: 1, minus: &proxy{stop: func() {}, read: goodLog(target, record.DidHeld)}}
+	if err := p.checkLog(hide, true); err == nil || !strings.Contains(err.Error(), "minus hid it 0 times") {
+		t.Errorf("checkLog of a break without a drop: %v", err)
+	}
+}
+
+// A test that could not have failed must not pass as one that did.
+func TestProgressMetHeld(t *testing.T) {
+	pl := plan{target: change{"a", 1}}
+	target := (&player{plan: pl}).event(pl.target)
+	all := int64(-1)
+	held := logLine{Did: record.DidHeld, TOut: 20, EventsIn: record.Events{target}}
+	for _, c := range []struct {
+		lines []logLine
+		met   bool
+		fails bool
+	}{
+		{[]logLine{held, {Watch: &all, TIn: 10}}, true, false},
+		{[]logLine{held, {Watch: &all, TIn: 30}}, false, false},
+		{[]logLine{held}, false, true},
+		{[]logLine{{Watch: &all, TIn: 10}}, false, true},
+	} {
+		p := &player{plan: pl, minus: &proxy{read: c.lines}}
+		if met, err := p.progressMetHeld(); met != c.met || (err != nil) != c.fails {
+			t.Errorf("progressMetHeld of %+v: %v, %v", c.lines, met, err)
 		}
 	}
 }

@@ -70,3 +70,24 @@ func (p *player) checkFlag(late time.Duration, did map[string]int) error {
 	}
 	return nil
 }
+
+// progressMetHeld says whether the first progress message reached minus before the held change
+// left it. Both times are from minus's own clock.
+func (p *player) progressMetHeld() (bool, error) {
+	var left, came int64
+	for _, l := range p.minus.with(p.event(p.plan.target)) {
+		if l.Did == record.DidHeld && left == 0 {
+			left = l.TOut
+		}
+	}
+	for _, l := range p.minus.read {
+		// etcd gives a progress message the watch ID -1.
+		if l.Watch != nil && *l.Watch == -1 && came == 0 {
+			came = l.TIn
+		}
+	}
+	if left == 0 || came == 0 {
+		return false, fmt.Errorf("minus's log has no held change (t_out %d) or no progress message (t_in %d)", left, came)
+	}
+	return came < left, nil
+}
