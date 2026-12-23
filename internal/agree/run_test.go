@@ -205,6 +205,10 @@ func TestRunRefuses(t *testing.T) {
 		{"etcd passes a break", fired.Break, `a break wants "Reliable"`, func(f *folder) {
 			f.events = good(fired.Clean, "").events
 		}},
+		// ghost is missing from nothing, but one change comes twice: another promise is broken.
+		{"etcd fails a break under another name", fired.Break, `a break wants "Reliable"`, func(f *folder) {
+			f.events = func(e []model.WatchEvent) []model.WatchEvent { return slices.Insert(e, 1, e[1]) }
+		}},
 		{"etcd fails a clean run", fired.Clean, `a clean wants "pass"`, func(f *folder) {
 			f.events = good(fired.Break, "").events
 		}},

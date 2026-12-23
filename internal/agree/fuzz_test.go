@@ -28,7 +28,7 @@ func FuzzWant(f *testing.F) {
 		var fields map[string]any
 		check(t, json.Unmarshal([]byte(text), &fields))
 		variants := []fired.Variant{fired.Break, fired.Twin, fired.Clean}
-		// Three names and six quoted strings or so: a name given twice would be a seventh colon.
+		// Two braces, three names and three values are 8 tokens. A name given twice would make it 10.
 		decoder := json.NewDecoder(strings.NewReader(text))
 		tokens := 0
 		for _, err := decoder.Token(); err == nil; _, err = decoder.Token() {

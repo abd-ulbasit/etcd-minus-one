@@ -40,8 +40,9 @@ func wrongBefore(o record.Observation, deleted record.Write) string {
 }
 
 // wrongEvents applies the rule of question 3 to what was shown before the delete: a change is the
-// next write that began after the OPEN of watch 1, and each write is shown once. A repeated event
-// would otherwise pass, and give a break its no.
+// next write that began after the OPEN of watch 1, each write is shown once, and one that was
+// confirmed before the delete is shown before it. A repeated or missing event would otherwise
+// pass, and give a break its no.
 func wrongEvents(o record.Observation, deleted record.Write) string {
 	writes := o.Writes()
 	var opened int64 // the OPEN of watch 1
@@ -73,6 +74,11 @@ func wrongEvents(o record.Observation, deleted record.Write) string {
 			}
 			unshown = unshown[1:]
 		}
+	}
+	missed := func(w record.Write) bool { return w.End < deleted.Start }
+	if i := slices.IndexFunc(unshown, missed); i >= 0 {
+		return fmt.Sprintf("the watch never shows the %s of %s at version %s",
+			unshown[i].Op, unshown[i].Name, unshown[i].Version)
 	}
 	return ""
 }

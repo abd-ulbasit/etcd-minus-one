@@ -103,19 +103,25 @@ func TestEveryPartOfTheOutcomeIsCompared(t *testing.T) {
 		return Run{judged: true, files: &files{variant: fired.Break},
 			answers: questions.Report{Confirmed: yes, Agreement: yes, InOrder: yes}}
 	}
-	for name, edit := range map[string]func(*Run){
+	edits := map[string]func(*Run){
 		"name":       func(r *Run) { r.etcd.Name = "other" },
 		"question 1": func(r *Run) { r.answers.Confirmed.Verdict = questions.No },
 		"question 2": func(r *Run) { r.answers.Agreement.Verdict = questions.No },
 		"question 3": func(r *Run) { r.answers.InOrder.Verdict = questions.No },
 		"healing":    func(r *Run) { r.answers.Healed.How = questions.Never },
-	} {
-		other := base()
-		edit(&other)
-		a := Agreement{Runs: []Run{base(), base(), other}}
-		a.checkSame()
-		if len(a.Refusals) != 1 {
-			t.Errorf("%s differs: got %q", name, a.Refusals)
+	}
+	for _, variant := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
+		for name, edit := range edits {
+			runs := []Run{base(), base(), base()}
+			for i := range runs {
+				runs[i].files.variant = variant
+			}
+			edit(&runs[2])
+			a := Agreement{Runs: runs}
+			a.checkSame()
+			if len(a.Refusals) != 1 {
+				t.Errorf("%s: %s differs: got %q", variant, name, a.Refusals)
+			}
 		}
 	}
 }
@@ -137,9 +143,10 @@ func TestBoundsOfTheCleanups(t *testing.T) {
 		enough bool
 	}{
 		{"4m55s", cleanupsAt(310, 605), true},
-		{"just under 4m55s", cleanupsAt(310, 604.9), false},
+		{"just under 4m55s", cleanupsAt(310, 604.999), false},
+		{"every 2m30s", cleanupsAt(310, 460, 610), false},
 		{"6m", cleanupsAt(310, 670), true},
-		{"just over 6m", cleanupsAt(310, 670.1), false},
+		{"just over 6m", cleanupsAt(310, 670.001), false},
 		{"one before the delete and one after", cleanupsAt(10, 310), false},
 	}
 	for _, c := range cases {
@@ -278,5 +285,56 @@ func TestCutOffLogWithoutObservation(t *testing.T) {
 		check(t, err)
 		check(t, os.WriteFile(path+".gz", data[:keep(len(data))], 0o600))
 		refused(t, dir, "apiserver-2.log: unexpected EOF")
+	}
+}
+
+// A change the watch was never told of is as wrong as one it was told of twice.
+func TestWriteNeverShownBeforeTheDelete(t *testing.T) {
+	f := good(fired.Clean, "id1")
+	// After the last round before the delete, so that no get or list can tell.
+	f.add(4, write(record.OpUpdate, "keep", "14", 37, 38))
+	refused(t, f.write(t), "already wrong before the delete: the watch never shows the update of keep at version 14")
+}
+
+// Only the delete of ghost on the first watch is its arrival there.
+func TestArrivalIsTheDeleteOnTheFirstWatch(t *testing.T) {
+	for name, instead := range map[string]record.Watch{
+		"the delete on the second watch": event(2, record.TypeDeleted, "ghost", "12", 42.2),
+		"another change of ghost":        event(1, record.TypeModified, "ghost", "12", 42.2),
+	} {
+		f := good(fired.Twin, "id1")
+		i := slices.IndexFunc(f.observation.Lines, func(l record.ObservationLine) bool {
+			w, ok := l.(record.Watch)
+			return ok && w.Type == record.TypeDeleted
+		})
+		f.observation.Lines[i] = instead
+		deleted, _ := ghostDelete(f.observation)
+		if err := listedWhileLate(f.observation, deleted); err == nil || !strings.Contains(err.Error(), "never arrived") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+// The client writes an answer when it comes back, so the lines are not in the order asked.
+func TestAnswersAreTakenInTheOrderTheyWereAsked(t *testing.T) {
+	f := good(fired.Break, "id1")
+	restart := slices.IndexFunc(f.observation.Lines, func(l record.ObservationLine) bool {
+		_, ok := l.(record.Restart)
+		return ok
+	})
+	// Written first of all after the restart, but asked last.
+	f.add(restart+1, listAt(0, f.restartSecond+55, objects("13", "")))
+	// Asked right after the delete, but written after all the rounds before the restart.
+	f.add(restart, listAt(0, 40.01, objects("10", "11")))
+	times := map[string]int64{}
+	for _, m := range answerMoments(f.observation) {
+		kind, _, _ := strings.Cut(m.what, ":")
+		times[kind] = m.t
+	}
+	if times["first wrong answer"] != at(40.01) || times["last wrong answer"] <= at(40.01) {
+		t.Errorf("wrong answers: %v", times)
+	}
+	if got := times["first right list after the restart"]; got != at(f.restartSecond+35.02) {
+		t.Errorf("first right list at %d: %v", got, times)
 	}
 }

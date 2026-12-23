@@ -78,7 +78,10 @@ func answerMoments(o record.Observation) []moment {
 		restart = restarts[0]
 	}
 	right := moment{}
-	for _, a := range o.Answers() {
+	// The client writes an answer when it comes back, so one asked earlier may stand later.
+	answers := o.Answers()
+	slices.SortStableFunc(answers, func(a, b record.Answer) int { return cmp.Compare(a.Start, b.Start) })
+	for _, a := range answers {
 		if !a.OK {
 			continue // it showed nothing, and question 1 says that it failed
 		}

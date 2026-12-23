@@ -7,7 +7,8 @@
 // a row of the table.
 //
 // One gap is known: the two logs of the API server carry no run ID. Their times are held against
-// the restart, but the logs of two runs that restarted at the same moment could be swapped.
+// the restart, but the logs of two runs that restarted within about the length of a restart of
+// each other could be swapped.
 package agree
 
 import (
