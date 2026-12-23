@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -42,6 +43,14 @@ func TestTheCommandLine(t *testing.T) {
 		"-minutes 0":                  append([]string{"-minutes", "0"}, good...),
 		"would be ignored: extra":     append(good[:10:10], "extra"),
 		"flag provided but not":       {"-nonsense"},
+	}
+	// The last of two values would win without a word.
+	for _, again := range [][]string{{"-server", "https://y:1"}, {"-pki", "q"}, {"-out", "q"}, {"-run", "r2"},
+		{"-restart-command", "d"}, {"-minutes", "20", "-minutes", "1"}} {
+		args := append(slices.Clone(good), again...)
+		if _, err := parse(args, io.Discard); err == nil || !strings.Contains(err.Error(), "given twice") {
+			t.Errorf("%q: error %v, want it refused", args, err)
+		}
 	}
 	for says, args := range bad {
 		if _, err := parse(args, io.Discard); err == nil || !strings.Contains(err.Error(), says) {

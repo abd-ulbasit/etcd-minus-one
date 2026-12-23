@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -28,12 +29,19 @@ func parse(args []string, out io.Writer) (observe.Setup, error) {
 	var s observe.Setup
 	f := flag.NewFlagSet("observe", flag.ContinueOnError)
 	f.SetOutput(out)
-	f.StringVar(&s.Server, "server", "", "the API server, as https://host:port")
-	f.StringVar(&s.PKI, "pki", "", "folder with ca.crt, admin.crt and admin.key")
-	f.StringVar(&s.Out, "out", "", "folder for observation.jsonl and metrics.jsonl")
-	f.StringVar(&s.Run.ID, "run", "", "ID of this run, written into both files")
-	minutes := f.Int("minutes", 20, "minutes from the delete to the restart")
-	f.StringVar(&s.RestartCommand, "restart-command", "", "restarts the API server and returns when it is ready; run by sh")
+	text := func(into *string, name, usage string) {
+		once(f, name, usage, func(value string) error { *into = value; return nil })
+	}
+	text(&s.Server, "server", "the API server, as https://host:port")
+	text(&s.PKI, "pki", "folder with ca.crt, admin.crt and admin.key")
+	text(&s.Out, "out", "folder for observation.jsonl and metrics.jsonl")
+	text(&s.Run.ID, "run", "ID of this run, written into both files")
+	minutes := 20
+	once(f, "minutes", "minutes from the delete to the restart (default 20)", func(value string) (err error) {
+		minutes, err = strconv.Atoi(value)
+		return err
+	})
+	text(&s.RestartCommand, "restart-command", "restarts the API server and returns when it is ready; run by sh")
 	if err := f.Parse(args); err != nil {
 		return s, err
 	}
@@ -46,16 +54,29 @@ func parse(args []string, out io.Writer) (observe.Setup, error) {
 			return s, fmt.Errorf("-%s is missing", required.name)
 		}
 	}
-	if *minutes < 1 {
-		return s, fmt.Errorf("-minutes %d is below 1", *minutes)
+	if minutes < 1 {
+		return s, fmt.Errorf("-minutes %d is below 1", minutes)
 	}
-	s.Schedule = observe.DefaultSchedule(time.Duration(*minutes) * time.Minute)
+	s.Schedule = observe.DefaultSchedule(time.Duration(minutes) * time.Minute)
 	var settings []debug.BuildSetting
 	if build, ok := debug.ReadBuildInfo(); ok {
 		settings = build.Settings
 	}
 	s.Run.Part, s.Run.Commit = record.PartB, commitFrom(settings)
 	return s, nil
+}
+
+// once defines a flag that is refused the second time, as minus does. With Go's plain flags the
+// last of two wins without a word, and a run would then not be what its command seems to say.
+func once(f *flag.FlagSet, name, usage string, keep func(string) error) {
+	given := false
+	f.Func(name, usage, func(value string) error {
+		if given {
+			return errors.New("given twice; a flag may be set once")
+		}
+		given = true
+		return keep(value)
+	})
 }
 
 // commitFrom says which commit this program was built from, as far as Go recorded it.

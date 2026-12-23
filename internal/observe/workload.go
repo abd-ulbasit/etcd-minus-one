@@ -123,8 +123,8 @@ func (r *run) restart(ctx context.Context, watch *watching, command string) erro
 	if err := r.client.scrape(ctx); err != nil {
 		return fmt.Errorf("reading /metrics: %w", err)
 	}
-	if watch.hasEnded() {
-		return watch.early()
+	if err := watch.stillOpen(); err != nil {
+		return err
 	}
 	limited, cancel := context.WithTimeout(ctx, r.schedule.RestartLimit)
 	defer cancel()
@@ -161,11 +161,5 @@ func (r *run) lookAgain(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := r.rounds(ctx, watch, r.schedule.After, r.schedule.Round); err != nil {
-		return err
-	}
-	if watch.hasEnded() {
-		return watch.early()
-	}
-	return nil
+	return r.rounds(ctx, watch, r.schedule.After, r.schedule.Round)
 }

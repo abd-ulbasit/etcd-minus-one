@@ -60,17 +60,14 @@ type watching struct {
 	ended  chan struct{} // closed once the CLOSED line is written
 }
 
-func (w *watching) hasEnded() bool {
+// stillOpen is an error once the watch has ended, which nothing but a restart should make it do.
+func (w *watching) stillOpen() error {
 	select {
 	case <-w.ended:
-		return true
+		return fmt.Errorf("watch %d ended before its time", w.number)
 	default:
-		return false
+		return nil
 	}
-}
-
-func (w *watching) early() error {
-	return fmt.Errorf("watch %d ended before its time", w.number)
 }
 
 // openWatch lists, and opens a watch from that list.
@@ -95,7 +92,8 @@ func (r *run) openWatch(ctx context.Context, number int) (*watching, error) {
 	return w, nil
 }
 
-// rounds reads a round now and then every so often, for this long. It reads at least one.
+// rounds reads a round now and then every so often, for this long. It reads at least one. The
+// watch must still be open at the end.
 func (r *run) rounds(ctx context.Context, watch *watching, length, every time.Duration) error {
 	deadline := time.Now().Add(length)
 	over := time.After(length)
@@ -108,15 +106,15 @@ func (r *run) rounds(ctx context.Context, watch *watching, length, every time.Du
 		}
 		select {
 		case <-tick.C:
-			if !time.Now().Before(deadline) {
-				return nil
+			if time.Now().Before(deadline) {
+				continue
 			}
 		case <-over:
-			return nil
 		case <-watch.ended:
-			return watch.early()
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		}
+		// One exit: an ended watch and the end of the time can be ready together.
+		return watch.stillOpen()
 	}
 }
