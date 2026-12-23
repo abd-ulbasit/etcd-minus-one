@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start a fresh etcd and recorder (and, with "all", a kube-apiserver), run a command, then stop everything.
+# Start a fresh etcd and minus (and, with "all", a kube-apiserver), run a command, then stop everything.
 # Usage: lab/run.sh etcd|all COMMAND...
 set -euo pipefail
 # shellcheck source=lab/env.sh
@@ -10,14 +10,14 @@ mode=${1:-}
 shift
 
 # A server left over from elsewhere would answer in place of ours, so refuse to start.
-for port in "$ETCD_PORT" "$ETCD_PEER_PORT" "$RECORDER_PORT" "$API_PORT"; do
+for port in "$ETCD_PORT" "$ETCD_PEER_PORT" "$MINUS_PORT" "$API_PORT"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "port $port is already in use" >&2; exit 1; fi
 done
 
 "$ROOT/lab/fetch.sh" envtest
 rm -rf "$RUN"
 mkdir -p "$RUN"
-(cd "$ROOT" && go build -o "$RUN/recorder" ./cmd/recorder)
+(cd "$ROOT" && go build -o "$RUN/minus" ./cmd/minus)
 
 # start COMMAND...: run it in the background, at the head of its own process group, so that cleanup can
 # stop it together with everything it started. Ctrl-C then reaches only this script, which does the rest.
@@ -31,7 +31,7 @@ start() {
 cleanup() {
   local status=$? i
   trap '' INT TERM
-  # Newest first: the command, then the API server, the recorder and etcd.
+  # Newest first: the command, then the API server, minus and etcd.
   for ((i = ${#pids[@]} - 1; i >= 0; i--)); do
     # A negative number means the whole group. The redirect hides the shell's "Terminated" notes.
     {
@@ -67,13 +67,13 @@ start "$BIN/etcd" --data-dir="$RUN/etcd-data" \
   --initial-cluster="default=http://127.0.0.1:$ETCD_PEER_PORT" >"$RUN/etcd.log" 2>&1
 wait_for etcd curl -fsS "http://127.0.0.1:$ETCD_PORT/health"
 
-start "$RUN/recorder" -listen "127.0.0.1:$RECORDER_PORT" -etcd "127.0.0.1:$ETCD_PORT" -log "$RUN/requests.log" >"$RUN/recorder.log" 2>&1
-wait_for recorder bash -c "exec 3<>/dev/tcp/127.0.0.1/$RECORDER_PORT"
+start "$RUN/minus" -listen "127.0.0.1:$MINUS_PORT" -etcd "127.0.0.1:$ETCD_PORT" -requests "$RUN/requests.log" >"$RUN/minus.log" 2>&1
+wait_for minus bash -c "exec 3<>/dev/tcp/127.0.0.1/$MINUS_PORT"
 
 if [ "$mode" = all ]; then
   "$ROOT/lab/certs.sh"
   # A short compaction interval, so that compaction requests show up within one run.
-  start "$BIN/kube-apiserver" --etcd-servers="http://127.0.0.1:$RECORDER_PORT" --etcd-compaction-interval=5s \
+  start "$BIN/kube-apiserver" --etcd-servers="http://127.0.0.1:$MINUS_PORT" --etcd-compaction-interval=5s \
     --bind-address=127.0.0.1 --advertise-address=127.0.0.1 --endpoint-reconciler-type=none --secure-port="$API_PORT" \
     --tls-cert-file="$RUN/pki/serving.crt" --tls-private-key-file="$RUN/pki/serving.key" \
     --client-ca-file="$RUN/pki/ca.crt" --authorization-mode=RBAC \

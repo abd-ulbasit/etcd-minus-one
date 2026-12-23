@@ -27,4 +27,4 @@ else
 fi
 
 # etcd's checker needs a store that starts empty, so it gets a fresh one with no API server.
-"$ROOT/lab/run.sh" etcd "$LAB/judge" -endpoint "127.0.0.1:$RECORDER_PORT" -data-dir "$RUN/etcd-data"
+"$ROOT/lab/run.sh" etcd "$LAB/judge" -endpoint "127.0.0.1:$MINUS_PORT" -data-dir "$RUN/etcd-data"

@@ -2,7 +2,7 @@
 // then asks etcd's validators whether the answers kept etcd's promises. The list of what etcd really
 // stored is read from etcd's own log on disk (the WAL).
 //
-// It exists to show that the judge works on a store where nothing is broken, with the recorder in the
+// It exists to show that the judge works on a store where nothing is broken, with minus in the
 // path. If it passed a history it should reject, or checked nothing, every later "no promise broken"
 // would be empty. It needs a store that starts empty, and it judges only its own requests.
 package main
@@ -140,7 +140,7 @@ func run(endpoint, dataDir string) error {
 }
 
 func main() {
-	endpoint := flag.String("endpoint", "127.0.0.1:21791", "address of etcd, or of the recorder in front of it")
+	endpoint := flag.String("endpoint", "127.0.0.1:21791", "address of etcd, or of minus in front of it")
 	dataDir := flag.String("data-dir", "", "etcd's data folder, which must start empty")
 	flag.Parse()
 	if err := run(*endpoint, *dataDir); err != nil {
