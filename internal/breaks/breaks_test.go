@@ -2,6 +2,7 @@ package breaks
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,6 +161,20 @@ func TestRefusesWhatItCannotJudge(t *testing.T) {
 		}
 		// A refused response must not fix the revision.
 		step(t, b.NewStream(), t0, encode(t, del(9)), nil, t0, "")
+	}
+}
+
+// minus stops on this error, so it has to say which response it was.
+func TestFragmentErrorNamesTheResponse(t *testing.T) {
+	in, err := proto.Marshal(&pb.WatchResponse{Header: &pb.ResponseHeader{Revision: 100}, WatchId: 7,
+		Fragment: true, Events: []*mvccpb.Event{del(5), put("k", 5)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = newBreak(0).NewStream().Step(t0, in)
+	want := "watch 7, revision 100, 2 events: it is a fragment"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("got %v, want an error with %q", err, want)
 	}
 }
 

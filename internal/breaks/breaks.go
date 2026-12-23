@@ -7,7 +7,6 @@
 package breaks
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -75,7 +74,8 @@ func (s *Stream) Step(now time.Time, response []byte) ([]Out, error) {
 	}
 	// One revision could then be spread over several messages, which we have not tested.
 	if decoded.Fragment {
-		return nil, errors.New("deciding about a watch response: it is a fragment")
+		return nil, fmt.Errorf("deciding about watch %d, revision %d, %d events: it is a fragment",
+			decoded.WatchId, decoded.GetHeader().GetRevision(), len(decoded.Events))
 	}
 
 	s.b.mu.Lock()

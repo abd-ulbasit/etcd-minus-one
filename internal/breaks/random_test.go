@@ -137,23 +137,64 @@ func TestRandomOrders(t *testing.T) {
 	}
 }
 
-// Streams run on their own goroutines in minus. This is for the race detector. It takes
-// many new breaks, because only the pick at the start writes to what all streams share.
+// Streams run on their own goroutines in minus. Every stream here gets a delete of another
+// revision, so two streams that each pick for themselves do not agree. It takes many new
+// breaks, because only the pick at the start writes to what all streams share. Run it with
+// -race too: a missing lock does not always change an answer.
 func TestStreamsAtTheSameTime(t *testing.T) {
-	in, want := encode(t, del(5), put("k", 6)), encode(t, put("k", 6))
-	for range 200 {
-		b, start := newBreak(0), make(chan struct{})
+	var in [8][]byte
+	for i := range in {
+		in[i] = encode(t, del(int64(i+1)), put("k", 100))
+	}
+	for _, late := range []time.Duration{0, time.Second} {
+		for range 1000 {
+			b, start := newBreak(late), make(chan struct{})
+			var out [len(in)][]Out
+			var wg sync.WaitGroup
+			for i := range in {
+				wg.Go(func() {
+					s := b.NewStream()
+					<-start
+					var err error
+					if out[i], err = s.Step(t0, in[i]); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			close(start)
+			wg.Wait()
+			picked := 0
+			for i, o := range out {
+				if len(o) != 1 {
+					t.Fatalf("late %v, stream %d: got %d messages", late, i, len(o))
+				}
+				if o[0].Did != "" {
+					picked++
+				} else if !bytes.Equal(o[0].Bytes, in[i]) {
+					t.Fatalf("late %v, stream %d: changed a response the flag did not claim", late, i)
+				}
+			}
+			if picked != 1 {
+				t.Fatalf("late %v: %d revisions picked, want one", late, picked)
+			}
+		}
+	}
+}
+
+// The order of a stream is kept under the same mutex as the pick. This is for the race
+// detector: without -race, nothing here is likely to fail.
+func TestOneStreamFromManyGoroutines(t *testing.T) {
+	in := encode(t, del(5))
+	for _, late := range []time.Duration{0, time.Second} {
+		s := newBreak(late).NewStream()
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
-				s := b.NewStream()
-				<-start
-				if out, err := s.Step(t0, in); err != nil || len(out) != 1 || !bytes.Equal(out[0].Bytes, want) {
-					t.Errorf("got %v, %v", out, err)
+				if _, err := s.Step(t0, in); err != nil {
+					t.Error(err)
 				}
 			})
 		}
-		close(start)
 		wg.Wait()
 	}
 }

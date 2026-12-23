@@ -9,7 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// matches counts the events of the flag's key, and those among them at revision rev.
+// matches counts the events of the flag's key at revision rev.
 func matches(response *pb.WatchResponse, rev int64) (n int) {
 	for _, e := range response.Events {
 		if string(e.GetKv().GetKey()) == ghost && e.GetKv().GetModRevision() == rev {
