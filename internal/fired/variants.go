@@ -101,10 +101,10 @@ func checkTwin(x index, seen sightings, late int64) error {
 			}
 		}
 	}
-	return checkDelays(seen, late)
+	return checkDelays(x, seen, late)
 }
 
-func checkDelays(seen sightings, late int64) error {
+func checkDelays(x index, seen sightings, late int64) error {
 	first, limit := seen.messages[0], blockTimeout.Microseconds()
 	wait := first.TOut - first.TIn
 	// A message that was never sent has t_out 0, so its wait is below 0.
@@ -115,6 +115,13 @@ func checkDelays(seen sightings, late int64) error {
 	}
 	for _, m := range seen.messages {
 		if !seen.delivered(m) {
+			// Only a stream that closed before the change was due excuses a watch that was
+			// waiting for it. checkTimes has seen to it that an unsent message has a close.
+			due := first.TIn + late
+			if end := x.closes[m.Stream].T; (m.TIn < due || m.Did == record.DidHeld) && end >= due {
+				return fmt.Errorf("rule: every watch that saw it during the delay got it on time: "+
+					"stream %d was not sent it, closed at %d, due at %d", m.Stream, end, due)
+			}
 			continue
 		}
 		wait := m.TOut - first.TIn
@@ -201,7 +208,9 @@ func movedPast(m record.Message, after []record.Message, watch, revision int64) 
 	if m.Revision < revision {
 		return false
 	}
-	// Progress for all watches of a stream has watch -1.
+	// Progress for all watches of a stream has watch -1. etcd also answers a refused create
+	// with watch -1, and the log has no field that tells the two apart. So this can take a
+	// refused create for progress.
 	if m.Watch == -1 {
 		return true
 	}

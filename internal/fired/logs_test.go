@@ -70,7 +70,12 @@ func held(m record.Message, t float64) record.Message {
 }
 
 func compaction(stream int, t float64, status string) []record.LogLine {
-	return []record.LogLine{open(stream, methodCompact),
+	return call(stream, methodCompact, t, status)
+}
+
+// call is a unary call: one request, one response and the end of its stream.
+func call(stream int, method string, t float64, status string) []record.LogLine {
+	return []record.LogLine{open(stream, method),
 		plain(stream, record.DirRequest, 1, t), plain(stream, record.DirResponse, 1, t+0.1),
 		record.Close{Stream: stream, Status: status, T: at(t + 0.2)}}
 }
@@ -78,6 +83,9 @@ func compaction(stream int, t float64, status string) []record.LogLine {
 func log(flag, to string, late int64, lines ...record.LogLine) record.Log {
 	lines = append(lines, compaction(8, 300, "OK")...)
 	lines = append(lines, compaction(9, 400, "Unavailable")...)
+	// Stream numbers are not in the order of time, and other calls end OK too.
+	lines = append(lines, compaction(10, 200, "OK")...)
+	lines = append(lines, call(11, "/etcdserverpb.KV/Range", 250, "OK")...)
 	return record.Log{Run: record.Run{ID: "r1", Part: record.PartB, Commit: "abc",
 		Setting: &record.Setting{Flag: flag, Target: to, LateUS: late}}, Lines: lines}
 }

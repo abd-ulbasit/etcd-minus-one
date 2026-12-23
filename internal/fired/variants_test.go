@@ -58,8 +58,14 @@ func TestBreakRules(t *testing.T) {
 		{"only an older event follows", Break, afterTheHiding(answer(1, 4, 5.1, 6, ghostPut)), later},
 		{"progress below the revision", Break, afterTheHiding(answer(1, 4, 5.1, 4), answer(1, 5, 6, 4)), later},
 		{"last empty answer may be a cancel", Break, afterTheHiding(answer(1, 4, 5.1, 6)), later},
+		{"newer only before the loss", Break,
+			both(afterTheHiding(answer(1, 4, 5.1, 4)), change(1, 1, func(m *record.Message) { m.Revision = 9 })), later},
+		{"progress of another watch", Break,
+			afterTheHiding(watchID(answer(1, 4, 5.1, 5), 1), answer(1, 5, 6, 4)), later},
+		{"only another watch is answered after it", Break,
+			afterTheHiding(answer(1, 4, 5.1, 5), watchID(answer(1, 5, 6, 5), 1)), later},
 		{"newer event never sent", Break,
-			both(afterTheHiding(answer(1, 4, 5.1, 6, keepPut), closed(1)), change(1, 4, unsent)), later},
+			both(afterTheHiding(answer(1, 4, 5.1, 6, keepPut), closedAt(1, 6)), change(1, 4, unsent)), later},
 	})
 }
 
@@ -84,16 +90,13 @@ func TestProgressIsALaterMessage(t *testing.T) {
 
 func TestTwinRules(t *testing.T) {
 	first := "the first watch"
-	sent := func(stream, pos int, t float64) edit {
-		return change(stream, pos, func(m *record.Message) { m.TOut = at(t) })
-	}
 	refuses(t, []broken{
 		{"target never seen", Twin, noTarget, "the target was seen"},
 		{"something hidden", Twin, replace(1, 2, hidden(answer(1, 2, 2, 4, ghostPut))), "nothing is hidden"},
 		{"not marked", Twin, change(1, 3, func(m *record.Message) { m.Did = "" }), first},
 		{"too early", Twin, both(sent(1, 3, 6.999), sent(2, 2, 7.001)), first},
 		{"at 3 seconds", Twin, both(sent(1, 3, 8), sent(1, 4, 8)), first},
-		{"never sent", Twin, both(add(closed(1)), change(1, 3, unsent), change(1, 4, unsent)), first},
+		{"never sent", Twin, both(add(closedAt(1, 6)), change(1, 3, unsent), change(1, 4, unsent)), first},
 		{"another watch got it early", Twin, sent(2, 2, 6.5), "no watch got it earlier"},
 		{"another watch waited too long", Twin, sent(2, 2, 8), "on time"},
 		{"held something else", Twin, change(1, 4, func(m *record.Message) { m.Did = record.DidHeld }), "only the change is held"},
@@ -103,7 +106,7 @@ func TestTwinRules(t *testing.T) {
 func TestCleanRules(t *testing.T) {
 	refuses(t, []broken{
 		{"delete never seen", Clean, noTarget, "the target was seen"},
-		{"delete never sent", Clean, both(add(closed(1)), change(1, 3, unsent)), "got the change"},
+		{"delete never sent", Clean, both(add(closedAt(1, 6)), change(1, 3, unsent)), "got the change"},
 		{"flag did something", Clean, change(1, 3, func(m *record.Message) { m.Did = record.DidHeld }), "did is empty"},
 	})
 }

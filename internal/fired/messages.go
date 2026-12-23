@@ -47,20 +47,35 @@ func hidAll(m record.Message) bool {
 
 func (x index) checkMessage(m record.Message) error {
 	// A watch response that was not decoded could hold the change without anyone seeing it here.
-	isWatch := m.Dir == record.DirResponse && x.methods[m.Stream] == methodWatch
+	isWatch := m.Dir == record.DirResponse && x.opens[m.Stream].Method == methodWatch
 	if isWatch != (m.WatchResponse != nil) {
 		return fmt.Errorf("rule: every watch response is decoded, and nothing else has watch fields")
 	}
 	if m.Did != record.DidNothing && !isWatch {
 		return fmt.Errorf("rule: only a watch response can be touched by the flag: did %q", m.Did)
 	}
-	if _, closed := x.closes[m.Stream]; m.TOut == 0 && !hidAll(m) && !closed {
-		return fmt.Errorf("rule: a message not sent was hidden, or its stream closed")
+	if err := x.checkTimes(m); err != nil {
+		return err
 	}
 	if m.Did == record.DidHid {
 		return checkHid(m)
 	}
 	return checkUntouched(m)
+}
+
+// checkTimes holds a message against the open and close lines of its stream. Every stream
+// closes in the end, so a close excuses an unsent message only if it came before the message
+// had to leave: at once, or a delay that is always below blockTimeout.
+func (x index) checkTimes(m record.Message) error {
+	end, closed := x.closes[m.Stream]
+	if m.TIn < x.opens[m.Stream].T || (closed && max(m.TIn, m.TOut) > end.T) {
+		return fmt.Errorf("rule: a message comes and goes while its stream is open: t_in %d, t_out %d",
+			m.TIn, m.TOut)
+	}
+	if m.TOut == 0 && !hidAll(m) && (!closed || end.T-m.TIn >= blockTimeout.Microseconds()) {
+		return fmt.Errorf("rule: a message not sent was hidden, or its stream closed before it was due")
+	}
+	return nil
 }
 
 // checkUntouched is for a message passed on or held: what left is what came.

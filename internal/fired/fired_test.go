@@ -10,7 +10,7 @@ import (
 )
 
 func TestGoodLogsPass(t *testing.T) {
-	compacted := []int64{at(300.2)}
+	compacted := []int64{at(200.2), at(300.2)}
 	for variant, want := range map[Variant]Report{
 		Break: {Revision: 5, FirstSeen: at(5), Compactions: compacted},
 		Twin: {Revision: 5, FirstSeen: at(5), Compactions: compacted, Got: []Got{

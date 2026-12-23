@@ -26,8 +26,9 @@ func openLast(l *record.Log) {
 	add(open(1, methodWatch))(l)
 }
 
-func closed(stream int) record.Close {
-	return record.Close{Stream: stream, Status: "Canceled", T: at(500)}
+// closedAt is the close line of a stream that ended at second t.
+func closedAt(stream int, t float64) record.Close {
+	return record.Close{Stream: stream, Status: "Canceled", T: at(t)}
 }
 
 func TestSettingMustFitTheVariant(t *testing.T) {
@@ -47,9 +48,10 @@ func TestStreamsAndPositions(t *testing.T) {
 	refuses(t, []broken{
 		{"never opened", Break, without(isOpen(1)), "opened before use"},
 		{"opened too late", Clean, openLast, "opened before use"},
-		{"close of an unknown stream", Clean, add(closed(7)), "opened before use"},
+		{"close of an unknown stream", Clean, add(closedAt(7, 500)), "opened before use"},
 		{"opened twice", Clean, add(open(1, methodWatch)), "opened once"},
-		{"closed twice", Clean, add(closed(1), closed(1)), "closed once"},
+		{"closed twice", Clean, add(closedAt(1, 500), closedAt(1, 500)), "closed once"},
+		{"first message missing", Clean, change(2, 1, func(m *record.Message) { m.Pos = 2 }), "no gap in pos"},
 		{"gap", Clean, change(1, 3, func(m *record.Message) { m.Pos = 4 }), "no gap in pos"},
 		{"same pos twice", Clean, add(answer(1, 3, 6, 5)), "no gap in pos"},
 		{"a request is missing", Clean, add(plain(2, record.DirRequest, 3, 6)), "no gap in pos"},
@@ -62,12 +64,13 @@ func TestStreamsAndPositions(t *testing.T) {
 func TestUnsentMessages(t *testing.T) {
 	refuses(t, []broken{
 		{"stream still open", Clean, change(1, 3, unsent), "hidden, or its stream closed"},
-		{"a later one was sent", Break, both(change(2, 1, unsent), add(closed(2))), "hidden, or its stream closed"},
+		{"a later one was sent", Clean, both(add(answer(2, 2, 5, 5), answer(2, 3, 5, 5), closedAt(2, 6)),
+			change(2, 2, unsent)), "hidden, or its stream closed"},
 	})
 	// Unsent at the end of a closed stream is fine, with events_out written either way.
 	for _, events := range []record.Events{nil, {ghostDelete}} {
 		l := goodClean()
-		add(answer(2, 2, 5, 5, ghostDelete), closed(2))(&l)
+		add(answer(2, 2, 5, 5, ghostDelete), closedAt(2, 6))(&l)
 		change(2, 2, func(m *record.Message) { unsent(m); m.EventsOut = events })(&l)
 		if _, err := Check(l, wants[Clean]); err != nil {
 			t.Errorf("events_out %v: %v", events, err)
@@ -86,7 +89,7 @@ func TestNothingAlteredThatTheFlagDidNotClaim(t *testing.T) {
 		{"held with other bytes", Twin, change(1, 3, func(m *record.Message) { m.HashOut = "bb" }), "hash_in equals hash_out"},
 		{"event gone", Clean, change(1, 3, func(m *record.Message) { m.EventsOut = nil }), "events in equal events out"},
 		{"event gone from a held one", Twin, change(1, 3, func(m *record.Message) { m.EventsOut = nil }), "events in equal events out"},
-		{"event made up in an unsent one", Clean, both(add(closed(2), answer(2, 2, 6, 5)),
+		{"event made up in an unsent one", Clean, both(add(closedAt(2, 7), answer(2, 2, 6, 5)),
 			change(2, 2, func(m *record.Message) { unsent(m); m.EventsOut = record.Events{keepPut} })), "events in equal events out"},
 		{"request marked", Clean, add(func() record.Message {
 			m := plain(2, record.DirRequest, 2, 6)

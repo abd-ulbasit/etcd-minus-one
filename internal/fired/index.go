@@ -15,23 +15,23 @@ type flow struct {
 }
 
 type index struct {
-	methods map[int]string
-	closes  map[int]record.Close
-	flows   map[flow][]record.Message // sorted by pos
-	order   []flow                    // the flows, sorted, so that the same log gives the same error
+	opens  map[int]record.Open
+	closes map[int]record.Close
+	flows  map[flow][]record.Message // sorted by pos
+	order  []flow                    // the flows, sorted, so that the same log gives the same error
 }
 
 // indexLog sorts the lines by stream and checks that each stream was opened before anything
 // else was written of it.
 func indexLog(log record.Log) (index, error) {
-	x := index{methods: map[int]string{}, closes: map[int]record.Close{}, flows: map[flow][]record.Message{}}
+	x := index{opens: map[int]record.Open{}, closes: map[int]record.Close{}, flows: map[flow][]record.Message{}}
 	for _, line := range log.Lines {
 		switch l := line.(type) {
 		case record.Open:
-			if _, twice := x.methods[l.Stream]; twice {
+			if _, twice := x.opens[l.Stream]; twice {
 				return x, fmt.Errorf("rule: every stream is opened once: stream %d", l.Stream)
 			}
-			x.methods[l.Stream] = l.Method
+			x.opens[l.Stream] = l
 		case record.Close:
 			if _, twice := x.closes[l.Stream]; twice {
 				return x, fmt.Errorf("rule: every stream is closed once: stream %d", l.Stream)
@@ -53,7 +53,7 @@ func indexLog(log record.Log) (index, error) {
 }
 
 func (x index) opened(stream int) error {
-	if _, open := x.methods[stream]; !open {
+	if _, open := x.opens[stream]; !open {
 		return fmt.Errorf("rule: every stream is opened before use: stream %d", stream)
 	}
 	return nil
@@ -73,7 +73,7 @@ func (x *index) sort() {
 func (x index) compactions() []int64 {
 	var times []int64
 	for stream, c := range x.closes {
-		if x.methods[stream] == methodCompact && c.Status == "OK" {
+		if x.opens[stream].Method == methodCompact && c.Status == "OK" {
 			times = append(times, c.T)
 		}
 	}
