@@ -185,6 +185,12 @@ func checkNobodyGotIt(x index, revision int64) error {
 }
 
 // checkSomethingLater wants proof that a watch moved past the change. Until then it is only late.
+//
+// A message with a t_out may still not have arrived: gRPC only took it, and the stream may have
+// been cut right after. This rule is not made stricter for that, because in run A the later
+// message is normally the last one on its stream (issue 48). Instead the verdict of package agree
+// refuses a break unless the client itself shows the later message: etcd's checker must say
+// Reliable, and none of the three questions may be "cannot judge".
 func checkSomethingLater(x index, lost []record.Message, revision int64) error {
 	for _, l := range lost {
 		responses := x.flows[flow{l.Stream, record.DirResponse}]

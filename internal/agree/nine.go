@@ -1,0 +1,174 @@
+package agree
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
+)
+
+// What a row asks of nine runs, docs/milestones/1.md.
+const (
+	runsPerVariant = 3
+	allRuns        = 3 * runsPerVariant
+	// watched is how long a run must look between the confirmed delete and the restart.
+	watched = 20 * time.Minute
+)
+
+// The bounds of "about 5 minutes apart". The compactor of the API server waits the whole
+// interval, 5 minutes by default, only after its last round has ended, then makes a
+// transaction and the Compact call:
+// https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/etcd3/compact.go
+// So two calls are never much less than 5 minutes apart. minus notes the end of a call a moment
+// after it has answered, so a few seconds less are allowed. A round without a Compact call
+// makes the gap 10 minutes or more. 6 minutes leaves a slow machine a minute, and is far from that.
+const (
+	cleanupLow  = 5*time.Minute - 5*time.Second
+	cleanupHigh = 6 * time.Minute
+)
+
+// Agreement is the verdict on nine folders.
+type Agreement struct {
+	Runs     []Run
+	Refusals []string // every reason, empty when the runs agree
+	Noticed  []string // who noticed, only when the runs agree
+}
+
+// ExitCode is 0 only when nothing is refused.
+func (a Agreement) ExitCode() int { return exitCode(a.Refusals) }
+
+func (a *Agreement) refuse(format string, args ...any) {
+	a.Refusals = append(a.Refusals, fmt.Sprintf(format, args...))
+}
+
+// Agree judges every folder again from its raw files and says whether the runs agree. rulesDir
+// holds the alert rules, or is "" when there is none to look in.
+func Agree(dirs []string, rulesDir string) Agreement {
+	var a Agreement
+	if len(dirs) != allRuns {
+		a.refuse("want exactly %d folders, got %d", allRuns, len(dirs))
+	}
+	for _, dir := range dirs {
+		run := Judge(dir)
+		for _, reason := range run.Refusals {
+			a.refuse("%s: %s", dir, reason)
+		}
+		a.checkLength(run)
+		a.Runs = append(a.Runs, run)
+	}
+	a.checkVariants()
+	a.checkIDs()
+	a.checkCommits()
+	a.checkSame()
+	a.whoNoticed(rulesDir)
+	return a
+}
+
+// checkLength wants the run to be long enough for the history to be cleaned up.
+func (a *Agreement) checkLength(run Run) {
+	f := run.files
+	deleted, ok := ghostDelete(f.observation)
+	restarts := restartsOf(f.observation)
+	if !ok || len(restarts) != 1 {
+		a.refuse("%s: cannot measure the run: it needs the delete of ghost and one restart", run.Dir)
+		return
+	}
+	restart := restarts[0].Start
+	if got := time.Duration(restart-deleted.End) * time.Microsecond; got < watched {
+		a.refuse("%s: %s between the delete and the restart, want %s or more", run.Dir, got, watched)
+	}
+	// A log that was refused has no clean-ups to count, and its refusal is listed already.
+	if f.flagB == nil {
+		return
+	}
+	var between []int64
+	for _, t := range f.flagB.Compactions {
+		if t >= deleted.End && t <= restart {
+			between = append(between, t)
+		}
+	}
+	for i := 1; i < len(between); i++ {
+		gap := time.Duration(between[i]-between[i-1]) * time.Microsecond
+		if gap >= cleanupLow && gap <= cleanupHigh {
+			return
+		}
+	}
+	a.refuse("%s: no two history clean-ups about 5 minutes apart between the delete and the restart: "+
+		"%d successful Compact calls there", run.Dir, len(between))
+}
+
+func (a *Agreement) checkVariants() {
+	count := map[fired.Variant]int{}
+	for _, run := range a.Runs {
+		count[run.files.variant]++
+	}
+	for _, v := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
+		if count[v] != runsPerVariant {
+			a.refuse("want %d %s runs, got %d", runsPerVariant, v, count[v])
+		}
+	}
+}
+
+// checkIDs also finds one folder that is given twice, under whatever name.
+func (a *Agreement) checkIDs() {
+	seen := map[string]string{}
+	for _, run := range a.Runs {
+		id := run.files.id
+		if other, twice := seen[id]; twice && id != "" {
+			a.refuse("%s and %s have the same run ID %q: nine runs need nine IDs", other, run.Dir, id)
+		}
+		seen[id] = run.Dir
+	}
+}
+
+// checkCommits wants one commit, known and clean, in every file of every run.
+func (a *Agreement) checkCommits() {
+	var all []string
+	for _, run := range a.Runs {
+		for _, c := range run.files.commits {
+			if c.value == "unknown" || strings.HasSuffix(c.value, "-modified") {
+				a.refuse("%s: %s was built from commit %q: want a known commit without changes",
+					run.Dir, c.file, c.value)
+			}
+			if !slices.Contains(all, c.value) {
+				all = append(all, c.value)
+			}
+		}
+	}
+	if len(all) != 1 {
+		a.refuse("want one commit in every file of every run, got %q", all)
+	}
+}
+
+// checkSame lists the runs of a variant that differ. They are never averaged.
+func (a *Agreement) checkSame() {
+	for _, v := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
+		var told, outcomes []string
+		for _, run := range a.Runs {
+			if run.files.variant != v || !run.judged {
+				continue
+			}
+			outcome := outcomeOf(run)
+			told = append(told, run.Dir+": "+outcome)
+			if !slices.Contains(outcomes, outcome) {
+				outcomes = append(outcomes, outcome)
+			}
+		}
+		if len(outcomes) > 1 {
+			a.refuse("the %s runs disagree: %s", v, strings.Join(told, "; "))
+		}
+	}
+}
+
+// outcomeOf is what must be the same in the runs of one variant: the name, the three answers
+// and how it healed. The reasons and times differ from run to run.
+func outcomeOf(run Run) string {
+	verdicts := []questions.Verdict{
+		run.answers.Confirmed.Verdict, run.answers.Agreement.Verdict, run.answers.InOrder.Verdict,
+	}
+	return fmt.Sprintf("name %s, answers %s/%s/%s, healed %q", run.etcd.Name,
+		verdicts[0], verdicts[1], verdicts[2], run.answers.Healed.How)
+}

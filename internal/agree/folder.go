@@ -1,0 +1,180 @@
+package agree
+
+// One run is one folder:
+//
+//	want.json  a/minus.jsonl  a/saved/  b/minus.jsonl  b/observation.jsonl
+//	b/metrics.jsonl  b/apiserver-1.log  b/apiserver-2.log
+//
+// Every file under a/ and b/ may be NAME.gz instead.
+
+import (
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
+)
+
+// files is what a folder holds. A part that could not be read is left empty, and said in problems.
+type files struct {
+	row         Row
+	variant     fired.Variant
+	id          string
+	logA, logB  record.Log
+	observation record.Observation
+	metrics     record.Metrics
+	saved       storejudge.Result
+	flagB       *fired.Report // of run B, nil when package fired refused it or was not asked
+	ids         []from        // the run ID each file carries
+	commits     []from
+	problems    []string
+}
+
+// from is a value and the file it was read from.
+type from struct{ file, value string }
+
+func (f *files) fail(format string, args ...any) {
+	f.problems = append(f.problems, fmt.Sprintf(format, args...))
+}
+
+// readFolder reads everything, also after a failure, so that all reasons are told at once.
+func readFolder(dir string) *files {
+	f := &files{}
+	f.readWant(filepath.Join(dir, "want.json"))
+	f.logA = readLines(f, dir, "a/minus.jsonl", record.PartA, record.ReadLog, func(l record.Log) record.Run { return l.Run })
+	f.logB = readLines(f, dir, "b/minus.jsonl", record.PartB, record.ReadLog, func(l record.Log) record.Run { return l.Run })
+	f.observation = readLines(f, dir, "b/observation.jsonl", record.PartB, record.ReadObservation,
+		func(o record.Observation) record.Run { return o.Run })
+	f.metrics = readLines(f, dir, "b/metrics.jsonl", record.PartB, record.ReadMetrics,
+		func(m record.Metrics) record.Run { return m.Run })
+	f.readSaved(filepath.Join(dir, "a", "saved"))
+	for _, name := range []string{"b/apiserver-1.log", "b/apiserver-2.log"} {
+		if err := notEmptyLog(filepath.Join(dir, name)); err != nil {
+			f.fail("%s: %v", name, err)
+		}
+	}
+	for _, id := range f.ids {
+		if f.id != "" && id.value != f.id {
+			f.fail("run IDs differ: want.json has %q, %s has %q", f.id, id.file, id.value)
+		}
+	}
+	return f
+}
+
+func (f *files) readWant(path string) {
+	var want struct {
+		Row     int           `json:"row"`
+		Variant fired.Variant `json:"variant"`
+		Run     string        `json:"run"`
+	}
+	var fields map[string]json.RawMessage
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = errors.Join(json.Unmarshal(data, &fields), json.Unmarshal(data, &want))
+	}
+	if err != nil {
+		f.fail("want.json: %v", err)
+		return
+	}
+	for name := range fields {
+		if name != "row" && name != "variant" && name != "run" {
+			f.fail("want.json: unknown field %q", name)
+		}
+	}
+	i := slices.IndexFunc(rows, func(r Row) bool { return r.Number == want.Row })
+	if i < 0 {
+		f.fail("want.json: unknown row %d", want.Row)
+	} else {
+		f.row = rows[i]
+	}
+	if !slices.Contains([]fired.Variant{fired.Break, fired.Twin, fired.Clean}, want.Variant) {
+		f.fail("want.json: unknown variant %q", want.Variant)
+	}
+	if want.Run == "" {
+		f.fail("want.json: no run ID")
+	}
+	f.variant, f.id = want.Variant, want.Run
+}
+
+// readLines reads one of the files of package record and notes who it says it is.
+func readLines[T any](f *files, dir, name, part string, read func(string) (T, error), run func(T) record.Run) T {
+	path, err := plainOrZipped(filepath.Join(dir, name))
+	var content T
+	if err == nil {
+		content, err = read(path)
+	}
+	if err != nil {
+		f.fail("%s: %v", name, err)
+		return content
+	}
+	header := run(content)
+	if header.Part != part {
+		f.fail("%s: it is of part %s, not of part %s", name, header.Part, part)
+	}
+	f.ids = append(f.ids, from{name, header.ID})
+	f.commits = append(f.commits, from{name, header.Commit})
+	return content
+}
+
+// plainOrZipped finds path or path.gz. With both we could not say which one is the run.
+func plainOrZipped(path string) (string, error) {
+	var found []string
+	for _, p := range []string{path, path + ".gz"} {
+		_, err := os.Stat(p)
+		if err == nil {
+			found = append(found, p)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", errors.New("the file is missing, plain and as .gz")
+	case 2:
+		return "", errors.New("the file is there both plain and as .gz")
+	}
+	return found[0], nil
+}
+
+// openPlainOrZipped opens path or path.gz as plain text. Closing closes the file.
+func openPlainOrZipped(path string) (io.ReadCloser, error) {
+	path, err := plainOrZipped(path)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(path)
+	if err != nil || !strings.HasSuffix(path, ".gz") {
+		return file, err
+	}
+	unzipped, err := gzip.NewReader(file)
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{unzipped, file}, nil
+}
+
+// notEmptyLog reads the whole log, so that a cut off .gz is found too.
+func notEmptyLog(path string) error {
+	log, err := openPlainOrZipped(path)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	n, err := io.Copy(io.Discard, log)
+	if err == nil && n == 0 {
+		return errors.New("the file is empty")
+	}
+	return err
+}
