@@ -21,6 +21,7 @@ file() {
 }
 
 # part NAME RUN SKIPPED: package NAME with RUN+3 statements its test runs and SKIPPED it does not.
+# The test runs them 100 times, so that how often a statement ran cannot count towards the floor.
 part() {
   {
     printf 'package %s\n\nfunc F(more bool) (n int) {\n\tn = 0\n' "$1"
@@ -29,15 +30,17 @@ part() {
     for ((i = 0; i < $3; i++)); do printf '\t\tn++\n'; done
     printf '\t}\n\treturn n\n}\n'
   } | file "$1/$1.go"
-  printf 'package %s\n\nimport "testing"\n\nfunc TestF(t *testing.T) { F(false) }\n' "$1" | file "$1/$1_test.go"
+  printf 'package %s\n\nimport "testing"\n\nfunc TestF(t *testing.T) {\n\tfor range 100 {\n\t\tF(false)\n\t}\n}\n' "$1" | file "$1/$1_test.go"
 }
 
 # expect pass|fail PATTERN: run the script on the module. The pattern makes sure it failed for the
-# reason we planted and not for another one, such as a module that does not build.
+# reason we planted and not for another one, such as a module that does not build. A module with its own
+# copy of the script is run as "make test" runs it: with no folder, and here from somewhere else.
 failed=0
 expect() {
-  local got=pass
-  "$script" "$dir" >"$dir.out" 2>&1 || got=fail
+  local got=pass run=("$script" "$dir")
+  [ ! -e "$dir/scripts/coverage.sh" ] || run=("$dir/scripts/coverage.sh")
+  (cd "$tmp" && "${run[@]}") >"$dir.out" 2>&1 || got=fail
   if [ "$got" = "$1" ] && grep -qE -- "$2" "$dir.out"; then return; fi
   echo "coverage-test.sh: ${dir##*/}: wanted $1 with /$2/, got $got:" >&2
   cat "$dir.out" >&2
@@ -129,9 +132,10 @@ func main() { println() }
 GO
 expect pass '0\.0% +tmp +main'
 
-# Only the package name exempts, not the folder. All our commands live under cmd/.
+# Only the exact package name exempts: not the folder, as all our commands live under cmd/, and not a
+# name with "main" in it.
 module folder && file cmd/main/x.go <<'GO'
-package x
+package domain
 
 func F() {}
 GO
@@ -166,6 +170,31 @@ module order && part high 14 0 && part low 14 3
 expect pass 'tmp/low'
 [ "$(grep -oE 'tmp/[a-z]+' "$dir.out" | tr '\n' ' ')" = "tmp/low tmp/high " ] ||
   { echo "coverage-test.sh: order: lowest is not first" >&2 && cat "$dir.out" >&2 && failed=1; }
+
+# With no folder given, the script takes the whole repository it is in, not only cmd/.
+module default && file cmd/c/main.go <<'GO'
+package main
+
+func main() {}
+GO
+file internal/x/x.go <<'GO'
+package x
+
+func F() {}
+GO
+file scripts/coverage.sh <"$script"
+chmod +x "$dir/scripts/coverage.sh"
+expect fail 'tmp/internal/x +no tests'
+
+# go test vets before it runs, and that failure counts like any other.
+module vet && part p 1 0 && file p/bad.go <<'GO'
+package p
+
+import "fmt"
+
+func G() { fmt.Printf("%d", "planted") }
+GO
+expect fail 'wrong type'
 
 # -v adds lines the script has never seen. It must not skip over them.
 module strange && part p 1 0
