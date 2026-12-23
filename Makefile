@@ -26,8 +26,9 @@ shellcheck: ## check the shell scripts
 check-text: ## look for em dashes, home paths, emails and tokens
 	scripts/check-text.sh
 
-baseline: ## real API server and etcd: compare the request list, run etcd's checker
+baseline: ## real API server and etcd: compare the request list, run etcd's checker, check the lab scripts
 	lab/baseline.sh
+	lab/test.sh
 
 contract: ## rewrite contract/requests.txt on purpose
 	lab/baseline.sh write

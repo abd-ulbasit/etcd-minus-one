@@ -1,53 +1,136 @@
 #!/usr/bin/env bash
 # Start a fresh etcd and minus (and, with "all", a kube-apiserver), run a command, then stop everything.
 # Usage: lab/run.sh etcd|all COMMAND...
+# RUN_NAME and PORT_BASE (see env.sh) keep runs side by side apart. MINUS_FLAGS, split on spaces,
+# adds flags to minus. With RUN_ID, minus writes its message log, as part A (etcd) or part B (all).
+# COMPACTION is the API server's compaction interval (see apiserver.sh).
+#
+# It exists so that every run is set up and torn down the same way. If it were wrong, a run could
+# talk to a server left over from another run, or leave one behind.
 set -euo pipefail
 # shellcheck source=lab/env.sh
 source "$(dirname "$0")/env.sh"
 
+refuse() { echo "$1" >&2; exit 2; }
 mode=${1:-}
-[[ $mode == etcd || $mode == all ]] && [ $# -ge 2 ] || { echo "usage: lab/run.sh etcd|all COMMAND..." >&2; exit 2; }
+[[ $mode == etcd || $mode == all ]] && [ $# -ge 2 ] || refuse "usage: lab/run.sh etcd|all COMMAND..."
 shift
+
+# What minus is started with. Checked before anything is started or deleted.
+minus_args=(-listen "127.0.0.1:$MINUS_PORT" -etcd "127.0.0.1:$ETCD_PORT" -requests requests.log)
+if [ -n "${RUN_ID+set}" ]; then
+  [[ $RUN_ID =~ ^[A-Za-z0-9._-]+$ ]] || refuse "RUN_ID '$RUN_ID': want letters, digits, dot, dash or underscore"
+  part=A
+  [ "$mode" = etcd ] || part=B
+  minus_args+=(-log minus.jsonl -run "$RUN_ID" -part "$part")
+fi
+if [ -n "${MINUS_FLAGS+set}" ]; then
+  [[ $MINUS_FLAGS == *[!\ ]* ]] || refuse "MINUS_FLAGS is set but empty: unset it for a run without a flag"
+  # Quotes, tabs, newlines and the like would not mean here what they mean in a shell.
+  odd='[!A-Za-z0-9 ._:/=-]'
+  [[ $MINUS_FLAGS != *$odd* ]] || refuse "MINUS_FLAGS '$MINUS_FLAGS': only plain words split by spaces are understood"
+  read -r -a flags <<<"$MINUS_FLAGS"
+  for flag in "${flags[@]}"; do
+    case ${flag%%=*} in
+      -listen | --listen | -etcd | --etcd | -requests | --requests | -log | --log | -run | --run | -part | --part)
+        refuse "MINUS_FLAGS: ${flag%%=*} is set by lab/run.sh, not by hand" ;;
+    esac
+  done
+  minus_args+=("${flags[@]}")
+fi
+
+# Two runs in one folder would delete each other's files, even on different ports. The lock is taken
+# in one step and lies outside the folder, which is deleted below.
+lock=$LAB/$RUN_NAME.lock
+mkdir -p "$LAB"
+if ! mkdir "$lock" 2>/dev/null; then
+  echo "another run is using .lab/$RUN_NAME: pick another RUN_NAME (if none is, remove .lab/$RUN_NAME.lock)" >&2
+  exit 1
+fi
+trap 'rmdir "$lock"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # A server left over from elsewhere would answer in place of ours, so refuse to start.
 for port in "$ETCD_PORT" "$ETCD_PEER_PORT" "$MINUS_PORT" "$API_PORT"; do
-  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "port $port is already in use" >&2; exit 1; fi
+  if port_in_use "$port"; then echo "port $port is already in use" >&2; exit 1; fi
 done
-
 "$ROOT/lab/fetch.sh" envtest
 rm -rf "$RUN"
 mkdir -p "$RUN"
-(cd "$ROOT" && go build -o "$RUN/minus" ./cmd/minus)
+echo "$MINUS_PORT $API_PORT" >"$RUN/ports.txt" # apiserver.sh refuses to act under other ports
 
 # start COMMAND...: run it in the background, at the head of its own process group, so that cleanup can
 # stop it together with everything it started. Ctrl-C then reaches only this script, which does the rest.
-pids=()
 start() {
   set -m
   "$@" &
   pids+=($!)
   set +m
 }
+# stop_group PID: SIGTERM to the whole group (a negative number), and time to finish: minus still
+# has to write its end line. SIGKILL only if it does not go, and then the run fails.
+# It leaves the exit status of PID in "ended".
+stop_group() {
+  local status=0
+  # The redirects hide the shell's "Terminated" notes.
+  if kill -- "-$1" 2>/dev/null; then
+    for _ in $(seq 300); do kill -0 -- "-$1" 2>/dev/null || break; sleep 0.1; done
+    if kill -9 -- "-$1" 2>/dev/null; then
+      echo "process group $1 did not stop on SIGTERM and was killed" >&2
+      status=1
+    fi
+  fi
+  { wait "$1" && ended=0 || ended=$?; } 2>/dev/null
+  return "$status"
+}
+names=(etcd minus)
+pids=() # in the order started: etcd, minus, then the start of the API server and the command
 cleanup() {
   local status=$? i
-  trap '' INT TERM
-  # Newest first: the command, then the API server, minus and etcd.
-  for ((i = ${#pids[@]} - 1; i >= 0; i--)); do
-    # A negative number means the whole group. The redirect hides the shell's "Terminated" notes.
-    {
-      kill -- "-${pids[i]}" || continue
-      for _ in $(seq 100); do kill -0 -- "-${pids[i]}" || break; sleep 0.1; done
-      kill -9 -- "-${pids[i]}" || true
-      wait "${pids[i]}" || true
-    } 2>/dev/null
+  trap '' HUP INT TERM
+  : >"$RUN/stopping" # from here on apiserver.sh starts nothing
+  # Newest first. The command goes before the API server because it may be restarting it, and then
+  # whichever server runs after that is the one to stop.
+  for ((i = ${#pids[@]} - 1; i >= 2; i--)); do stop_group "${pids[i]}" || status=1; done
+  # A restart run by hand may still hold the API server's lock. It sees "stopping" and gives up.
+  for _ in $(seq 1000); do kill -0 "$(readlink "$RUN/apiserver.lock")" 2>/dev/null || break; sleep 0.1; done
+  rm -f "$RUN/apiserver.lock" # nobody alive holds it, or it has had 100s and more
+  # A wanted stop removes the pid file, so a number left there without its process is a server that died.
+  if [ -f "$RUN/apiserver.pid" ] && ! kill -0 "$(cat "$RUN/apiserver.pid")" 2>/dev/null; then
+    echo "kube-apiserver ended before the run did" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
+  "$ROOT/lab/apiserver.sh" stop || status=1
+  # etcd and minus must have lasted until now, and minus, which exits 0 on SIGTERM, must end well:
+  # without them, or without the end line of its log, the run proves nothing.
+  for ((i = ${#pids[@]} < 2 ? ${#pids[@]} - 1 : 1; i >= 0; i--)); do
+    if ! kill -0 "${pids[i]}" 2>/dev/null; then
+      echo "${names[i]} ended before the run did" >&2
+      [ "$status" -ne 0 ] || status=1
+    fi
+    stop_group "${pids[i]}" || status=1
+    if [ "${names[i]}" = minus ] && [ "$ended" -ne 0 ]; then
+      echo "minus ended with status $ended" >&2
+      [ "$status" -ne 0 ] || status=1
+    fi
   done
-  [ "$status" -eq 0 ] || echo "failed: logs are in .lab/run" >&2
+  rmdir "$lock"
+  [ "$status" -eq 0 ] || echo "failed: logs are in .lab/$RUN_NAME" >&2
+  exit "$status"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
-# wait_for NAME CHECK...: wait until CHECK passes, as long as the newest process stays alive.
+(cd "$ROOT" && go build -o "$RUN/minus" ./cmd/minus)
+
+# Ready means that our own server says in its own log that it listens. An answer on the port alone
+# may come from another run's server, started at the same moment, while ours fails to bind.
+etcd_up() { grep -q '"ready to serve client requests"' etcd.log && curl -fsS "http://127.0.0.1:$ETCD_PORT/health"; }
+# The whole line: when minus cannot bind, its error says "listening on ..." too.
+minus_up() { grep -qE 'listening on [0-9.]+:[0-9]+$' minus.log; }
+
+# wait_for NAME CHECK...: wait until CHECK passes, as long as the newest server stays alive.
 wait_for() {
   local name=$1 pid=${pids[${#pids[@]} - 1]}
   shift
@@ -61,27 +144,26 @@ wait_for() {
   exit 1
 }
 
-start "$BIN/etcd" --data-dir="$RUN/etcd-data" \
+# The servers run inside the run folder and are named from there, because etcd logs its command line:
+# full paths would put a home folder into logs that we may publish.
+here=$PWD
+cd "$RUN"
+start "../${BIN##*/}/etcd" --data-dir=etcd-data \
   --listen-client-urls="http://127.0.0.1:$ETCD_PORT" --advertise-client-urls="http://127.0.0.1:$ETCD_PORT" \
   --listen-peer-urls="http://127.0.0.1:$ETCD_PEER_PORT" --initial-advertise-peer-urls="http://127.0.0.1:$ETCD_PEER_PORT" \
-  --initial-cluster="default=http://127.0.0.1:$ETCD_PEER_PORT" >"$RUN/etcd.log" 2>&1
-wait_for etcd curl -fsS "http://127.0.0.1:$ETCD_PORT/health"
+  --initial-cluster="default=http://127.0.0.1:$ETCD_PEER_PORT" >etcd.log 2>&1
+wait_for etcd etcd_up
 
-start "$RUN/minus" -listen "127.0.0.1:$MINUS_PORT" -etcd "127.0.0.1:$ETCD_PORT" -requests "$RUN/requests.log" >"$RUN/minus.log" 2>&1
-wait_for minus bash -c "exec 3<>/dev/tcp/127.0.0.1/$MINUS_PORT"
+start ./minus "${minus_args[@]}" >minus.log 2>&1
+wait_for minus minus_up
+cd "$here"
 
+# Both in the background so that a signal reaches the traps at once.
 if [ "$mode" = all ]; then
   "$ROOT/lab/certs.sh"
-  # A short compaction interval, so that compaction requests show up within one run.
-  start "$BIN/kube-apiserver" --etcd-servers="http://127.0.0.1:$MINUS_PORT" --etcd-compaction-interval=5s \
-    --bind-address=127.0.0.1 --advertise-address=127.0.0.1 --endpoint-reconciler-type=none --secure-port="$API_PORT" \
-    --tls-cert-file="$RUN/pki/serving.crt" --tls-private-key-file="$RUN/pki/serving.key" \
-    --client-ca-file="$RUN/pki/ca.crt" --authorization-mode=RBAC \
-    --service-account-issuer=https://lab.local --service-account-key-file="$RUN/pki/sa.pub" \
-    --service-account-signing-key-file="$RUN/pki/sa.key" >"$RUN/apiserver.log" 2>&1
-  wait_for apiserver "$BIN/kubectl" get --raw /readyz
+  start "$ROOT/lab/apiserver.sh" start
+  wait $!
 fi
 
-# In the background so that a signal reaches the traps at once.
 start "$@"
 wait $!
