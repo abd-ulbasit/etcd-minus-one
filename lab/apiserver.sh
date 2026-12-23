@@ -14,14 +14,28 @@ pidfile=$RUN/apiserver.pid
 
 fail() { echo "$1" >&2; exit 1; }
 
-# alive PID: is it still a kube-apiserver? A number in an old pid file may belong to anything by now.
-alive() { [[ $(ps -p "$1" -o command= 2>/dev/null) == *kube-apiserver* ]]; }
+# ours PID: is it this run's kube-apiserver? A number in an old pid file may belong to anything by
+# now, also to the server of another run, so both of this run's ports must be on its command line.
+ours() {
+  [[ "$(ps -ww -p "$1" -o command= 2>/dev/null) " == \
+    */kube-apiserver\ --etcd-servers=http://127.0.0.1:"$MINUS_PORT"\ *\ --secure-port="$API_PORT"\ * ]]
+}
 
-# gone PID TENTHS: wait until nothing is left of the process group.
+# One start, stop or restart at a time: two at once would lose track of which server is which.
+# A link is made in one step, and it says who holds it, which run.sh reads.
+lock() {
+  ln -s $$ "$RUN/apiserver.lock" 2>/dev/null ||
+    fail "a start, stop or restart of this run is under way (if not, remove .lab/$RUN_NAME/apiserver.lock)"
+  trap 'rm -f "$LAB/$RUN_NAME/apiserver.lock"' EXIT
+}
+
+# gone PID SECONDS: wait until nothing is left of the process group. Seconds, not tries, which take
+# longer on a busy machine: run B gives a whole restart three minutes (70 + 10 + 80 here).
 gone() {
-  for _ in $(seq "$2"); do
+  local end=$((SECONDS + $2))
+  while [ "$SECONDS" -lt "$end" ]; do
     kill -0 -- "-$1" 2>/dev/null || return 0
-    sleep 0.1
+    sleep 0.1 || true # as in start: a signal to the whole group ends sleep too
   done
   return 1
 }
@@ -31,15 +45,17 @@ stop() {
   local pid
   [ -f "$pidfile" ] || return 0
   pid=$(cat "$pidfile")
-  if alive "$pid"; then
+  if ours "$pid"; then
     kill -- "-$pid" 2>/dev/null || true
     # While a client still watches, the server takes its whole request timeout of 60s to shut down
     # (seen in our runs). Give it that, so that its log ends the normal way.
-    if ! gone "$pid" 750; then
+    if ! gone "$pid" 70; then
       echo "kube-apiserver did not stop on SIGTERM, killing it" >&2
       kill -9 -- "-$pid" 2>/dev/null || true
-      gone "$pid" 100 || fail "kube-apiserver (process $pid) is still running"
+      gone "$pid" 10 || fail "kube-apiserver (process $pid) is still running"
     fi
+  elif kill -0 "$pid" 2>/dev/null; then
+    echo "process $pid is not this run's kube-apiserver, left alone (same RUN_NAME and PORT_BASE as at its start?)" >&2
   fi
   rm -f "$pidfile"
 }
@@ -54,7 +70,7 @@ ready() { "$BIN/kubectl" get --raw /readyz --request-timeout=5s >/dev/null 2>&1;
 start() {
   local interval log n=1 pid end
   [ -f "$RUN/pki/serving.crt" ] || fail "no run in .lab/$RUN_NAME: lab/run.sh all sets one up"
-  if [ -f "$pidfile" ] && alive "$(cat "$pidfile")"; then fail "the kube-apiserver of this run is already running"; fi
+  if [ -f "$pidfile" ] && ours "$(cat "$pidfile")"; then fail "the kube-apiserver of this run is already running"; fi
   # Something else there would answer /readyz in place of the new server.
   if port_in_use "$API_PORT"; then fail "port $API_PORT is already in use"; fi
   if [ -f "$RUN/compaction.txt" ]; then
@@ -84,8 +100,8 @@ start() {
   set +m
   echo "$pid" >"$pidfile"
 
-  # Seconds, not tries: run B gives a restart three minutes, and stopping the old server takes from those.
-  end=$((SECONDS + 90))
+  # Seconds, not tries: see gone.
+  end=$((SECONDS + 80))
   while wanted && kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do
     if ready && kill -0 "$pid" 2>/dev/null; then return 0; fi
     sleep 0.2 || true # a signal to the whole group ends sleep too, and the server must still be stopped
@@ -99,10 +115,18 @@ start() {
 
 trap 'interrupted=1' HUP INT TERM
 case "${1:-} $#" in
-  "start 1") start ;;
-  "stop 1") stop ;;
-  "restart 1")
+  "start 1" | "stop 1" | "restart 1") ;;
+  *) echo "usage: lab/apiserver.sh start|stop|restart" >&2; exit 2 ;;
+esac
+if [ ! -d "$RUN" ]; then
+  [ "$1" = stop ] && exit 0
+  fail "no run in .lab/$RUN_NAME: lab/run.sh all sets one up"
+fi
+lock
+case $1 in
+  start) start ;;
+  stop) stop ;;
+  restart)
     stop
     start ;;
-  *) echo "usage: lab/apiserver.sh start|stop|restart" >&2; exit 2 ;;
 esac

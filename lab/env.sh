@@ -11,7 +11,7 @@ LAB=$ROOT/.lab
 RUN_NAME=${RUN_NAME:-run}
 # run.sh deletes this folder, so the name must not reach outside .lab/ or hit a downloaded tool.
 case $RUN_NAME in
-  .* | *[!A-Za-z0-9._-]* | envtest-* | shellcheck-* | kube-prometheus-stack-* | fetch.*)
+  .* | *[!A-Za-z0-9._-]* | *.lock | envtest-* | shellcheck-* | kube-prometheus-stack-* | fetch.*)
     echo "RUN_NAME $RUN_NAME: want a new folder name of letters, digits, dot, dash or underscore" >&2
     exit 2 ;;
 esac

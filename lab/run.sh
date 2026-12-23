@@ -39,20 +39,26 @@ if [ -n "${MINUS_FLAGS+set}" ]; then
   minus_args+=("${flags[@]}")
 fi
 
+# Two runs in one folder would delete each other's files, even on different ports. The lock is taken
+# in one step and lies outside the folder, which is deleted below.
+lock=$LAB/$RUN_NAME.lock
+mkdir -p "$LAB"
+if ! mkdir "$lock" 2>/dev/null; then
+  echo "another run is using .lab/$RUN_NAME: pick another RUN_NAME (if none is, remove .lab/$RUN_NAME.lock)" >&2
+  exit 1
+fi
+trap 'rmdir "$lock"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # A server left over from elsewhere would answer in place of ours, so refuse to start.
 for port in "$ETCD_PORT" "$ETCD_PEER_PORT" "$MINUS_PORT" "$API_PORT"; do
   if port_in_use "$port"; then echo "port $port is already in use" >&2; exit 1; fi
 done
-# Two runs in one folder would delete each other's files, even on different ports.
-if [ -f "$RUN/run.pid" ] && kill -0 "$(cat "$RUN/run.pid")" 2>/dev/null; then
-  echo "another run is using .lab/$RUN_NAME: pick another RUN_NAME, or remove its run.pid if that is stale" >&2
-  exit 1
-fi
-
 "$ROOT/lab/fetch.sh" envtest
 rm -rf "$RUN"
 mkdir -p "$RUN"
-echo $$ >"$RUN/run.pid"
 
 # start COMMAND...: run it in the background, at the head of its own process group, so that cleanup can
 # stop it together with everything it started. Ctrl-C then reaches only this script, which does the rest.
@@ -64,6 +70,7 @@ start() {
 }
 # stop_group PID: SIGTERM to the whole group (a negative number), and time to finish: minus still
 # has to write its end line. SIGKILL only if it does not go, and then the run fails.
+# It leaves the exit status of PID in "ended".
 stop_group() {
   local status=0
   # The redirects hide the shell's "Terminated" notes.
@@ -74,9 +81,10 @@ stop_group() {
       status=1
     fi
   fi
-  { wait "$1" || true; } 2>/dev/null
+  { wait "$1" && ended=0 || ended=$?; } 2>/dev/null
   return "$status"
 }
+names=(etcd minus)
 pids=() # in the order started: etcd, minus, then the start of the API server and the command
 cleanup() {
   local status=$? i
@@ -85,18 +93,35 @@ cleanup() {
   # Newest first. The command goes before the API server because it may be restarting it, and then
   # whichever server runs after that is the one to stop.
   for ((i = ${#pids[@]} - 1; i >= 2; i--)); do stop_group "${pids[i]}" || status=1; done
+  # A restart run by hand may still hold the API server's lock. It sees "stopping" and gives up.
+  for _ in $(seq 1000); do kill -0 "$(readlink "$RUN/apiserver.lock")" 2>/dev/null || break; sleep 0.1; done
+  rm -f "$RUN/apiserver.lock" # nobody alive holds it, or it has had 100s and more
   "$ROOT/lab/apiserver.sh" stop || status=1
-  for ((i = ${#pids[@]} < 2 ? ${#pids[@]} - 1 : 1; i >= 0; i--)); do stop_group "${pids[i]}" || status=1; done
-  rm -f "$RUN/run.pid"
+  # etcd and minus must have lasted until now, and minus, which exits 0 on SIGTERM, must end well:
+  # without them, or without the end line of its log, the run proves nothing.
+  for ((i = ${#pids[@]} < 2 ? ${#pids[@]} - 1 : 1; i >= 0; i--)); do
+    if ! kill -0 "${pids[i]}" 2>/dev/null; then
+      echo "${names[i]} ended before the run did" >&2
+      [ "$status" -ne 0 ] || status=1
+    fi
+    stop_group "${pids[i]}" || status=1
+    if [ "${names[i]}" = minus ] && [ "$ended" -ne 0 ]; then
+      echo "minus ended with status $ended" >&2
+      [ "$status" -ne 0 ] || status=1
+    fi
+  done
+  rmdir "$lock"
   [ "$status" -eq 0 ] || echo "failed: logs are in .lab/$RUN_NAME" >&2
   exit "$status"
 }
 trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 (cd "$ROOT" && go build -o "$RUN/minus" ./cmd/minus)
+
+# Ready means that our own server says in its own log that it listens. An answer on the port alone
+# may come from another run's server, started at the same moment, while ours fails to bind.
+etcd_up() { grep -q '"ready to serve client requests"' etcd.log && curl -fsS "http://127.0.0.1:$ETCD_PORT/health"; }
+minus_up() { grep -q "listening on " minus.log; }
 
 # wait_for NAME CHECK...: wait until CHECK passes, as long as the newest server stays alive.
 wait_for() {
@@ -120,10 +145,10 @@ start "../${BIN##*/}/etcd" --data-dir=etcd-data \
   --listen-client-urls="http://127.0.0.1:$ETCD_PORT" --advertise-client-urls="http://127.0.0.1:$ETCD_PORT" \
   --listen-peer-urls="http://127.0.0.1:$ETCD_PEER_PORT" --initial-advertise-peer-urls="http://127.0.0.1:$ETCD_PEER_PORT" \
   --initial-cluster="default=http://127.0.0.1:$ETCD_PEER_PORT" >etcd.log 2>&1
-wait_for etcd curl -fsS "http://127.0.0.1:$ETCD_PORT/health"
+wait_for etcd etcd_up
 
 start ./minus "${minus_args[@]}" >minus.log 2>&1
-wait_for minus port_in_use "$MINUS_PORT"
+wait_for minus minus_up
 cd "$here"
 
 # Both in the background so that a signal reaches the traps at once.
