@@ -3,10 +3,13 @@ package record
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func join(lines []string) string { return strings.Join(lines, "\n") + "\n" }
@@ -175,13 +178,24 @@ func TestBrokenFilesAreRefused(t *testing.T) {
 	refused(t, MetricsFile, good+end, 4, "after the end line")
 	refused(t, MetricsFile, good+"\n", 4, "after the end line")
 	refused(t, MetricsFile, strings.TrimSuffix(good, "\n"), 3, "cut off")
+	// A line was lost: the end line counts more lines than there are.
+	lost := strings.Replace(good, goodLines(MetricsFile)[1]+"\n", "", 1)
+	refused(t, MetricsFile, lost, 2, "says 2 lines")
+	// The disk fails after some good lines. That is not the end of the file.
+	failing := io.MultiReader(strings.NewReader(body), iotest.ErrReader(errors.New("bad disk")))
+	refusedFrom(t, MetricsFile, failing, 3, "bad disk")
 }
 
 func refused(t *testing.T, f File, data string, line int, want string) {
 	t.Helper()
-	run, lines, err := read(strings.NewReader(data), "some.jsonl", f)
+	refusedFrom(t, f, strings.NewReader(data), line, want)
+}
+
+func refusedFrom(t *testing.T, f File, r io.Reader, line int, want string) {
+	t.Helper()
+	run, lines, err := read(r, "some.jsonl", f)
 	if err == nil {
-		t.Fatalf("accepted:\n%s", data)
+		t.Fatalf("accepted, but want %q", want)
 	}
 	// Half a file must not be usable by mistake.
 	if run != (Run{}) || lines != nil {

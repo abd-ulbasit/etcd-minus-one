@@ -14,6 +14,10 @@ func TestClockCountsFromItsStart(t *testing.T) {
 	if got := clock.At(now.Add(time.Second)); got != 2_000_000 {
 		t.Errorf("one second after a start at 1000000 is %d", got)
 	}
+	// Now counts from the same start. The minute is room for a busy machine.
+	if got := clock.Now(); got < 1_000_000 || got > 61_000_000 {
+		t.Errorf("now, just after a start at 1000000, is %d", got)
+	}
 }
 
 func TestNewClock(t *testing.T) {

@@ -126,6 +126,7 @@ func TestNotUTF8IsNotWritten(t *testing.T) {
 		{MinusFile, Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 1, HashIn: "a",
 			WatchResponse: &WatchResponse{EventsIn: Events{{Type: EventPut, Key: "\xff", Revision: 1}}}}},
 		{ObservationFile, Write{Start: 1, End: 1, Op: OpCreate, Name: "a", Version: "\xff"}},
+		{ObservationFile, Answer{Start: 1, End: 1, How: HowGet, Name: "\xff"}},
 		{ObservationFile, Watch{T: 1, Watch: 1, Type: TypeError, Name: "\xff"}},
 		{ObservationFile, Watch{T: 1, Watch: 1, Type: TypeError, Version: "\xff"}},
 		{MetricsFile, Metric{T: 1, Name: "up", Labels: "\xff", Value: "1"}},
@@ -203,5 +204,12 @@ func TestAFailedWriteStopsTheWriter(t *testing.T) {
 	out.left = 5
 	if w.End() == nil || out.left != 5 {
 		t.Error("an end line was written over a hole")
+	}
+	w, err = NewWriter(&full{left: 1}, MetricsFile, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.End() == nil {
+		t.Error("a failed end line was not reported")
 	}
 }
