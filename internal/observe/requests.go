@@ -1,0 +1,164 @@
+package observe
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+)
+
+// The two objects of run B.
+const (
+	Keep  = "keep"
+	Ghost = "ghost"
+)
+
+// object is what we read of a ConfigMap, a ConfigMapList or the Status of a delete.
+type object struct {
+	Kind     string `json:"kind"`
+	Status   any    `json:"status"`
+	Metadata struct {
+		Name            string `json:"name"`
+		ResourceVersion string `json:"resourceVersion"`
+		Continue        string `json:"continue"`
+	} `json:"metadata"`
+	Items []object `json:"items"`
+}
+
+// Listed is what a list showed. A watch starts from it.
+type Listed struct {
+	Version string
+	Objects record.Objects
+}
+
+// Create makes a ConfigMap.
+func (c *Client) Create(ctx context.Context, name string) error {
+	return c.write(ctx, record.OpCreate, http.MethodPost, configMaps, name)
+}
+
+// Update changes a ConfigMap, whatever its version is now.
+func (c *Client) Update(ctx context.Context, name string) error {
+	return c.write(ctx, record.OpUpdate, http.MethodPut, configMaps+"/"+name, name)
+}
+
+// Delete removes a ConfigMap.
+func (c *Client) Delete(ctx context.Context, name string) error {
+	return c.write(ctx, record.OpDelete, http.MethodDelete, configMaps+"/"+name, name)
+}
+
+func (c *Client) write(ctx context.Context, op, method, path, name string) error {
+	var body []byte
+	if op != record.OpDelete {
+		// The time is the data, so that every update is a real change with a new version.
+		body = []byte(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":` + strconv.Quote(name) +
+			`},"data":{"at":"` + strconv.FormatInt(c.config.Clock.Now(), 10) + `"}}`)
+	}
+	r, err := c.ask(ctx, method, path, body)
+	var version string
+	if err == nil {
+		version, err = writtenVersion(op, r.body)
+	}
+	line := record.Write{Start: r.start, End: r.end, Op: op, Name: name, OK: err == nil, Version: version, Error: errorText(err)}
+	return errors.Join(wrap(op+" "+name, err), c.config.Observations.Add(line))
+}
+
+// writtenVersion checks that a success is one, and returns the version if the answer has one.
+func writtenVersion(op string, body []byte) (string, error) {
+	var o object
+	if err := json.Unmarshal(body, &o); err != nil {
+		return "", fmt.Errorf("reading the answer: %w", err)
+	}
+	switch {
+	case op == record.OpDelete && o.Kind == "Status" && o.Status == "Success":
+		return "", nil
+	case o.Kind != "ConfigMap":
+		return "", fmt.Errorf("the answer is a %q, not a ConfigMap", o.Kind)
+	case o.Metadata.ResourceVersion == "" && op != record.OpDelete:
+		return "", errors.New("the answer has no version")
+	}
+	return o.Metadata.ResourceVersion, nil
+}
+
+// Get reads one object. That it is not there is a good answer with no objects.
+func (c *Client) Get(ctx context.Context, round int, name string) error {
+	r, err := c.ask(ctx, http.MethodGet, configMaps+"/"+name, nil)
+	var objects record.Objects
+	var refusal *statusError
+	if errors.As(err, &refusal) && refusal.Code == http.StatusNotFound && refusal.Reason == "NotFound" {
+		err = nil
+	} else if err == nil {
+		var o object
+		if o, err = readObject(r.body, "ConfigMap"); err == nil {
+			objects, err = appendObject(objects, o)
+		}
+	}
+	line := record.Answer{Start: r.start, End: r.end, Round: round, How: record.HowGet, Name: name,
+		OK: err == nil, Objects: objects, Error: errorText(err)}
+	return errors.Join(wrap("get "+name, err), c.config.Observations.Add(line))
+}
+
+// List reads all ConfigMaps of the namespace, also those that are not ours.
+func (c *Client) List(ctx context.Context, round int) (Listed, error) {
+	r, err := c.ask(ctx, http.MethodGet, configMaps, nil)
+	var listed Listed
+	if err == nil {
+		listed, err = readList(r.body)
+	}
+	line := record.Answer{Start: r.start, End: r.end, Round: round, How: record.HowList,
+		OK: err == nil, Objects: listed.Objects, Error: errorText(err)}
+	return listed, errors.Join(wrap("list", err), c.config.Observations.Add(line))
+}
+
+// Round reads both objects and the list, under one round number.
+func (c *Client) Round(ctx context.Context, round int) error {
+	keep := c.Get(ctx, round, Keep)
+	ghost := c.Get(ctx, round, Ghost)
+	_, list := c.List(ctx, round)
+	return errors.Join(keep, ghost, list)
+}
+
+func readObject(body []byte, kind string) (object, error) {
+	var o object
+	if err := json.Unmarshal(body, &o); err != nil {
+		return o, fmt.Errorf("reading the answer: %w", err)
+	}
+	if o.Kind != kind {
+		return o, fmt.Errorf("the answer is a %q, not a %s", o.Kind, kind)
+	}
+	return o, nil
+}
+
+func readList(body []byte) (Listed, error) {
+	list, err := readObject(body, "ConfigMapList")
+	if err != nil {
+		return Listed{}, err
+	}
+	if list.Metadata.ResourceVersion == "" || list.Metadata.Continue != "" {
+		return Listed{}, errors.New("the list has no version, or is not the whole list")
+	}
+	objects := record.Objects{}
+	for _, item := range list.Items {
+		if objects, err = appendObject(objects, item); err != nil {
+			return Listed{}, err
+		}
+	}
+	return Listed{Version: list.Metadata.ResourceVersion, Objects: objects}, nil
+}
+
+func appendObject(objects record.Objects, o object) (record.Objects, error) {
+	if o.Metadata.Name == "" || o.Metadata.ResourceVersion == "" {
+		return nil, errors.New("an object in the answer has no name or no version")
+	}
+	return append(objects, record.Object{Name: o.Metadata.Name, Version: o.Metadata.ResourceVersion}), nil
+}
+
+func wrap(doing string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", doing, err)
+}
