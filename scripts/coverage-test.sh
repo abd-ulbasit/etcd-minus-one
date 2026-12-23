@@ -50,6 +50,10 @@ expect fail '84\.0% +tmp/p +below'
 module enough && part p 14 3 # 17 of 20
 expect pass '85\.0% +tmp/p$'
 
+# 96 of 113 is 84.96%, which go prints as 85.0%. It is still under the floor.
+module nearly && part p 93 17
+expect fail '85\.0% +tmp/p +below'
+
 module untested && file p/p.go <<'GO'
 package p
 
@@ -70,12 +74,28 @@ expect fail 'tmp/p +no tests'
 printf 'package p\n\nimport "testing"\n\nfunc TestT(t *testing.T) { _ = T{} }\n' | file p/p_test.go
 expect pass '- +tmp/p$'
 
+# Setting up the package counts as covered, so 100% can be reached with no test at all.
+module initonly && file p/p.go <<'GO'
+package p
+
+var n int
+
+func init() { n++ }
+GO
+echo 'package p' | file p/p_test.go
+expect fail '100\.0% +tmp/p +no tests'
+
 module failing && part p 1 0 && file p/bad_test.go <<'GO'
 package p
 
 import "testing"
 
-func TestBad(t *testing.T) { t.Error("planted failure") }
+// Fails only when run in full, so that -short cannot slip into the script.
+func TestBad(t *testing.T) {
+	if !testing.Short() {
+		t.Error("planted failure")
+	}
+}
 GO
 expect fail 'planted failure'
 
@@ -108,6 +128,14 @@ package main
 func main() { println() }
 GO
 expect pass '0\.0% +tmp +main'
+
+# Only the package name exempts, not the folder. All our commands live under cmd/.
+module folder && file cmd/main/x.go <<'GO'
+package x
+
+func F() {}
+GO
+expect fail 'tmp/cmd/main +no tests'
 
 # main has no floor, but its tests still count.
 file main_test.go <<'GO'
@@ -143,8 +171,8 @@ expect pass 'tmp/low'
 module strange && part p 1 0
 GOFLAGS="${GOFLAGS:-} -v" expect fail 'do not understand'
 
-# Stand-ins for go, for what the real one cannot be made to do: say nothing about a package, or
-# fail after printing only good lines. Neither is a pass.
+# Stand-ins for go, for what the real one cannot be made to do: leave a package out, name it twice,
+# name one that is not there, give a number with no profile behind it, or fail after good lines only.
 module faked && part p 1 0
 mkdir "$tmp/bin"
 real=$(command -v go)
@@ -158,6 +186,12 @@ fake() {
 
 fake 'exit 0'
 PATH=$tmp/bin:$PATH expect fail 'no result for tmp/p'
+fake "\"$real\" \"\$@\" | sed p"
+PATH=$tmp/bin:$PATH expect fail 'two results for tmp/p'
+fake "\"$real\" \"\$@\" && printf 'ok  \\ttmp/other\\t1s\\tcoverage: 90.0%% of statements\\n'"
+PATH=$tmp/bin:$PATH expect fail 'did not name: tmp/other'
+fake "printf 'ok  \\ttmp/p\\t1s\\tcoverage: 90.0%% of statements\\n'"
+PATH=$tmp/bin:$PATH expect fail 'no profile for tmp/p'
 fake "\"$real\" \"\$@\"; exit 1"
 PATH=$tmp/bin:$PATH expect fail 'go test failed'
 

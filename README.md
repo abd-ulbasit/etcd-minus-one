@@ -9,7 +9,7 @@ and who notices? [The plan](docs/PRD.md) has the details.
 ## What works today
 
 The test bed only. Nothing breaks a promise yet. You need Go, make, git, curl and openssl, on an Apple silicon
-Mac or on Linux (amd64 or arm64). The tools downloaded into `.lab/` are pinned and checked by sha256.
+Mac or on Linux (amd64 or arm64). On Linux, `make check` also needs a C compiler, for the race detector. The tools downloaded into `.lab/` are pinned and checked by sha256.
 
 `make specs` also installs npm packages into `specs/node_modules`, pinned by the lock file, and downloads the
 model checker into `~/.quint`, checked by sha256. `make clean` removes neither.

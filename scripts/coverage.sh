@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the tests once, with the race detector, and fail when a package other than main has less than 85% of
 # its statements covered by its own tests, or has no tests. Usage: scripts/coverage.sh [DIR]
-# The floor shows what ran, not what was checked.
+# The floor shows what ran, not what was checked. It is checked against the statement counts in the
+# coverage profile, because the percentage go prints is rounded: 84.96% shows as 85.0%.
 set -euo pipefail
 cd "${1:-$(dirname "$0")/..}"
 
@@ -10,7 +11,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 go list -f '{{.ImportPath}} {{.Name}}' ./... >"$tmp/packages"
 # Only standard output is read. Warnings from the compiler and linker go past on standard error.
-if ! go test -race -cover ./... >"$tmp/results"; then
+: >"$tmp/profile"
+if ! go test -race -coverprofile="$tmp/profile" ./... >"$tmp/results"; then
   cat "$tmp/results" >&2
   echo "coverage.sh: go test failed in $PWD" >&2
   exit 1
@@ -25,14 +27,23 @@ awk -F'\t' -v floor=85 '
     if (!(pkg in name)) stop("result for a package go list did not name: " pkg)
     if (seen[pkg]++) stop("two results for " pkg)
     if (name[pkg] == "main") note = "main, no floor"
-    else if (note != "" || (number != "" && number + 0 < floor)) {
-      low = 1
-      note = note != "" ? note : "below " floor "%"
+    else {
+      if (number != "" && !total[pkg]) stop("no profile for " pkg)
+      if (note == "" && number != "" && ran[pkg] * 100 < floor * total[pkg]) note = "below " floor "%"
+      if (note != "") low = 1
     }
     shown = number == "" ? "-" : number "%"
     printf "%s\t%7s  %s%s\n", (number == "" ? 101 : number), shown, pkg, (note == "" ? "" : "  " note)
   }
   FILENAME == ARGV[1] { split($0, f, " "); name[f[1]] = f[2]; next }
+  FILENAME == ARGV[2] {
+    # "pkg/file.go:from,to statements count", after a first line that names the mode.
+    if ($0 ~ /^mode: /) next
+    n = split($0, f, " "); pkg = $0; sub(/\/[^\/]*$/, "", pkg)
+    total[pkg] += f[n-1]
+    if (f[n] > 0) ran[pkg] += f[n-1]
+    next
+  }
   {
     # A package with no statements and no tests gets "<tab>pkg<tab><tab>" and no newline from go.
     while (match($0, /^\t[^\t]+\t\t/) && substr($0, RLENGTH + 1) !~ /^coverage: /) {
@@ -50,7 +61,7 @@ awk -F'\t' -v floor=85 '
     }
     if (sub(/^coverage: /, "", percent) && sub(/% of statements( \[no tests to run\])?$/, "", percent) &&
         percent ~ /^[0-9]+\.[0-9]$/) {
-      row($2, percent, ($1 == "" ? "no tests" : "")); next
+      row($2, percent, ($1 == "" || $4 ~ /no tests to run/ ? "no tests" : "")); next
     }
   }
   { stop("do not understand this line from go test: " $0) }
@@ -59,7 +70,7 @@ awk -F'\t' -v floor=85 '
     for (pkg in name) if (!seen[pkg]) stop("no result for " pkg)
     exit low
   }
-' "$tmp/packages" "$tmp/results" >"$tmp/rows" || status=$?
+' "$tmp/packages" "$tmp/profile" "$tmp/results" >"$tmp/rows" || status=$?
 
 sort -n "$tmp/rows" | cut -f2-
 [ "$status" -ne 1 ] || echo "coverage.sh: the floor is 85% of statements, by the package's own tests" >&2
