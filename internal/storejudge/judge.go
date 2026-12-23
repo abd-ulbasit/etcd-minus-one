@@ -1,0 +1,182 @@
+// Package storejudge asks etcd's validators whether a history of etcd kept etcd's promises, names the one
+// that was broken, and saves what it judged so that it can be judged again.
+//
+// It exists for run A: the verdict on the store has to be etcd's own, read without adding opinions of ours.
+// If it were wrong, a skipped or unfinished check could count as a pass, a break could be filed under
+// another promise, or a saved run could say something else than the run it came from.
+package storejudge
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"go.etcd.io/etcd/tests/v3/robustness/model"
+	"go.etcd.io/etcd/tests/v3/robustness/report"
+	"go.etcd.io/etcd/tests/v3/robustness/validate"
+	"go.uber.org/zap"
+)
+
+// Status says how one of etcd's four checks ended. Only Passed is good.
+type Status string
+
+const (
+	Passed   Status = "passed"
+	Failed   Status = "failed"
+	TimedOut Status = "timed out"
+	NotRun   Status = "not run"
+)
+
+// Result is the verdict. Name is "pass" only if all four parts passed. Otherwise it is the name etcd
+// gave the broken watch promise, or the first failed part, or why there is no verdict.
+type Result struct {
+	Assumptions, Linearization, Watch, Serializable Status
+	Name                                            string
+}
+
+const passName = "pass"
+
+var passed = Result{Passed, Passed, Passed, Passed, passName}
+
+// Judge runs etcd's validators on what the clients saw and what etcd's log says it stored.
+func Judge(reports []report.ClientReport, stored []model.EtcdRequest) (Result, error) {
+	checked := validate.ValidateAndReturnVisualize(zap.NewNop(), validate.Config{}, reports, stored, time.Minute)
+	// etcd passes a watch that received nothing at all. Nothing was checked, so that is not a pass.
+	if checked.Watch.Status == validate.Success && !heard(reports) {
+		checked.Watch.Status = validate.Unknown
+	}
+	return read(checked)
+}
+
+func heard(reports []report.ClientReport) bool {
+	for _, r := range reports {
+		for _, watch := range r.Watch {
+			if len(watch.Responses) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// read turns etcd's answer into ours.
+func read(checked validate.RobustnessResult) (Result, error) {
+	var result Result
+	for _, part := range []struct {
+		name string
+		from validate.ResultStatus
+		to   *Status
+	}{
+		{"assumptions", checked.Assumptions.Status, &result.Assumptions},
+		{"linearization", checked.Linearization.Status, &result.Linearization},
+		{"watch", checked.Watch.Status, &result.Watch},
+		{"serializable", checked.Serializable.Status, &result.Serializable},
+	} {
+		status, err := statusOf(part.from)
+		if err != nil {
+			return Result{}, fmt.Errorf("reading etcd's %s check: %w", part.name, err)
+		}
+		*part.to = status
+		if status != Failed || result.Name != "" {
+			continue
+		}
+		result.Name = part.name
+		if part.name == "watch" {
+			if result.Name, err = watchName(checked.Watch.Message); err != nil {
+				return Result{}, err
+			}
+		}
+	}
+	if result.Name == "" {
+		result.Name = unfailedName(result)
+	}
+	return result, nil
+}
+
+func unfailedName(r Result) string {
+	for _, status := range []Status{r.Assumptions, r.Linearization, r.Watch, r.Serializable} {
+		if status != Passed {
+			return string(status)
+		}
+	}
+	return passName
+}
+
+func statusOf(status validate.ResultStatus) (Status, error) {
+	switch status {
+	case validate.Success:
+		return Passed, nil
+	case validate.Failure:
+		return Failed, nil
+	case validate.Timeout, validate.DeadlineExceeded:
+		return TimedOut, nil
+	case validate.Unknown:
+		return NotRun, nil
+	}
+	return "", fmt.Errorf("unknown status %q", status)
+}
+
+// watchChecks is the order in which etcd v3.7.5 runs its watch checks. It stops at the first that fails,
+// so the ones further down this list did not run.
+var watchChecks = []string{
+	"Filter", "Ordered", "Unique", "Atomic", "Bookmarkable", "Resumable", "IsCreate", "Reliable", "PrevKV",
+}
+
+// Three of etcd's checks do not say "broke NAME - ". We know them by their whole message.
+var otherMessages = map[string]string{
+	"event not matching watch filter": "Filter",
+	"incorrect event IsCreate":        "IsCreate",
+	"incorrect event prevValue":       "PrevKV",
+}
+
+// watchName reads the name out of etcd's message. Wording we do not know is an error, never a guess.
+func watchName(message string) (string, error) {
+	if name, ok := otherMessages[message]; ok {
+		return name, nil
+	}
+	for _, name := range []string{"Ordered", "Unique", "Atomic", "Bookmarkable", "Resumable", "Reliable"} {
+		if strings.HasPrefix(message, "broke "+name+" - ") {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("reading etcd's watch verdict: unknown message %q", message)
+}
+
+// CheckExpectation refuses anything but the two verdicts a run of this project can ask for.
+func CheckExpectation(want string) error {
+	if want != passName && want != "Reliable" {
+		return fmt.Errorf(`cannot expect %q: want "pass" or "Reliable"`, want)
+	}
+	return nil
+}
+
+// Expect returns nil only if the verdict is exactly the wanted one. For "Reliable" that means the watch
+// check failed with that name and every other part passed. The exit code of cmd/judge comes from here.
+func Expect(got Result, want string) error {
+	if err := CheckExpectation(want); err != nil {
+		return err
+	}
+	exact := passed
+	if want != passName {
+		exact.Watch, exact.Name = Failed, want
+	}
+	if got != exact {
+		return fmt.Errorf("expected %q, but etcd's checker gave:\n%s", want, got)
+	}
+	return nil
+}
+
+// String lists the verdict for a person to read.
+func (r Result) String() string {
+	text := fmt.Sprintf("name: %s\n  assumptions: %s\n  linearization: %s\n  watch: %s\n  serializable: %s",
+		r.Name, r.Assumptions, r.Linearization, r.Watch, r.Serializable)
+	if r.Watch != Failed {
+		return text
+	}
+	for i, name := range watchChecks[:len(watchChecks)-1] {
+		if name == r.Name {
+			text += fmt.Sprintf("\n  watch checks not run after %s: %s", name, strings.Join(watchChecks[i+1:], ", "))
+		}
+	}
+	return text
+}
