@@ -4,7 +4,8 @@
 # NAME is a folder under internal/. "part I N" runs every Nth package, starting at the Ith, so that CI
 # can share the work and the package list stays here.
 #
-# A mutant that no test kills needs a line in scripts/mutants-allowed.txt. Anything that keeps the run
+# A mutant that no test kills needs a line in scripts/mutants-allowed.txt. gremlins changes only
+# operators; where that says next to nothing, scripts/mutants-by-hand.txt has more changes. Anything that keeps the run
 # from being trusted fails too: it must never look like "no survivors".
 set -euo pipefail
 
@@ -15,10 +16,10 @@ fuzzed=(record breaks)
 
 gremlins_version=v0.6.0
 # The test run of a mutant may take this many times the test run of the unchanged package.
-timeout_coefficient=15
+timeout_coefficient=${MUTANTS_COEFFICIENT:-15} # the variable is for scripts/mutants-test.sh
 # The same limit for the mutants this script runs itself. go test counts only the test, not the build.
 rerun_timeout=${MUTANTS_TIMEOUT:-60s}
-fuzz_time=30s
+fuzz_time=${MUTANTS_FUZZTIME:-30s} # the variable is for scripts/mutants-test.sh
 # Without -fuzzminimizetime 1x, Go spends its time shrinking inputs and tries almost nothing. A run
 # under this many inputs did not really fuzz.
 min_execs=10000
@@ -29,13 +30,18 @@ mutators=(arithmetic-base conditionals-boundary conditionals-negation increment-
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 allowed=$root/scripts/mutants-allowed.txt
+hand=$root/scripts/mutants-by-hand.txt
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutants.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 # Its own build cache: every mutant adds to it, and it goes away with the run. mutants-test.sh shares
 # one between its many runs.
 export GOCACHE=${MUTANTS_GOCACHE:-$tmp/cache} GOBIN=$tmp/bin
 # A cached test result would make gremlins measure a time near zero, and then every mutant times out.
-export GOFLAGS="${GOFLAGS:-} -count=1"
+# go test also runs go vet, and its complaint looks like a killed mutant. make check runs vet.
+export GOFLAGS="${GOFLAGS:-} -count=1 -vet=off"
+
+# shellcheck source=scripts/mutants-try.sh
+source "$root/scripts/mutants-try.sh"
 
 say() { echo "mutants.sh: $*" >&2; }
 die() { say "$@"; exit 1; }
@@ -51,17 +57,23 @@ check_allowed() {
     $6 ~ /^[ ]*$/ || $6 == "<reason>" { print "line " NR ": no reason"; bad = 1 }
     END { exit bad }
   ' "$allowed" >&2 || die "bad $allowed"
+  [ -f "$hand" ] || die "missing $hand"
+  awk -F'\t' '
+    /^#/ || /^$/ { next }
+    NF != 3 || $2 == "" || $3 == "" { print "line " NR ": want three fields with tabs between them"; bad = 1 }
+    END { exit bad }
+  ' "$hand" >&2 || die "bad $hand"
   local file folder
   while IFS=$'\t' read -r file _; do
     case $file in '' | '#'*) continue ;; esac
-    [ -f "$root/$file" ] || die "$allowed names $file: no such file"
+    [ -f "$root/$file" ] || die "a list of mutants names $file: no such file"
     folder=${file%/*}
     # A line for a package that is never mutated would sit there unchecked.
     case " ${packages[*]} $* " in
       *" ${folder#internal/} "*) ;;
-      *) die "$allowed names $file: its package is not mutated" ;;
+      *) die "a list of mutants names $file: its package is not mutated" ;;
     esac
-  done <"$allowed"
+  done < <(cat "$allowed" "$hand")
 }
 
 # gremlins changes a copy. Downloads and Node modules stay behind: every copy of them costs disk.
@@ -85,61 +97,10 @@ run_gremlins() {
   [ -s "$tmp/$name.json" ] || die "$name: gremlins wrote no report"
 }
 
-# operators KIND: what gremlins puts in place of what, longest first.
-operators() {
-  case $1 in
-    ARITHMETIC_BASE) echo '+:- *:/ /:* %:* -:+' ;;
-    CONDITIONALS_BOUNDARY) echo '>=:> <=:< >:>= <:<=' ;;
-    CONDITIONALS_NEGATION) echo '==:!= !=:== >=:< <=:> >:<= <:>=' ;;
-    INCREMENT_DECREMENT) echo '++:-- --:++' ;;
-    INVERT_ASSIGNMENTS) echo '+=:-= -=:+= *=:/= /=:*=' ;;
-    INVERT_BITWISE) echo '&^:& <<:>> >>:<< &:| |:& ^:&' ;;
-    INVERT_BWASSIGN) echo '&^=:&= <<=:>>= >>=:<<= &=:|= |=:&= ^=:&=' ;;
-    INVERT_LOGICAL) echo '&&:|| ||:&&' ;;
-    INVERT_LOOPCTRL) echo 'break:continue continue:break' ;;
-    INVERT_NEGATIVES) echo '-:+' ;;
-    REMOVE_SELF_ASSIGNMENTS) echo '&^=:= <<=:= >>=:= +=:= -=:= *=:= /=:= %=:= &=:= |=:= ^=:=' ;;
-  esac
-}
-
-# mutate_line FILE LINE COLUMN KIND: change the operator that starts at that byte of the line.
-mutate_line() {
-  local pair
-  for pair in $(set -f && operators "$4"); do
-    if OLD=${pair%%:*} NEW=${pair#*:} LC_ALL=C awk -v line="$2" -v col="$3" '
-      NR == line && substr($0, col, length(ENVIRON["OLD"])) == ENVIRON["OLD"] {
-        $0 = substr($0, 1, col - 1) ENVIRON["NEW"] substr($0, col + length(ENVIRON["OLD"])); done = 1
-      }
-      { print }
-      END { exit !done }
-    ' "$1" >"$tmp/mutated"; then
-      cp "$tmp/mutated" "$1"
-      return
-    fi
-  done
-  die "$1:$2:$3: no operator of kind $4 there"
-}
-
-# rerun NAME FILE LINE COLUMN KIND: print what the tests say about one mutant.
-rerun() {
-  local path=$tmp/tree/internal/$1/$2 result=killed
-  cp "$path" "$tmp/original"
-  mutate_line "$path" "$3" "$4" "$5"
-  if ! (cd "$tmp/tree" && go test -c -o "$tmp/test.bin" "./internal/$1") >"$tmp/rerun.log" 2>&1; then
-    result='not viable'
-  elif (cd "$tmp/tree" && go test -failfast -timeout "$rerun_timeout" "./internal/$1") >"$tmp/rerun.log" 2>&1; then
-    result=lived
-  elif grep -q 'panic: test timed out after' "$tmp/rerun.log"; then
-    result='timed out'
-  fi
-  cp "$tmp/original" "$path"
-  echo "$result"
-}
-
-# survivors NAME: one line for each mutant that was not killed, as the allowed list writes it,
-# without the reason. NOT VIABLE did not compile, so no test could run it.
+# survivors NAME: write a line for each mutant to $NAME.results, and print those that were not killed
+# as the allowed list writes them, without the reason. A mutant that does not compile is left out.
 survivors() {
-  local name=$1 file type status line column text
+  local name=$1 file type status line column text how
   jq -r '
     [.files[] | .file_name as $f | .mutations[] | . + {file: $f}] as $all
     | if ($all | length) == 0 then error("no mutants") else $all[] end
@@ -152,10 +113,21 @@ survivors() {
   while IFS=$'\t' read -r file type status line column; do
     # gremlins takes what runs from the coverage profile, and Go's profile has no block for the
     # expression of a "case" or of a package constant. It never tries those, so they are tried here.
-    if [ "$status" = 'not covered' ]; then
-      status=$(rerun "$name" "$file" "$line" "$column" "$type") || die "$name: could not try $file:$line"
-      echo "$status $type at $file:$line:$column (run by this script)" >&2
-      [ "$status" != 'not viable' ] || continue
+    # And go test exits 1 for a mutant that does not compile, so gremlins calls it killed. These
+    # kinds can fail to compile. The others only swap operators that take the same types.
+    case $status:$type in
+      'not covered':*) how= ;;
+      killed:ARITHMETIC_BASE | killed:INVERT_ASSIGNMENTS | killed:INVERT_BITWISE | killed:INVERT_BWASSIGN) how=built ;;
+      killed:INVERT_LOOPCTRL | killed:INVERT_NEGATIVES | killed:REMOVE_SELF_ASSIGNMENTS) how=built ;;
+      *) how=none ;;
+    esac
+    if [ "$how" != none ]; then
+      status=$(rerun "$name" "$file" "$line" "$column" "$type" $how) || die "$name: could not try $file:$line"
+      [ -n "$how" ] || echo "$status $type at $file:$line:$column (run by this script)" >&2
+      if [ "$status" = 'not viable' ]; then
+        echo "not viable $type at $file:$line:$column: does not compile, so it is not counted" >&2
+        continue
+      fi
     fi
     text=$(code_at "$tmp/tree/internal/$name/$file" "$line")
     [ -n "$text" ] || die "$name: the report names line $line of $file, which is empty or missing"
@@ -178,6 +150,7 @@ code_at() {
 compare() {
   local name=$1 total killed ok=0
   survivors "$name" >"$tmp/$name.found"
+  by_hand "$name" # after the line above: it adds to the results, and they are not for the allowed list
   awk -F'\t' -v dir="internal/$name" '
     /^#/ || /^$/ { next }
     { folder = $1; sub(/\/[^\/]*$/, "", folder) }

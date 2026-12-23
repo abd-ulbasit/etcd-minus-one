@@ -30,7 +30,7 @@ check-text: ## look for em dashes, home paths, emails and tokens
 	scripts/check-text.sh
 
 mutants: ## change the judge one line at a time, then fuzz; slow, CI runs it in parts (PART="part 1 2")
-	scripts/mutants-test.sh
+	case "$(PART)" in part*) ;; *) scripts/mutants-test.sh ;; esac # once in CI, not in every part
 	scripts/mutants.sh $(PART)
 
 baseline: ## real API server and etcd: compare the request list, run etcd's checker, check the lab scripts

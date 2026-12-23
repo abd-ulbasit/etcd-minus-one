@@ -8,10 +8,13 @@ script=$(cd "$(dirname "$0")" && pwd)/mutants.sh
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutants-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export GOTOOLCHAIN=local GOWORK=off MUTANTS_GOCACHE=$tmp/cache
+# gremlins gives a mutant a multiple of the time of one unchanged run, by the clock. A busy machine can
+# pass 15 times that, and then a mutant here counts as timed out and a case fails for no reason.
+export MUTANTS_COEFFICIENT=200
 
 dir=$tmp/module
 mkdir -p "$dir/scripts" "$dir/internal/p" "$tmp/bin"
-cp "$script" "$dir/scripts/"
+cp "$script" "${script%.sh}-try.sh" "$dir/scripts/"
 printf 'module tmp\n\ngo 1.22\n' >"$dir/go.mod"
 
 # The mutant "a >= b" changes nothing anybody can see: it is the known equivalent one.
@@ -29,6 +32,14 @@ tests() {
     printf '}\n'
   } >"$dir/internal/p/p_test.go"
 }
+# hand LINE...: the list of changes written by hand.
+hand() {
+  : >"$dir/scripts/mutants-by-hand.txt"
+  [ $# -eq 0 ] || printf '%s\n' "$@" >"$dir/scripts/mutants-by-hand.txt"
+}
+hand
+# change OLD NEW: one such line for p.go.
+change() { printf 'internal/p/p.go\t%s\t%s' "$1" "$2"; }
 # allow LINE...: the list of allowed survivors.
 allow() {
   : >"$dir/scripts/mutants-allowed.txt"
@@ -117,8 +128,41 @@ printf 'package p\n\nfunc Count(n int) int {\n\tfor i := 0; ; i++ {\n\t\tswitch 
   >"$dir/internal/p/p.go"
 printf 'package p\n\nimport "testing"\n\nfunc TestCount(t *testing.T) {\n\tif Count(0) != 0 || Count(2) != 2 {\n\t\tt.Error("wrong")\n\t}\n}\n' \
   >"$dir/internal/p/p_test.go"
-MUTANTS_TIMEOUT=2s expect fail $'CONDITIONALS_NEGATION\ttimed out'
+MUTANTS_COEFFICIENT=15 MUTANTS_TIMEOUT=2s expect fail $'CONDITIONALS_NEGATION\ttimed out'
 source_file && tests '1 2 2' '2 1 2'
+
+# A mutant that does not compile was not killed by any test. gremlins says it was: here it turns &T{} into |T{}.
+printf 'package p\n\ntype T struct{ n int }\n\nfunc New() *T {\n\treturn &T{}\n}\n' >"$dir/internal/p/p.go"
+printf 'package p\n\nimport "testing"\n\nfunc TestNew(t *testing.T) { New() }\n' >"$dir/internal/p/p_test.go"
+allow
+expect fail 'no mutant was killed'
+grep -q 'not viable INVERT_BITWISE' "$tmp/out" || { echo "mutants-test.sh: the mutant that does not compile was not named" >&2 && failed=1; }
+
+# A complaint of go vet is not a failing test. It has one about "a != 1 || a != 2".
+printf 'package p\n\nfunc Other(a int) bool {\n\treturn a != 1 && a != 2\n}\n' >"$dir/internal/p/p.go"
+printf 'package p\n\nimport "testing"\n\nfunc TestOther(t *testing.T) { Other(1) }\n' >"$dir/internal/p/p_test.go"
+expect fail $'INVERT_LOGICAL\tlived'
+
+# Changes written by hand: each has to compile, be found once and make a test fail.
+source_file && tests '1 2 2' '2 1 2' && allow "$equivalent"
+hand "$(change 'return b' 'return a')"
+expect pass 'p: 3 mutants, 2 killed, 1 allowed'
+hand "$(change 'if a > b {' 'if a >= b {')"
+expect fail 'by hand.*lived'
+hand "$(change 'return b' 'return gone')"
+expect fail 'by hand.*not viable'
+# A build that fails for another reason than the code is not a mutant that does not compile.
+hand "$(change 'package p' 'package other')"
+expect fail 'cannot build'
+hand "$(change 'return c' 'return a')"
+expect fail 'want exactly one line'
+hand 'internal/p/p.go return b'
+expect fail 'three fields'
+hand "$(printf 'internal/r/r.go\tpackage r\tpackage s')"
+expect fail 'its package is not mutated'
+rm "$dir/scripts/mutants-by-hand.txt"
+expect fail 'missing'
+hand && allow
 
 # Stand-ins for gremlins. fake BODY: BODY runs with $out set to the report it was asked for.
 fake() {
@@ -152,5 +196,46 @@ report LIVED
 expect fail 'no mutant was killed'
 allow && report KILLED 'TIMED OUT'
 expect fail 'CONDITIONALS_BOUNDARY.*timed out'
+
+# The package has to pass after the mutants too: here gremlins leaves the tree broken.
+report KILLED
+fake "$(tail -n +3 "$tmp/bin/gremlins"); echo broken >>internal/p/p.go"
+expect fail 'tests do not pass after any mutant'
+
+# The parts of the CI job: together they run every package of the judge, each one once.
+judge=(agree breaks fired follow noticed questions record storejudge)
+for name in "${judge[@]}"; do
+  mkdir -p "$dir/internal/$name"
+  sed "s/^package p/package $name/" "$dir/internal/p/p.go" >"$dir/internal/$name/p.go"
+done
+report KILLED
+for parts in 2 3; do
+  : >"$tmp/ran"
+  for ((i = 1; i <= parts; i++)); do
+    expect pass 'mutants, ' part "$i" "$parts"
+    sed -n 's/^\([a-z]*\): [0-9]* mutants, .*/\1/p' "$tmp/out" >>"$tmp/ran"
+  done
+  ran=$(LC_ALL=C sort "$tmp/ran" | tr '\n' ' ')
+  [ "$ran" = "${judge[*]} " ] || { echo "mutants-test.sh: $parts parts ran: $ran" >&2 && failed=1; }
+done
+expect fail 'usage' part 3 2
+expect fail 'usage' part 0 2
+unset MUTANTS_GREMLINS
+
+# Fuzzing. A count instead of a time, so that no case depends on how busy the machine is.
+# fuzz_test NAME BODY: the fuzz test of a package.
+fuzz_test() {
+  printf 'package %s\n\nimport "testing"\n\nfunc FuzzIt(f *testing.F) {\n\tf.Add([]byte("a"))\n\tf.Fuzz(func(t *testing.T, b []byte) { %s })\n}\n' \
+    "$1" "$2" >"$dir/internal/$1/fuzz_test.go"
+}
+export MUTANTS_FUZZTIME=20000x
+expect fail 'record: no fuzz test' fuzz
+fuzz_test record '' && fuzz_test breaks ''
+expect pass 'ok[[:space:]]+tmp/internal/breaks' fuzz
+MUTANTS_FUZZTIME=100x expect fail 'FuzzIt tried [0-9]+ inputs, want at least' fuzz
+fuzz_test breaks 't.Error("planted")'
+expect fail 'breaks: FuzzIt failed' fuzz
+
+[ "$failed" -ne 0 ] || echo 'mutants-test.sh: passed'
 
 exit $failed

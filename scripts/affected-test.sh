@@ -55,15 +55,99 @@ expect "$all" ''
 got=$(printf 'README.md\nMakefile' | scripts/affected.sh | tr '\n' ' ')
 [ "$got" = "$all " ] || { echo "affected-test.sh: the last line was not read: got $got" >&2 && failed=1; }
 
+# The names git gives for a real change. affected-outputs.sh is what the workflow runs on a draft.
+root=$PWD
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/affected-test.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+g() { git -C "$tmp" -c user.name=test -c user.email=test -c commit.gpgsign=false "$@"; }
+commit() { g add -A && g commit -qm "$1" && g rev-parse HEAD; }
+g init -q
+mkdir -p "$tmp/specs" "$tmp/internal/a" "$tmp/docs"
+echo 'module Watch' >"$tmp/specs/watch.qnt"
+echo 'package a' >"$tmp/internal/a/a.go"
+base=$(commit base)
+# outputs 'specs baseline mutants' HEAD: the three answers for the change from base to HEAD.
+outputs() {
+  local got
+  got=$(cd "$tmp" && "$root/scripts/affected-outputs.sh" "$base" "$2" 2>/dev/null | tr '\n' ' ')
+  # shellcheck disable=SC2086 # the three words are three arguments
+  [ "$got" = "$(printf 'specs=%s baseline=%s mutants=%s ' $1)" ] && return
+  echo "affected-test.sh: line ${BASH_LINENO[0]}: want $1, got $got" >&2
+  failed=1
+}
+# change: a new branch from base, to change something on.
+change() { g checkout -q --detach "$base" && mkdir -p "$tmp/docs" "$tmp/internal/a"; }
+
+change && echo words >"$tmp/docs/a.md"
+outputs 'false false false' "$(commit docs)"
+# A moved file counts where it was and where it is.
+change && g mv specs/watch.qnt docs/watch.qnt
+outputs 'true false false' "$(commit move)"
+change && g rm -q internal/a/a.go
+outputs 'false true true' "$(commit delete)"
+# git quotes a name with a newline in it, so no line of it can pass for another file.
+change && echo words >"$tmp/docs/a
+README.md"
+outputs 'true true true' "$(commit newline)"
+change && g commit -q --allow-empty -m empty
+outputs 'true true true' "$(g rev-parse HEAD)"
+# What main gained after the branch left it is not a change of the branch.
+change && echo words >"$tmp/docs/b.md"
+branch=$(commit branch)
+change && echo 'module Other' >"$tmp/specs/other.qnt"
+base=$(commit main)
+outputs 'false false false' "$branch"
+if (cd "$tmp" && "$root/scripts/affected-outputs.sh" no-such-commit "$branch") >/dev/null 2>&1; then
+  echo "affected-test.sh: affected-outputs.sh passed although git could not compare" >&2 && failed=1
+fi
+
+# gate RESULT...: the last job of the workflow passes only if every other one did.
+gate() { scripts/gate.sh "$@" >/dev/null 2>&1; }
+gate success success success || { echo "affected-test.sh: gate.sh failed with every job passed" >&2 && failed=1; }
+for bad in skipped failure cancelled ''; do
+  ! gate success "$bad" success || { echo "affected-test.sh: gate.sh passed with a job '$bad'" >&2 && failed=1; }
+done
+! gate || { echo "affected-test.sh: gate.sh passed with no job at all" >&2 && failed=1; }
+
+# What the workflow does with these cannot be run here, so its lines must be exactly these: which jobs
+# wait for which, when each runs, and where the answers come from.
+want=$(
+  cat <<'END'
+      specs: ${{ steps.draft.outputs.specs }}
+      baseline: ${{ steps.draft.outputs.baseline }}
+      mutants: ${{ steps.draft.outputs.mutants }}
+        if: github.event.pull_request.draft == true
+        run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.specs != 'false') }}
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
+    needs: [changes, check, specs, baseline, mutants]
+    if: always()
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: scripts/gate.sh $RESULTS
+END
+)
+got=$(grep -E '(needs|if|RESULTS):|outputs\.|scripts/(affected|gate)' .github/workflows/check.yml | grep -vE '^ *#')
+if [ "$got" != "$want" ]; then
+  echo "affected-test.sh: check.yml does not say what this script expects (< expected, > in the file):" >&2
+  diff <(echo "$want") <(echo "$got") >&2 || true
+  failed=1
+fi
+
 # The files of this repository that no rule knows, so that they run everything. They are listed here on
 # purpose. A new folder or file without a rule fails until somebody writes its rule or adds it here.
 on_purpose='.github/dependabot.yml
 .gitignore
+scripts/affected-outputs.sh
 scripts/affected-test.sh
 scripts/affected.sh
 scripts/check-text.sh
 scripts/coverage-test.sh
-scripts/coverage.sh'
+scripts/coverage.sh
+scripts/gate.sh'
 unknown=$(git ls-files --cached --others --exclude-standard | LC_ALL=C sort |
   scripts/affected.sh 2>&1 >/dev/null | sed 's/^affected.sh: no rule for //')
 printf 'affected-test.sh: no rule knows these files, so a change to one runs every job:\n%s\n' "$unknown"

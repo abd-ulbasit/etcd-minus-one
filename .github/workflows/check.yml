@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    # ready_for_review: a draft that is marked ready runs every job before it can be merged.
+    # ready_for_review: a draft that is marked ready runs every job.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
@@ -17,6 +17,9 @@ concurrency:
 # skipped job as passed, even a required one. So a job is skipped only when "changes" succeeded and said
 # 'false' in so many words: when it failed or said nothing, the job runs. !cancelled() is there because
 # without it GitHub also skips a job whose "needs" failed.
+# Until the run of a pull request marked ready exists, the skipped jobs of its draft run are what GitHub
+# has, and they pass. The job "gate" fails whenever a job did not run and pass. It only stops a merge
+# once the ruleset of main requires it.
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -36,15 +39,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          # --no-renames: a moved file counts where it was and where it is.
-          files=$(git diff --name-only --no-renames "$BASE...$HEAD")
-          jobs=$(printf '%s' "$files" | scripts/affected.sh)
-          printf 'changed:\n%s\njobs:\n%s\n' "$files" "$jobs"
-          for job in specs baseline mutants; do
-            if grep -qx "$job" <<<"$jobs"; then echo "$job=true"; else echo "$job=false"; fi
-          done | tee -a "$GITHUB_OUTPUT"
+        shell: bash # with pipefail, so that a failure of the script is not lost in the pipe
+        run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -109,3 +105,15 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make mutants PART="${{ matrix.part }}"
+  gate:
+    needs: [changes, check, specs, baseline, mutants]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: scripts/gate.sh $RESULTS
