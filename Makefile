@@ -5,7 +5,7 @@ SHELL := /usr/bin/env bash
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-check: fmt vet test coverage-test shellcheck check-text ## all the cheap checks, no cluster needed
+check: fmt vet test coverage-test affected-test shellcheck check-text ## all the cheap checks, no cluster needed
 
 fmt: ## fail if gofmt would change a Go file
 	@out=$$(gofmt -l .) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
@@ -18,6 +18,9 @@ test: ## run the Go tests with -race; every package but main needs 85% covered
 
 coverage-test: ## check that the coverage floor fails when it must
 	scripts/coverage-test.sh
+
+affected-test: ## check which CI jobs a draft pull request runs for which files
+	scripts/affected-test.sh
 
 shellcheck: ## check the shell scripts
 	@lab/fetch.sh shellcheck
@@ -42,4 +45,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help check fmt vet test coverage-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help check fmt vet test coverage-test affected-test shellcheck check-text mutants baseline contract specs clean
