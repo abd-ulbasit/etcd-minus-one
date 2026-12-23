@@ -32,7 +32,8 @@ None of the 159 alert rules in the usual monitoring bundle reads that metric. So
 
 This is not an imaginary failure. In [kine #770](https://github.com/k3s-io/kine/issues/770) an object could be read by
 name and was missing from every list. In [kine #861](https://github.com/k3s-io/kine/issues/861) a create was confirmed
-and never stored. [etcd #15220](https://github.com/etcd-io/etcd/issues/15220) sent a "you are up to date" message too early.
+and never stored. [etcd #15220](https://github.com/etcd-io/etcd/issues/15220) and
+[kine #731](https://github.com/k3s-io/kine/issues/731) sent a "you are up to date" message too early.
 
 **Who it is for:** people who run Kubernetes on something other than etcd, people who build such stores, and anyone
 who wants to know what Kubernetes really relies on.
@@ -43,10 +44,11 @@ who wants to know what Kubernetes really relies on.
 |---|---|---|
 | [Mutiny](https://arxiv.org/abs/2404.11169) (2024) | About 9,000 corrupted or dropped messages between Kubernetes and etcd, from inside modified Kubernetes code. Results by fault type | Results by promise, with unmodified programs. Watch messages, leases and conditional writes one by one |
 | [etcd robustness tests](https://github.com/etcd-io/etcd/tree/main/tests/robustness) | Check that etcd keeps its promises, under crashes and network faults | What a cluster does when one is not kept. **We use their checker as our judge** |
-| [Kubernetes storage tests](https://github.com/kubernetes/kubernetes/tree/master/test/integration/apiserver/storage) | Check the API server's cache and its etcd code against a model. Since October 2026 they also inject broken and late watches and missing progress messages, inside the test program | Real messages between real programs, what people then see, and who notices |
+| [Kubernetes storage tests](https://github.com/kubernetes/kubernetes/tree/master/test/integration/apiserver/storage) | Check the API server's cache and its etcd code against a model ([the plan](https://github.com/kubernetes/kubernetes/issues/141652)). Since October 2026 they also inject broken and late watches and missing progress messages, inside the test program | Real messages between real programs, what people then see, and who notices |
 | [KEP-2340](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache), [KEP-4988](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/4988-snapshottable-api-server-cache) | Explain one of these failures, and add the self-check seen above | Measure both |
+| [KEP-6404](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/6404-apiserver-write-throughput) | Plans to answer every get from the cache too, from v1.38 on. In v1.37 a plain get asks etcd | Our table is for v1.37.0 and says so. Later a get may show the same wrong answer as a list |
 | [Sieve](https://github.com/sieve-project/sieve) | Shows controllers stale or missing data to find controller bugs | Break the store, not the controller's view |
-| [Holt](https://arxiv.org/abs/2612.15270) (2026) | Proves properties of etcd's own code | We make no claim about etcd's code |
+| [Holt](https://arxiv.org/abs/2612.15270) (2026) | Proves properties of etcd's own code. That turned up a "you are up to date" message that reached a new watch too early: row 4 below | We make no claim about etcd's code |
 | [f8n](https://github.com/melgenek/f8n), [t4](https://github.com/t4db/t4), [kube-foundationdb](https://github.com/railgrid/kube-foundationdb) | Other stores for Kubernetes that run etcd's robustness tests on themselves | They test the store, not what Kubernetes does when it fails. We do this for kine |
 
 Our searches found no published table of promise against cluster symptom. That is all we may say about being new.
