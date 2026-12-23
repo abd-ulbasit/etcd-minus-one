@@ -27,7 +27,7 @@ func (r *run) inOrder() (result Result, stalledAt int64) {
 		if (e.Type != record.TypeAdded && e.Type != record.TypeModified && e.Type != record.TypeDeleted) || !ours(e.Name) {
 			continue
 		}
-		if seen == len(want) || !causedBy(e, want[seen]) {
+		if seen == len(want) || !Causes(want[seen], e) {
 			return Result{No, fmt.Sprintf("change %d of the watch is %s %s at version %s, at %d: not the next write",
 				seen+1, e.Type, e.Name, e.Version, e.T)}, 0
 		}
@@ -41,7 +41,8 @@ func (r *run) inOrder() (result Result, stalledAt int64) {
 	return Result{Verdict: Yes}, 0
 }
 
-// causedBy says whether the event is the one the write must cause. A delete returns no version.
-func causedBy(e record.Watch, w record.Write) bool {
+// Causes says whether the event is the one the write must cause. A delete returns no version.
+// It is exported for package agree, which applies it to what the watch showed before the delete.
+func Causes(w record.Write, e record.Watch) bool {
 	return e.Type == eventType[w.Op] && e.Name == w.Name && (w.Version == "" || e.Version == w.Version)
 }

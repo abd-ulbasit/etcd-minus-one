@@ -1,0 +1,125 @@
+package replay
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/minus"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+)
+
+// guard only fires when something hangs. No comparison depends on it.
+const guard = 60 * time.Second
+
+// proxy is the real minus, whose message log the test reads while it runs.
+type proxy struct {
+	addr  string
+	stop  func()
+	lines chan []byte // one per line of the log: the writer makes one Write for each
+	read  []logLine
+}
+
+// logLine is what the test reads of a line. record's own types refuse a line that is not exactly theirs,
+// so they cannot be embedded next to the kind.
+type logLine struct {
+	Kind, Method, Did string
+	Stream            int
+	TIn               int64         `json:"t_in"`
+	TOut              int64         `json:"t_out"`
+	Watch             *int64        `json:"watch"` // nil when the line is not about a watch response
+	EventsIn          record.Events `json:"events_in"`
+	EventsOut         record.Events `json:"events_out"`
+}
+
+func (p *proxy) Write(line []byte) (int, error) {
+	p.lines <- bytes.Clone(line)
+	return len(line), nil
+}
+
+func startProxy(t *testing.T, etcd string, flag *breaks.Flag) (*proxy, error) {
+	t.Helper()
+	// Far more room than a story of a few dozen messages needs, so that minus never waits for us.
+	p := &proxy{lines: make(chan []byte, 10000)}
+	run := record.Run{ID: "replay", Part: record.PartA, Commit: "unknown", Setting: &record.Setting{}}
+	out, err := record.NewWriter(p, record.MinusFile, run)
+	if err != nil {
+		return nil, err
+	}
+	options := minus.Options{Etcd: etcd, Requests: io.Discard, Log: out}
+	if flag != nil {
+		options.Break = breaks.New(*flag)
+	}
+	server, err := minus.New(options)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	p.addr, p.stop = listener.Addr().String(), server.Stop
+	t.Cleanup(func() {
+		server.Stop()
+		<-served
+	})
+	return p, nil
+}
+
+func (p *proxy) keep(line []byte) error {
+	var l logLine
+	if err := json.Unmarshal(line, &l); err != nil {
+		return fmt.Errorf("reading the log line %s: %w", line, err)
+	}
+	p.read = append(p.read, l)
+	return nil
+}
+
+// await reads the log until it has count lines about an answer that carried this change. Then
+// minus has decided about it, so what the test does next cannot overtake that decision.
+func (p *proxy) await(event record.Event, count int) error {
+	deadline := time.After(guard)
+	for {
+		if len(p.with(event)) >= count {
+			return nil
+		}
+		select {
+		case line := <-p.lines:
+			if err := p.keep(line); err != nil {
+				return err
+			}
+		case <-deadline:
+			return fmt.Errorf("waiting for line %d of minus's log about %+v: it never came", count, event)
+		}
+	}
+}
+
+// with is the lines read so far about an answer from etcd that carried this change.
+func (p *proxy) with(event record.Event) []logLine {
+	var found []logLine
+	for _, l := range p.read {
+		if slices.Contains(l.EventsIn, event) {
+			found = append(found, l)
+		}
+	}
+	return found
+}
+
+// finish stops minus, which writes every line it still owes, and reads the rest of the log.
+func (p *proxy) finish() error {
+	p.stop()
+	for len(p.lines) > 0 {
+		if err := p.keep(<-p.lines); err != nil {
+			return err
+		}
+	}
+	return nil
+}
