@@ -1,6 +1,6 @@
 # etcd minus one: what we are building
 
-Status: draft for the owner to read. No product code is written until it is accepted.
+Status: accepted by the owner on 2026-12-23. Being built, one milestone at a time.
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
 ## In one minute
@@ -163,11 +163,13 @@ optimistic locking, compaction, how to say exactly what a system promises, and h
 | etcd's checker needs etcd's own log, which kine does not have | Five of its watch checks work without the log, from a small copy of its code, and so do our three questions. Rebuild the log from `minus` only if that takes under a week |
 | Fewer than 4 of the 9 rows show anything a user would notice | Stop after milestone 2 and publish the short table |
 
-## Decisions for you
+## Decisions
 
-1. **Is it right to drop our own store?** I recommend it. Say no if having written one matters to you.
-2. **When does this go public?** I suggest at milestone 2, with the first table.
-3. **Is kine the right second store?** It is what k3s uses. Its rules for AI help are strict: say so in the pull request, no AI co-author line in commits, keep reports short, and **you** must answer reviewers yourself, without AI. So anything we send there needs your time.
+Taken by the owner on 2026-12-23.
+
+1. **We do not build our own store.**
+2. **The repository is public from the start,** so that runs on GitHub are free.
+3. **kine is the second store.** Its rules for AI help are strict: say so in the pull request, no AI co-author line in commits, keep reports short, and the owner answers reviewers personally, without AI. So nothing is sent there without the owner.
 
 ## Evidence
 

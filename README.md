@@ -4,7 +4,7 @@ Kubernetes keeps what it knows in etcd and relies on a set of promises etcd make
 what happens to a cluster when exactly one of those promises is broken? What do people see, does it heal,
 and who notices? [The plan](docs/PRD.md) has the details.
 
-**Status: being planned, nothing to use yet.**
+**Status: being built, nothing to use yet.**
 
 ## What works today
 
@@ -39,7 +39,7 @@ On a Mac with Java from Homebrew, first run `export PATH=/opt/homebrew/opt/openj
 
 ## Who writes it
 
-All code in this repository is written by Claude, an AI model. The owner decides what is built, reviews it,
-and keeps a notebook of predictions and explanations.
+All code in this repository is written and reviewed by Claude, an AI model. The owner decides what is built and
+keeps a notebook of predictions and explanations.
 
 Licence: [Apache-2.0](LICENSE).
