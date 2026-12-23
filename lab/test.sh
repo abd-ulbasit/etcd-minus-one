@@ -164,7 +164,19 @@ for both in "$((ports + 1)) 2" "1 $((ports + 3))"; do
   kill "$other" 2>/dev/null || fail "stop killed a kube-apiserver of other ports ($both)"
   { wait "$other" || true; } 2>/dev/null
 done
+
+# A server that got no process group of its own (bash has failed to make one) must be gone too.
+bash -c "exec -a '/x/kube-apiserver --etcd-servers=http://127.0.0.1:$((ports + 1)) --x --secure-port=$((ports + 3))' sleep 300" &
+other=$!
+disown "$other" # or the shell prints a note when stop ends it
+sleep 1
+echo "$other" >"$LAB/test-stale/apiserver.pid"
+RUN_NAME=test-stale PORT_BASE=$ports "$ROOT/lab/apiserver.sh" stop >"$T/out" 2>&1 || fail "stop failed without a group"
+! kill -0 "$other" 2>/dev/null || { kill "$other"; fail "stop left a kube-apiserver without a process group"; }
 rm -rf "$LAB/test-stale"
+
+# shellcheck source=lab/test-row1.sh
+source "$ROOT/lab/test-row1.sh" # lab/collect.sh and lab/row1.sh
 
 # A whole run with a flag, restarts and all.
 SINCE=$(date -u +'%m%d %H:%M:%S')
@@ -175,6 +187,11 @@ RUN_NAME=test-api PORT_BASE=$ports RUN_ID=test-$$ TZ=Etc/GMT+12 \
 [[ $(tail -n 1 "$LAB/test-api/minus.jsonl") == *'"end"'* ]] || fail "minus.jsonl has no end line"
 ! kill -0 "$(cat "$T/late.pid")" 2>/dev/null || fail "the run ended while a restart of it was still going on"
 [ ! -e "$LAB/test-api/apiserver.pid" ] || fail "apiserver.pid is left after the run"
+# Also the logs of the restarts: verdict refuses a log of the API server without this first line.
+for log in 1 2 3; do
+  [ "$(head -n 1 "$LAB/test-api/apiserver-$log.log")" = "run test-$$" ] ||
+    fail "apiserver-$log.log does not begin with \"run test-$$\""
+done
 free "$ports"
 
 # An API server that never becomes ready, here because of its interval, must fail the run.

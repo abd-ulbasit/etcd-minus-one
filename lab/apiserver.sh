@@ -2,7 +2,8 @@
 # Start, stop or restart the kube-apiserver of one run. Usage: lab/apiserver.sh start|stop|restart
 # The run is the one of RUN_NAME and PORT_BASE (see env.sh), set up by lab/run.sh. COMPACTION is the
 # compaction interval, 5m by default. The first start writes it to compaction.txt in the run folder,
-# and a restart reads it there. The log is apiserver-1.log, after a restart apiserver-2.log.
+# and a restart reads it there. The log is apiserver-1.log, after a restart apiserver-2.log. With
+# RUN_ID, the first line of each log is "run ID", so that two runs cannot swap their logs.
 #
 # It exists so that there is one place that starts the API server, and so that run B can restart it
 # from another process. If it were wrong, a restart could leave the old server answering, so that a
@@ -29,12 +30,14 @@ lock() {
   trap 'rm -f "$LAB/$RUN_NAME/apiserver.lock"' EXIT
 }
 
-# gone PID SECONDS: wait until nothing is left of the process group. Seconds, not tries, which take
+# gone PID SECONDS: wait until nothing is left of the process and its group. The process is asked
+# too: bash has failed to make it a group of its own, and then an empty group says nothing
+# ("child setpgid: Operation not permitted", seen in our runs). Seconds, not tries, which take
 # longer on a busy machine: run B gives a whole restart three minutes (70 + 10 + 80 here).
 gone() {
   local end=$((SECONDS + $2))
   while [ "$SECONDS" -lt "$end" ]; do
-    kill -0 -- "-$1" 2>/dev/null || return 0
+    kill -0 -- "-$1" 2>/dev/null || kill -0 "$1" 2>/dev/null || return 0
     sleep 0.1 || true # as in start: a signal to the whole group ends sleep too
   done
   return 1
@@ -46,12 +49,12 @@ stop() {
   [ -f "$pidfile" ] || return 0
   pid=$(cat "$pidfile")
   if ours "$pid"; then
-    kill -- "-$pid" 2>/dev/null || true
+    kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
     # While a client still watches, the server takes its whole request timeout of 60s to shut down
     # (seen in our runs). Give it that, so that its log ends the normal way.
     if ! gone "$pid" 70; then
       echo "kube-apiserver did not stop on SIGTERM, killing it" >&2
-      kill -9 -- "-$pid" 2>/dev/null || true
+      kill -9 -- "-$pid" 2>/dev/null || kill -9 "$pid" 2>/dev/null || true
       gone "$pid" 10 || fail "kube-apiserver (process $pid) is still running"
     fi
   elif kill -0 "$pid" 2>/dev/null; then
@@ -88,6 +91,8 @@ start() {
   # time without a zone, and the judge reads it as UTC. Its own process group, so that it outlives
   # this script and Ctrl-C does not reach it. No pipe of the caller's, or the caller would hang.
   cd "$RUN"
+  # verdict wants this as the first line, and it is there before the server writes anything.
+  { [ -z "${RUN_ID:-}" ] || echo "run $RUN_ID"; } >"$log"
   set -m
   TZ=UTC "../${BIN##*/}/kube-apiserver" --etcd-servers="http://127.0.0.1:$MINUS_PORT" \
     --etcd-compaction-interval="$interval" \
@@ -95,7 +100,7 @@ start() {
     --tls-cert-file=pki/serving.crt --tls-private-key-file=pki/serving.key \
     --client-ca-file=pki/ca.crt --authorization-mode=RBAC \
     --service-account-issuer=https://lab.local --service-account-key-file=pki/sa.pub \
-    --service-account-signing-key-file=pki/sa.key </dev/null >"$log" 2>&1 &
+    --service-account-signing-key-file=pki/sa.key </dev/null >>"$log" 2>&1 &
   pid=$!
   set +m
   echo "$pid" >"$pidfile"
