@@ -68,18 +68,24 @@ if [ $# -gt 0 ]; then
       "$BIN/kubectl" get --raw /readyz >/dev/null || fail "no kube-apiserver answers after two restarts"
       kill -0 "$(server)" || fail "apiserver.pid is gone or stale after two restarts"
 
-      # A restart that outlives the command, as one typed by hand may: cleanup must still stop all.
+      # A restart that outlives the command, as one typed by hand may: cleanup must still stop all. It
+      # is frozen with the lock held until well after cleanup began, which has to wait for it. Its
+      # parent stays, because the system wakes a stopped process group that nothing looks after.
       old=$(server)
       set -m
-      "$api" restart >"$T/late.log" 2>&1 &
+      (set -m
+        "$api" restart >"$T/late.log" 2>&1 &
+        late=$!
+        echo "$late" >"$T/late.pid"
+        while [ "$(server)" = "$old" ] && kill -0 "$late" 2>/dev/null; do sleep 0.05; done
+        kill -STOP "$late"
+        : >"$T/frozen"
+        while [ ! -e "$RUN/stopping" ]; do sleep 0.1; done
+        sleep 10
+        kill -CONT "$late"
+        wait) >"$T/parent.log" 2>&1 &
       set +m
-      late=$!
-      echo "$late" >"$T/late.pid"
-      while [ "$(server)" = "$old" ] && kill -0 "$late" 2>/dev/null; do sleep 0.05; done
-      # Frozen with the lock held, it goes on only well after cleanup began, which has to wait for it.
-      kill -STOP "$late"
-      set -m
-      (while [ ! -e "$RUN/stopping" ]; do sleep 0.1; done; sleep 10; kill -CONT "$late") >/dev/null 2>&1 & ;;
+      while [ ! -e "$T/frozen" ]; do sleep 0.05; done ;;
     kill-minus) pkill -9 -f "minus -listen 127.0.0.1:$MINUS_PORT " && sleep 1 ;;
     kill-etcd) pkill -9 -f "etcd --data-dir=etcd-data --listen-client-urls=http://127.0.0.1:$ETCD_PORT " && sleep 1 ;;
     kill-apiserver) kill -9 "$(server)" && sleep 1 ;;
