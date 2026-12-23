@@ -79,6 +79,28 @@ func TestApply(t *testing.T) {
 			[]record.Watch{event(record.TypeBookmark, "", "20"), event(record.TypeBookmark, "", "15")},
 			map[string]string{"keep": "10", "ghost": "11"}, "15",
 		},
+		{
+			// "You are up to date" is said, then the change that was held back arrives: the PRD's row 4.
+			"a change at or below a bookmark is applied",
+			[]record.Watch{event(record.TypeBookmark, "", "13"), deleted, event(record.TypeModified, "keep", "13")},
+			map[string]string{"keep": "13"}, "13",
+		},
+		{
+			"a change at or below the list's version is applied",
+			[]record.Watch{event(record.TypeModified, "gone", "9"), event(record.TypeDeleted, "ghost", "11")},
+			map[string]string{"keep": "10", "gone": "9"}, "11",
+		},
+		{
+			"a delete at the version it has removes the object",
+			[]record.Watch{event(record.TypeDeleted, "ghost", "11")},
+			map[string]string{"keep": "10"}, "11",
+		},
+		{
+			// The recording's reader does not refuse this line, so it must do no harm here.
+			"a bookmark with a name changes no object",
+			[]record.Watch{event(record.TypeBookmark, "ghost", "20")},
+			map[string]string{"keep": "10", "ghost": "11"}, "20",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

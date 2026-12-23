@@ -48,26 +48,35 @@ func TestFollowsRandomHistories(t *testing.T) {
 	}
 }
 
-// Late and doubled events, in many random orders. Nothing is judged, so for each name the
-// last line applied decides, and At is the version of the last line.
+// Late and doubled events and bookmarks, in many random orders, after a list from the middle of the
+// history. Nothing is judged, so for each name the last change applied decides, and At is the version
+// of the last line.
 func TestAppliesEveryOrder(t *testing.T) {
 	const seed = 39
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, 0))
 	for run := range 500 {
-		events, _ := history(r, 30)
+		events, states := history(r, 30)
+		listed := r.IntN(len(states))
+		var list record.Objects
+		for name, version := range states[listed] {
+			list = append(list, record.Object{Name: name, Version: version})
+		}
+		f, want := New(list, events[listed].Version), maps.Clone(states[listed])
 		events = append(events, events...)
+		for range 10 {
+			events = append(events, event(record.TypeBookmark, "", strconv.Itoa(1+r.IntN(30))))
+		}
 		r.Shuffle(len(events), func(i, j int) { events[i], events[j] = events[j], events[i] })
-		f := New(nil, "0")
-		want := map[string]string{}
 		for i, line := range events {
 			if err := f.Apply(line); err != nil {
 				t.Fatal(err)
 			}
-			if line.Type == record.TypeDeleted {
-				delete(want, line.Name)
-			} else {
+			switch line.Type {
+			case record.TypeAdded, record.TypeModified:
 				want[line.Name] = line.Version
+			case record.TypeDeleted:
+				delete(want, line.Name)
 			}
 			if !maps.Equal(f.Copy(), want) || f.At() != line.Version {
 				t.Fatalf("seed %d run %d step %d: copy %v at %q, want %v at %q",
