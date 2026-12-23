@@ -10,6 +10,7 @@ import (
 )
 
 func TestLogsOfAnotherRestart(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		want string
 		edit func(*folder)
@@ -33,6 +34,7 @@ func TestLogsOfAnotherRestart(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := good(fired.Break, "id1")
 			c.edit(f)
 			refused(t, f.write(t), c.want)
@@ -62,6 +64,7 @@ func shiftLog(f *folder, by time.Duration) {
 
 // minus first saw the delete between the call and a few seconds after its answer.
 func TestLogOfBOfAnotherDelete(t *testing.T) {
+	t.Parallel()
 	// The delete runs from second 39 to 40, and minus saw it at second 40.
 	for by, refusedToo := range map[time.Duration]bool{
 		-time.Second - time.Microsecond: true, -time.Second: false, 5 * time.Second: false,

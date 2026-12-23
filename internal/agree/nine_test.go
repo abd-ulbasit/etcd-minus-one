@@ -50,6 +50,7 @@ func wantReason(t *testing.T, a Agreement, want string) {
 }
 
 func TestNineGoodRunsAgree(t *testing.T) {
+	t.Parallel()
 	a := Agree(nine(t, nil), "")
 	if len(a.Refusals) > 0 || a.ExitCode() != ExitOK {
 		t.Fatalf("refused: %q", a.Refusals)
@@ -69,6 +70,7 @@ func TestNineGoodRunsAgree(t *testing.T) {
 }
 
 func TestAlertsAreLookedUpInTheGivenFolder(t *testing.T) {
+	t.Parallel()
 	rules := t.TempDir()
 	text := "    - alert: Mismatch\n      expr: increase(mismatch_total[5m]) > 0\n"
 	check(t, os.WriteFile(filepath.Join(rules, "rules.yaml"), []byte(text), 0o600))
@@ -86,6 +88,7 @@ func TestAlertsAreLookedUpInTheGivenFolder(t *testing.T) {
 }
 
 func TestAgreeRefusesAnotherNumberOfFolders(t *testing.T) {
+	t.Parallel()
 	dirs := nine(t, nil)
 	wantReason(t, Agree(nil, ""), "want exactly 9 folders, got 0")
 	wantReason(t, Agree(dirs[:8], ""), "want exactly 9 folders, got 8")
@@ -94,6 +97,7 @@ func TestAgreeRefusesAnotherNumberOfFolders(t *testing.T) {
 }
 
 func TestAgreeRefusesOneFolderGivenTwice(t *testing.T) {
+	t.Parallel()
 	dirs := nine(t, nil)
 	other := filepath.Join(t.TempDir(), "another-name")
 	check(t, os.Symlink(dirs[0], other))
@@ -102,6 +106,7 @@ func TestAgreeRefusesOneFolderGivenTwice(t *testing.T) {
 }
 
 func TestAgreeRefuses(t *testing.T) {
+	t.Parallel()
 	setCommit := func(value string) func(*folder) {
 		return func(f *folder) {
 			f.logA.Run.Commit, f.logB.Run.Commit, f.savedRun.Commit = value, value, value
@@ -157,12 +162,14 @@ func TestAgreeRefuses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			wantReason(t, Agree(nine(t, c.edit), ""), c.want)
 		})
 	}
 }
 
 func TestAgreeGivesEveryReason(t *testing.T) {
+	t.Parallel()
 	dirs := nine(t, only(8, func(f *folder) { f.metrics.Run.Commit = "fedcba" }))
 	check(t, os.Remove(filepath.Join(dirs[0], "want.json")))
 	check(t, os.Remove(filepath.Join(dirs[4], "b", "metrics.jsonl")))
@@ -175,6 +182,7 @@ func TestAgreeGivesEveryReason(t *testing.T) {
 
 // A break that heals in another way is still a good break, but the three do not agree.
 func TestRunsOfOneVariantThatDiffer(t *testing.T) {
+	t.Parallel()
 	dirs := nine(t, only(1, func(f *folder) {
 		// The list is still wrong after the restart.
 		f.listsShowGhost(at(f.restartSecond), at(3000))
