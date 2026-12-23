@@ -5,7 +5,7 @@
 # It exists because every run is set up by these scripts. If they were wrong without a test noticing,
 # a run could be judged without its flag, without its restart or without its minus, or leave a server.
 set -euo pipefail
-base=${TEST_PORT_BASE:-22210}
+ports=${TEST_PORT_BASE:-22210} # not "base", which env.sh sets
 self=$(cd "$(dirname "$0")" && pwd)/test.sh
 
 fail() { echo "lab/test.sh: $1" >&2; exit 1; }
@@ -84,13 +84,13 @@ free() { # PORT_BASE: nothing may be left on its four ports
     ! port_in_use "$port" || fail "a server is left on port $port"
   done
 }
-free "$base"
-free $((base + 4))
+free "$ports"
+free $((ports + 4))
 
 # refused STATUS SETTING: run.sh must refuse with this status and start nothing.
 refused() {
   local status=0
-  env RUN_NAME=test-refused PORT_BASE="$base" "$2" "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1 || status=$?
+  env RUN_NAME=test-refused PORT_BASE="$ports" "$2" "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1 || status=$?
   [ "$status" -eq "$1" ] || { cat "$T/out" >&2; fail "$2: exit $status, want $1"; }
 }
 refused 2 RUN_NAME=../out
@@ -112,7 +112,7 @@ other=$!
 set +m
 sleep 1
 echo "$other" >"$LAB/test-stale/apiserver.pid"
-RUN_NAME=test-stale PORT_BASE=$base "$ROOT/lab/apiserver.sh" stop >"$T/out" 2>&1 || fail "stop failed on a stale pid"
+RUN_NAME=test-stale PORT_BASE=$ports "$ROOT/lab/apiserver.sh" stop >"$T/out" 2>&1 || fail "stop failed on a stale pid"
 kill "$other" 2>/dev/null || fail "stop killed a process that is not this run's kube-apiserver"
 { wait "$other" || true; } 2>/dev/null
 rm -rf "$LAB/test-stale"
@@ -120,19 +120,19 @@ rm -rf "$LAB/test-stale"
 # A whole run with a flag, restarts and all.
 SINCE=$(date -u +'%m%d %H:%M:%S')
 export SINCE
-RUN_NAME=test-api PORT_BASE=$base RUN_ID=test TZ=Etc/GMT+12 \
+RUN_NAME=test-api PORT_BASE=$ports RUN_ID=test TZ=Etc/GMT+12 \
   MINUS_FLAGS="-late=1s -skip-change=DELETE:/registry/configmaps/default/ghost" \
   "$ROOT/lab/run.sh" all "$self" api || fail "the run with a flag and restarts failed"
 [[ $(tail -n 1 "$LAB/test-api/minus.jsonl") == *'"end"'* ]] || fail "minus.jsonl has no end line"
 [ ! -e "$LAB/test-api/apiserver.pid" ] || fail "apiserver.pid is left after the run"
-free "$base"
+free "$ports"
 
 # A run whose servers did not last, or whose minus ended badly, must fail.
 for part in kill-minus kill-etcd fail-minus-at-stop; do
-  if RUN_NAME=test-dies PORT_BASE=$base RUN_ID=test "$ROOT/lab/run.sh" etcd "$self" "$part" >"$T/out" 2>&1; then
+  if RUN_NAME=test-dies PORT_BASE=$ports RUN_ID=test "$ROOT/lab/run.sh" etcd "$self" "$part" >"$T/out" 2>&1; then
     fail "$part: the run passed"
   fi
-  free "$base"
+  free "$ports"
 done
 
 # together NAME BASE NAME BASE: two runs started at once, which share a folder or ports. Exactly one
@@ -153,7 +153,7 @@ together() {
   free "$2"
   free "$4"
 }
-together test-one "$base" test-one $((base + 4))
-together test-one "$base" test-two "$base"
+together test-one "$ports" test-one $((ports + 4))
+together test-one "$ports" test-two "$ports"
 rm -rf "$LAB"/test-{api,dies,one,two}
 echo "lab/test.sh: pass"
