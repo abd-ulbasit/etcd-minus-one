@@ -8,6 +8,7 @@ package storejudge
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,8 +59,8 @@ type Saved struct {
 	Requests []model.EtcdRequest
 }
 
-// Save writes what was judged into dir, which must be new or empty. It then reads the folder back
-// and judges it again, because etcd's writer does not report a failed write.
+// Save writes what was judged into dir, which must be new or empty. It then reads the folder back, judges
+// it again and compares what it holds, because etcd's writer does not report a failed write.
 func Save(dir string, run Run, reports []report.ClientReport, stored []model.EtcdRequest, result Result) error {
 	sum := summary{run, result.Name}
 	if err := sum.check(); err != nil {
@@ -76,14 +77,55 @@ func Save(dir string, run Run, reports []report.ClientReport, stored []model.Etc
 	if err := write(dir, sum, reports, stored); err != nil {
 		return fmt.Errorf("saving to %s: %w", dir, err)
 	}
-	again, err := judgeFolder(dir)
+	return readBack(dir, reports, stored, result)
+}
+
+// readBack wants the folder to hold everything it was given and to be judged the same.
+func readBack(dir string, reports []report.ClientReport, stored []model.EtcdRequest, result Result) error {
+	saved, err := Load(dir)
+	if err != nil {
+		return fmt.Errorf("reading back %s: %w", dir, err)
+	}
+	again, err := Judge(saved.Reports, saved.Requests)
 	if err != nil {
 		return fmt.Errorf("reading back %s: %w", dir, err)
 	}
 	if again != result {
 		return fmt.Errorf("%s is judged differently from what was to be saved:\n%s", dir, again)
 	}
+	given, err := contents(reports, stored)
+	if err != nil {
+		return fmt.Errorf("reading back %s: %w", dir, err)
+	}
+	found, err := contents(saved.Reports, saved.Requests)
+	if err != nil {
+		return fmt.Errorf("reading back %s: %w", dir, err)
+	}
+	if !bytes.Equal(given, found) {
+		return fmt.Errorf("%s: what is read back differs from what was to be saved", dir)
+	}
 	return nil
+}
+
+// contents writes out a run in one fixed form, so that two can be compared.
+func contents(reports []report.ClientReport, stored []model.EtcdRequest) ([]byte, error) {
+	sorted := slices.Clone(reports)
+	slices.SortStableFunc(sorted, func(a, b report.ClientReport) int { return cmp.Compare(a.ClientID, b.ClientID) })
+	var values []any
+	for _, r := range sorted {
+		values = append(values, r.ClientID)
+		for _, operation := range r.KeyValue {
+			operation.Metadata = nil // loading fills it with a copy of the output
+			values = append(values, operation)
+		}
+		for _, watch := range r.Watch {
+			values = append(values, watch)
+		}
+	}
+	for _, request := range stored {
+		values = append(values, request)
+	}
+	return json.Marshal(values)
 }
 
 // write puts result.json last, so that a folder left half written cannot be loaded.
@@ -130,6 +172,9 @@ func Load(dir string) (Saved, error) {
 	if len(reports) == 0 {
 		return Saved{}, fmt.Errorf("loading %s: no client reports", dir)
 	}
+	if err := checkRequests(reports, requests); err != nil {
+		return Saved{}, fmt.Errorf("loading %s: %w", dir, err)
+	}
 	return Saved{Run: sum.Run, Name: sum.Name, Reports: reports, Requests: requests}, nil
 }
 
@@ -167,14 +212,6 @@ func decodeAll[T any](path string) ([]T, error) {
 		}
 		values = append(values, value)
 	}
-}
-
-func judgeFolder(dir string) (Result, error) {
-	saved, err := Load(dir)
-	if err != nil {
-		return Result{}, err
-	}
-	return Judge(saved.Reports, saved.Requests)
 }
 
 // JudgeSaved judges a saved run again and refuses it if the name is no longer the one that was saved.

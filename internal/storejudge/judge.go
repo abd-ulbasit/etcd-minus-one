@@ -39,24 +39,44 @@ const passName = "pass"
 var passed = Result{Passed, Passed, Passed, Passed, passName}
 
 // Judge runs etcd's validators on what the clients saw and what etcd's log says it stored.
-func Judge(reports []report.ClientReport, stored []model.EtcdRequest) (Result, error) {
+func Judge(reports []report.ClientReport, stored []model.EtcdRequest) (result Result, err error) {
+	if err := checkRequests(reports, stored); err != nil {
+		return Result{}, err
+	}
+	// etcd's validators panic on some histories they cannot replay, and a saved folder can hold one.
+	defer func() {
+		if p := recover(); p != nil {
+			result, err = Result{}, fmt.Errorf("etcd's validators panicked: %v", p)
+		}
+	}()
 	checked := validate.ValidateAndReturnVisualize(zap.NewNop(), validate.Config{}, reports, stored, time.Minute)
-	// etcd passes a watch that received nothing at all. Nothing was checked, so that is not a pass.
-	if checked.Watch.Status == validate.Success && !heard(reports) {
+	// etcd passes a watch that received nothing or only an error. Nothing was checked, so that is not a pass.
+	if checked.Watch.Status == validate.Success && !answered(reports) {
 		checked.Watch.Status = validate.Unknown
 	}
 	return read(checked)
 }
 
-func heard(reports []report.ClientReport) bool {
+// answered says whether there is a watch, every watch received an event or a progress message, and no
+// watch received an error.
+func answered(reports []report.ClientReport) bool {
+	watches := 0
 	for _, r := range reports {
 		for _, watch := range r.Watch {
-			if len(watch.Responses) > 0 {
-				return true
+			heard := false
+			for _, response := range watch.Responses {
+				if response.Error != "" {
+					return false
+				}
+				heard = heard || len(response.Events) > 0 || response.IsProgressNotify
 			}
+			if !heard {
+				return false
+			}
+			watches++
 		}
 	}
-	return false
+	return watches > 0
 }
 
 // read turns etcd's answer into ours.

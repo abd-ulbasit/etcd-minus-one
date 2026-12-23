@@ -121,7 +121,17 @@ var cases = []struct {
 		drop(2)(r)
 	}, watchFailed("Reliable")},
 	{"nothing in etcd's log", func(r *run) { r.stored = nil }, Result{Passed, Passed, NotRun, NotRun, "not run"}},
-	{"watch heard nothing", func(r *run) { r.watcher.Watch[0].Responses = nil }, Result{Passed, Passed, NotRun, Passed, "not run"}},
+	{"watch heard nothing", func(r *run) { r.watcher.Watch[0].Responses = nil }, unheard},
+	{"watch answered only with an error", func(r *run) {
+		r.watcher.Watch[0].Responses = []model.WatchResponse{{Error: "required revision has been compacted"}}
+	}, unheard},
+	{"error after the events", func(r *run) {
+		r.watcher.Watch[0].Responses = append(r.watcher.Watch[0].Responses, model.WatchResponse{Error: "lost"})
+	}, unheard},
+	{"a silent watch next to a good one", func(r *run) {
+		r.watcher.Watch = append(r.watcher.Watch, model.WatchOperation{Request: r.watcher.Watch[0].Request})
+	}, unheard},
+	{"no watch at all", func(r *run) { r.watcher.Watch = nil }, unheard},
 	{"no proof of an empty store", func(r *run) { r.writer.KeyValue = r.writer.KeyValue[1:] },
 		Result{Failed, NotRun, NotRun, NotRun, "assumptions"}},
 	{"read misses a confirmed write", func(r *run) { r.writer.KeyValue = append(r.writer.KeyValue, lateRead(0, 1)) },
@@ -130,6 +140,8 @@ var cases = []struct {
 	{"old revision read is wrong", func(r *run) { r.writer.KeyValue = append(r.writer.KeyValue, lateRead(2, 5)) },
 		Result{Passed, Passed, Passed, Failed, "serializable"}},
 }
+
+var unheard = Result{Passed, Passed, NotRun, Passed, "not run"}
 
 func watchFailed(name string) Result { return Result{Passed, Passed, Failed, Passed, name} }
 
@@ -222,5 +234,48 @@ func TestStringSaysWhatDidNotRun(t *testing.T) {
 	}
 	if got := watchFailed("PrevKV").String(); strings.Contains(got, "not run after") {
 		t.Errorf("nothing comes after PrevKV:\n%s", got)
+	}
+}
+
+// etcd's model panics on these, partly in goroutines of its own, where nothing can catch it.
+func TestJudgeReturnsAnErrorWhereEtcdWouldPanic(t *testing.T) {
+	odd := []model.EtcdOperation{{Type: "increment-operation"}}
+	bad := []model.EtcdRequest{
+		{},
+		{Type: "surprise"},
+		{Type: model.Range},
+		{Type: model.Txn},
+		{Type: model.LeaseGrant},
+		{Type: model.LeaseRevoke},
+		{Type: model.Defragment},
+		{Type: model.Compact},
+		{Type: model.Txn, Txn: &model.TxnRequest{OperationsOnSuccess: odd}},
+		{Type: model.Txn, Txn: &model.TxnRequest{OperationsOnFailure: odd}},
+	}
+	for _, request := range bad {
+		inLog, fromClient := history(), history()
+		inLog.stored = append(inLog.stored, request)
+		fromClient.writer.KeyValue[1].Input = request
+		for where, r := range map[string]*run{"etcd's log": inLog, "a client": fromClient} {
+			if got, err := Judge(r.reports(), r.stored); err == nil || !strings.Contains(err.Error(), "request") {
+				t.Errorf("%+v from %s: want an error about the request, got %+v, %v", request, where, got, err)
+			}
+		}
+	}
+	// An event above or below everything in etcd's log makes etcd's IsCreate check panic.
+	for _, revision := range []int64{7, 0} {
+		r := history()
+		r.response().Events = r.response().Events[:1]
+		r.response().Events[0].Revision = revision
+		r.response().Revision = revision
+		got, err := Judge(r.reports(), r.stored)
+		if err == nil && got.Name == passName {
+			t.Errorf("event at revision %d: got %+v", revision, got)
+		}
+	}
+	r := history()
+	r.response().Events[3].Revision = 7
+	if _, err := Judge(r.reports(), r.stored); err == nil || !strings.Contains(err.Error(), "panicked") {
+		t.Errorf("want an error that says etcd's validators panicked, got %v", err)
 	}
 }

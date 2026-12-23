@@ -28,6 +28,9 @@ import (
 
 type options struct{ endpoint, dataDir, expect, save, load, runID string }
 
+// recorder makes the traffic. It is a parameter so that a test can hand run a history written by hand.
+type recorder func(endpoint, dataDir string) ([]report.ClientReport, []model.EtcdRequest, error)
+
 // record makes the traffic and returns what the clients saw and what etcd's log says it stored.
 func record(endpoint, dataDir string) ([]report.ClientReport, []model.EtcdRequest, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -52,11 +55,14 @@ func record(endpoint, dataDir string) ([]report.ClientReport, []model.EtcdReques
 	return []report.ClientReport{clients[0].Report(), clients[1].Report()}, stored, nil
 }
 
-// judge runs the traffic, judges it and, with -save, keeps what was judged.
-func judge(o options) (storejudge.Result, error) {
+// judge runs the traffic, checks its shape, judges it and, with -save, keeps what was judged.
+func judge(o options, record recorder) (storejudge.Result, error) {
 	reports, stored, err := record(o.endpoint, o.dataDir)
 	if err != nil {
 		return storejudge.Result{}, err
+	}
+	if err := checkShape(reports, stored); err != nil {
+		return storejudge.Result{}, fmt.Errorf("the traffic did not come out as needed: %w", err)
 	}
 	result, err := storejudge.Judge(reports, stored)
 	if err != nil {
@@ -91,7 +97,7 @@ func commitFrom(settings []debug.BuildSetting) string {
 }
 
 // run returns nil only if the verdict is exactly the expected one.
-func run(o options) error {
+func run(o options, record recorder) error {
 	if err := storejudge.CheckExpectation(o.expect); err != nil {
 		return err
 	}
@@ -101,12 +107,15 @@ func run(o options) error {
 	if o.save != "" && o.runID == "" {
 		return errors.New("-save needs -run, the ID of this run")
 	}
+	if o.save == "" && o.runID != "" {
+		return errors.New("-run is only written by -save, so it needs -save")
+	}
 	var result storejudge.Result
 	var err error
 	if o.load != "" {
 		result, err = storejudge.JudgeSaved(o.load)
 	} else {
-		result, err = judge(o)
+		result, err = judge(o, record)
 	}
 	if err != nil {
 		return err
@@ -125,7 +134,7 @@ func main() {
 	flag.StringVar(&o.runID, "run", "", "ID of this run, written into the saved result")
 	flag.Parse()
 	o.endpoint, o.dataDir = *endpoint, *dataDir
-	if err := run(o); err != nil {
+	if err := run(o, record); err != nil {
 		log.Fatalf("judge: %v", err)
 	}
 }

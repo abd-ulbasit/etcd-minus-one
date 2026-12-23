@@ -7,6 +7,8 @@ import (
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/tests/v3/robustness/client"
+	"go.etcd.io/etcd/tests/v3/robustness/model"
+	"go.etcd.io/etcd/tests/v3/robustness/report"
 )
 
 // The break of the first row hides the delete of ghost. keep is written once more after it, because a
@@ -30,7 +32,7 @@ func traffic(ctx context.Context, writer, watcher *client.RecordingClient) error
 	if err != nil {
 		return err
 	}
-	if err := caughtUp(watchCtx, watcher, responses, last); err != nil {
+	if err := caughtUp(watchCtx, watcher.RequestProgress, responses, last); err != nil {
 		return err
 	}
 	stop()
@@ -90,13 +92,13 @@ func reads(ctx context.Context, writer *client.RecordingClient, older int64) err
 }
 
 // caughtUp asks for "you are up to date" messages until one covers revision last.
-func caughtUp(ctx context.Context, watcher *client.RecordingClient, responses clientv3.WatchChan, last int64) error {
+func caughtUp(ctx context.Context, ask func(context.Context) error, responses clientv3.WatchChan, last int64) error {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
 		case <-tick.C:
-			if err := watcher.RequestProgress(ctx); err != nil {
+			if err := ask(ctx); err != nil {
 				return fmt.Errorf("asking for progress: %w", err)
 			}
 		case response, open := <-responses:
@@ -110,4 +112,48 @@ func caughtUp(ctx context.Context, watcher *client.RecordingClient, responses cl
 			return fmt.Errorf("watch never caught up with revision %d: %w", last, ctx.Err())
 		}
 	}
+}
+
+// checkShape refuses traffic that could not show a hidden delete of ghost. The changes are read from what
+// etcd stored, not from the watch: a change that the watch missed is for the checker to name.
+func checkShape(reports []report.ClientReport, stored []model.EtcdRequest) error {
+	before, deletes, after, last := 0, 0, 0, int64(0)
+	for _, event := range model.NewReplay(stored).Events {
+		switch {
+		case event.Key == ghost && event.Type == model.DeleteOperation:
+			deletes++
+		case deletes == 0:
+			before++
+		default:
+			after++
+		}
+		last = event.Revision
+	}
+	switch {
+	case deletes != 1:
+		return fmt.Errorf("%s was deleted %d times, want once", ghost, deletes)
+	case before < 2:
+		return fmt.Errorf("%d changes before the delete of %s, want at least 2", before, ghost)
+	case after == 0:
+		return fmt.Errorf("no write after the delete of %s", ghost)
+	}
+	if progress := lastProgress(reports); progress < last {
+		return fmt.Errorf("the last progress message is at revision %d, want %d or later", progress, last)
+	}
+	return nil
+}
+
+// lastProgress is the highest revision a progress message named, or 0 without one.
+func lastProgress(reports []report.ClientReport) int64 {
+	revision := int64(0)
+	for _, r := range reports {
+		for _, watch := range r.Watch {
+			for _, response := range watch.Responses {
+				if response.IsProgressNotify {
+					revision = max(revision, response.Revision)
+				}
+			}
+		}
+	}
+	return revision
 }
