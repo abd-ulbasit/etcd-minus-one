@@ -42,7 +42,7 @@ func readRun(o record.Observation) (*run, error) {
 	}
 	r.restart = r.restarts[0]
 	// Each check may rely on the ones before it.
-	for _, check := range []func() error{r.checkWrites, r.groupRounds, r.checkWatches, r.checkRounds} {
+	for _, check := range []func() error{r.checkWrites, r.groupRounds, r.checkWatches, r.checkCauses, r.checkRounds} {
 		if err := check(); err != nil {
 			return nil, err
 		}

@@ -3,16 +3,21 @@ package questions
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// addWatch keeps the lines of each watch. The one OPEN comes first, and time does not go back.
+// addWatch keeps the lines of each watch. The one OPEN comes first, CLOSED comes last, and time
+// does not go back.
 func (r *run) addWatch(w record.Watch) error {
 	if w.Watch != 1 && w.Watch != 2 {
 		return fmt.Errorf("watch %d is not 1 or 2", w.Watch)
 	}
 	lines := r.watches[w.Watch]
+	if len(lines) > 0 && lines[len(lines)-1].Type == record.TypeClosed {
+		return fmt.Errorf("watch %d has a %s after its CLOSED", w.Watch, w.Type)
+	}
 	switch w.Type {
 	case record.TypeOpen:
 		if len(lines) > 0 {
@@ -55,12 +60,29 @@ func (r *run) checkWatches() error {
 			return fmt.Errorf("watch 1 opened during the %s of %s", w.Op, w.Name)
 		}
 	}
+	// The restart ends watch 1. Still open when watch 2 opens, it outlived the server it watched.
+	if end := r.watches[1][len(r.watches[1])-1]; end.Type != record.TypeClosed || end.T > second {
+		return errors.New("watch 1 had not closed when watch 2 opened")
+	}
 	// The second watch is cancelled at the end of the run, so only an end before that counts.
 	lastRound := r.rounds[len(r.rounds)-1].end
 	if err := r.endedBefore(1, r.restart.Start); err != nil {
 		return err
 	}
 	return r.endedBefore(2, lastRound+1)
+}
+
+// checkCauses refuses a change that a watch showed before its write had begun. All times are from
+// one clock, so such a recording is wrong. Only watch 1 can: watch 2 opens after the last write.
+func (r *run) checkCauses() error {
+	for _, e := range r.watches[1] {
+		// The writes are in time order, so the first that could have caused it began first.
+		i := slices.IndexFunc(r.writes, func(w record.Write) bool { return causedBy(e, w) })
+		if i >= 0 && e.T < r.writes[i].Start {
+			return fmt.Errorf("times go back: the watch shows %s %s at %d, before that write began", e.Type, e.Name, e.T)
+		}
+	}
+	return nil
 }
 
 func (r *run) endedBefore(n int, t int64) error {

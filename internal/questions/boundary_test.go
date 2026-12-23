@@ -58,6 +58,10 @@ func TestOnTheLimit(t *testing.T) {
 		{"an answer that ends as the write starts may not show it", change(lone(5), func(a *record.Answer) {
 			a.Start, a.End, a.Objects = at(42), at(42.5), after.list()
 		}), verdicts{No, Yes, Yes}},
+		{"a change seen as its write begins", change(eventAt(41.5), func(w *record.Watch) { w.T = at(41) }), allYes},
+		{"the watch closes as the second one opens", change(eventAt(211), func(w *record.Watch) { w.T = at(223) }), allYes},
+		{"a write of another object is not ours to order",
+			insert(writeAt(1), write(record.OpUpdate, "other", "9", 1.5, 1.8)), allYes},
 		{"a write of no length", change(writeAt(1), func(w *record.Write) { w.End = w.Start }), allYes},
 		{"a write that starts as the one before ends", change(writeAt(3), func(w *record.Write) { w.Start = at(2) }), allYes},
 		{"an answer of no length", change(lone(5), func(a *record.Answer) { a.End = a.Start }), allYes},

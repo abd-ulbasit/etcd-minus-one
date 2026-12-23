@@ -51,6 +51,8 @@ func TestFailures(t *testing.T) {
 		{"a write failed", change(writeAt(42.5), func(w *record.Write) { w.OK, w.Version, w.Error = false, "", "refused" }), `the update of keep failed`},
 		{"a get failed", change(in(60, record.HowGet, "keep"), failAnswer), `a get failed`},
 		{"a list outside the rounds failed", change(lone(5), failAnswer), `a list failed`},
+		{"an answer shows ghost twice", shows(80, record.HowList, "",
+			append(state{ghost: "11"}.list(), record.Object{Name: "ghost", Version: "11"})), `shows ghost twice`},
 		{"an answer shows an object twice", shows(80, record.HowList, "", append(after.list(), after.list()...)), `shows keep twice`},
 		{"a get shows another object", shows(80, record.HowGet, "keep", get("ghost", "11")), `a get of keep`},
 	})
@@ -59,7 +61,15 @@ func TestFailures(t *testing.T) {
 func TestWatches(t *testing.T) {
 	first, second := eventAt(7), eventAt(223)
 	refused(t, []hole{
-		{"the watch closed early", insert(eventAt(42.9), event(1, record.TypeClosed, "", "", 100)), `watch 1 closed early`},
+		{"the watch closed early", edits(drop(eventAt(205)), change(eventAt(211), func(w *record.Watch) { w.T = at(100) })),
+			`watch 1 closed early`},
+		{"the watch never closed", drop(eventAt(211)), `had not closed when watch 2 opened`},
+		{"the watch closed after the second one opened", change(eventAt(211), func(w *record.Watch) { w.T = at(230) }),
+			`had not closed when watch 2 opened`},
+		{"an event after the watch closed", insert(eventAt(211), event(1, record.TypeBookmark, "", "13", 212)),
+			`BOOKMARK after its CLOSED`},
+		{"an event after the second watch closed", insert(eventAt(285), event(2, record.TypeBookmark, "", "13", 286)),
+			`BOOKMARK after its CLOSED`},
 		{"the watch had an error early", insert(eventAt(42.9), event(1, record.TypeError, "", "", 100)), `watch 1 closed early: ERROR`},
 		{"the second watch closed early", change(eventAt(285), func(w *record.Watch) { w.T = at(250) }), `watch 2 closed early`},
 		{"the watch opened twice", insert(first, open(1, "11", 7, before)), `watch 1 opened twice`},
@@ -80,6 +90,10 @@ func TestWatches(t *testing.T) {
 
 func TestTimesGoBack(t *testing.T) {
 	refused(t, []hole{
+		{"a change seen before its write began", change(eventAt(41.5), func(w *record.Watch) { w.T = at(40.6) }),
+			`before that write began`},
+		{"answers of one round overlap", change(in(60, record.HowGet, "ghost"), func(a *record.Answer) { a.Start = at(60.05) }),
+			`times go back in round`},
 		{"a write ends before it starts", change(writeAt(1), func(w *record.Write) { w.End = at(0.5) }), `ends before it starts`},
 		{"a write starts before the last one ended", change(writeAt(3), func(w *record.Write) { w.Start = at(1.5) }), `before the write before it ended`},
 		{"an answer ends before it starts", change(lone(5), func(a *record.Answer) { a.End = at(4) }), `before it starts`},
@@ -100,11 +114,16 @@ func TestNotARunB(t *testing.T) {
 		{"no update after the delete", drop(writeAt(42.5)), `not updated`},
 		{"no create", drop(writeAt(1)), `not both created`},
 		{"a create without a version", change(writeAt(1), func(w *record.Write) { w.Version = "" }), `has no version`},
+		{"an update without a version", change(writeAt(42.5), func(w *record.Write) { w.Version = "" }), `has no version`},
+		{"ghost not created first", change(writeAt(3), func(w *record.Write) { w.Op = record.OpUpdate }), `not both created`},
+		{"keep updated only before the delete",
+			edits(drop(writeAt(42.5)), insert(writeAt(3), write(record.OpUpdate, "keep", "12", 4.5, 4.8))), `not updated`},
 		{"a write after the restart", insert(theRestart, write(record.OpUpdate, "keep", "20", 222, 222.5)), `did not end before the restart`},
 	})
 }
 
-// A file cut off anywhere must never be answered yes, three times over.
+// A file cut off before the first list after the restart is never judged. A longer cut can be
+// answered. Those are refused before they get here: internal/record wants the end line.
 func TestEveryShortFile(t *testing.T) {
 	whole := good()
 	first := 0

@@ -2,6 +2,7 @@ package questions
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -129,6 +130,8 @@ func TestWrongState(t *testing.T) {
 	check(t, []row{
 		{"deleted object still in the list", shows(80, record.HowList, "", before.list()), verdicts{No, No, Yes}},
 		{"deleted object still in a get", shows(80, record.HowGet, "ghost", get("ghost", "11")), verdicts{No, No, Yes}},
+		{"an object shown before it was created",
+			insert(writeAt(1), answer(0, record.HowList, "", 2.5, before.list())), verdicts{No, Yes, Yes}},
 		{"created object missing", shows(10, record.HowList, "", state{keep: "10"}.list()), verdicts{No, Yes, Yes}},
 		{"old version after an update", shows(80, record.HowGet, "keep", get("keep", "10")), verdicts{No, No, Yes}},
 		{"state of a write not yet begun", shows(10, record.HowGet, "keep", get("keep", "13")), verdicts{No, Yes, Yes}},
@@ -160,10 +163,15 @@ func TestAgreement(t *testing.T) {
 		{"only a version differs", shows(80, record.HowList, "", state{keep: "14"}.list()), verdicts{No, No, Yes}},
 		{"only one middle round differs", shows(133, record.HowList, "", before.list()), verdicts{No, No, Yes}},
 		{"only a round after the restart differs", shows(250, record.HowList, "", before.list()), verdicts{No, No, Yes}},
+		{"only the copy of the second watch differs",
+			insert(eventAt(223), event(2, record.TypeAdded, "ghost", "14", 240)), verdicts{Yes, No, Yes}},
 		{"the copy differs 29 seconds after the last write, and agrees later",
 			change(eventAt(42.9), func(w *record.Watch) { w.T = at(72.5) }), allYes},
 		{"the copy still differs 30 seconds after the last write",
 			change(eventAt(42.9), func(w *record.Watch) { w.T = at(73.5) }), verdicts{Yes, No, Yes}},
+		// The round begins 29.8 seconds after the last write and ends after the 30.
+		{"a round that begins before the quiet time does not count", edits(drop(roundsBetween(73, 74)),
+			shifted(72, 800_000), change(eventAt(42.9), func(w *record.Watch) { w.T = at(73.5) })), allYes},
 	})
 }
 
@@ -173,9 +181,13 @@ func TestOrder(t *testing.T) {
 		{"change missing and a later one seen", drop(deleted), verdicts{Yes, No, No}},
 		{"change seen twice", insert(updated, event(1, record.TypeModified, "keep", "13", 43)), verdicts{Yes, Yes, No}},
 		{"changes swapped", func(o *record.Observation) {
-			change(deleted, func(w *record.Watch) { w.Type, w.Name, w.Version = record.TypeModified, "keep", "13" })(o)
+			// The update comes first, after its write began.
+			change(deleted, func(w *record.Watch) {
+				w.T, w.Type, w.Name, w.Version = at(42.6), record.TypeModified, "keep", "13"
+			})(o)
 			change(updated, func(w *record.Watch) { w.Type, w.Name, w.Version = record.TypeDeleted, "ghost", "12" })(o)
 		}, verdicts{Yes, Yes, No}},
+		{"wrong object", change(deleted, func(w *record.Watch) { w.Name = "keep" }), verdicts{Yes, No, No}},
 		{"wrong type", change(deleted, func(w *record.Watch) { w.Type = record.TypeModified }), verdicts{Yes, No, No}},
 		{"wrong version", change(updated, func(w *record.Watch) { w.Version = "14" }), verdicts{Yes, No, No}},
 		{"change missing and no later one seen", drop(updated), verdicts{Yes, CannotJudge, CannotJudge}},
@@ -196,5 +208,21 @@ func TestStalledAndWrong(t *testing.T) {
 			stalled(o)
 			change(eventAt(7), func(w *record.Watch) { w.Objects = state{keep: "9", ghost: "11"}.list() })(o)
 		}, verdicts{No, No, CannotJudge}},
+		{"stalled, and the copy of the second watch is wrong",
+			edits(stalled, insert(eventAt(223), event(2, record.TypeAdded, "ghost", "14", 240))),
+			verdicts{Yes, No, CannotJudge}},
 	})
+}
+
+// The list before the second watch is right, so only the OPEN itself can show the deleted ghost.
+func TestTheOpenAfterTheRestart(t *testing.T) {
+	o := good()
+	change(eventAt(223), func(w *record.Watch) { w.Objects = state{keep: "13", ghost: "11"}.list() })(&o)
+	report := Judge(o)
+	if got, want := judged(report), (verdicts{No, No, Yes}); got != want {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if !strings.HasPrefix(report.Confirmed.Reason, "the OPEN of watch 2 shows ghost") {
+		t.Errorf("%+v", report.Confirmed)
+	}
 }
