@@ -59,6 +59,7 @@ done
 "$ROOT/lab/fetch.sh" envtest
 rm -rf "$RUN"
 mkdir -p "$RUN"
+echo "$MINUS_PORT $API_PORT" >"$RUN/ports.txt" # apiserver.sh refuses to act under other ports
 
 # start COMMAND...: run it in the background, at the head of its own process group, so that cleanup can
 # stop it together with everything it started. Ctrl-C then reaches only this script, which does the rest.
@@ -96,6 +97,11 @@ cleanup() {
   # A restart run by hand may still hold the API server's lock. It sees "stopping" and gives up.
   for _ in $(seq 1000); do kill -0 "$(readlink "$RUN/apiserver.lock")" 2>/dev/null || break; sleep 0.1; done
   rm -f "$RUN/apiserver.lock" # nobody alive holds it, or it has had 100s and more
+  # A wanted stop removes the pid file, so a number left there without its process is a server that died.
+  if [ -f "$RUN/apiserver.pid" ] && ! kill -0 "$(cat "$RUN/apiserver.pid")" 2>/dev/null; then
+    echo "kube-apiserver ended before the run did" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
   "$ROOT/lab/apiserver.sh" stop || status=1
   # etcd and minus must have lasted until now, and minus, which exits 0 on SIGTERM, must end well:
   # without them, or without the end line of its log, the run proves nothing.

@@ -55,7 +55,7 @@ stop() {
       gone "$pid" 10 || fail "kube-apiserver (process $pid) is still running"
     fi
   elif kill -0 "$pid" 2>/dev/null; then
-    echo "process $pid is not this run's kube-apiserver, left alone (same RUN_NAME and PORT_BASE as at its start?)" >&2
+    echo "process $pid is not this run's kube-apiserver, left alone" >&2
   fi
   rm -f "$pidfile"
 }
@@ -121,6 +121,10 @@ esac
 if [ ! -d "$RUN" ]; then
   [ "$1" = stop ] && exit 0
   fail "no run in .lab/$RUN_NAME: lab/run.sh all sets one up"
+fi
+# Under other ports than the run's, "ours" would not know the server: stop would forget it.
+if [ -f "$RUN/ports.txt" ] && [ "$(cat "$RUN/ports.txt")" != "$MINUS_PORT $API_PORT" ]; then
+  fail "the run in .lab/$RUN_NAME is on other ports: set the same PORT_BASE (or single ports) as at its start"
 fi
 lock
 case $1 in

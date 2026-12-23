@@ -16,25 +16,43 @@ if [ $# -gt 0 ]; then
   source "$(dirname "$0")/env.sh"
   api=$ROOT/lab/apiserver.sh
   server() { cat "$RUN/apiserver.pid" 2>/dev/null || true; }
-  interval_is_5m() {
-    [[ $(ps -ww -p "$(server)" -o command=) == *"--etcd-compaction-interval=5m "* ]] ||
-      fail "the kube-apiserver does not run with the default compaction interval of 5m"
+  interval_is() {
+    [[ $(ps -ww -p "$(server)" -o command=) == *"--etcd-compaction-interval=$1 "* ]] ||
+      fail "the kube-apiserver does not run with a compaction interval of $1"
+  }
+  # The run must be on the ports of its PORT_BASE, or the outer test looks for leftovers in the wrong place.
+  listens() { # PORT...
+    for port in "$@"; do port_in_use "$port" || fail "nothing listens on port $port of PORT_BASE $PORT_BASE"; done
+  }
+  run_line_is() { # PART: the first line of the message log names this run and this part
+    [[ $(head -n 1 "$RUN/minus.jsonl") == *'"run":"'"$RUN_ID"'","part":"'"$1"'"'* ]] ||
+      fail "the run line of minus.jsonl does not say run $RUN_ID, part $1"
   }
   case $1 in
     api)
+      listens "$PORT_BASE" $((PORT_BASE + 1)) $((PORT_BASE + 2)) $((PORT_BASE + 3))
+      run_line_is B
       [[ $(head -n 1 "$RUN/minus.jsonl") == *DELETE:/registry/configmaps/default/ghost* ]] ||
         fail "the run line of minus.jsonl does not have the flag"
       [ "$(cat "$RUN/compaction.txt")" = 5m ] || fail "compaction.txt does not say 5m"
-      interval_is_5m
+      interval_is 5m
       # TZ is 12 hours behind UTC here, so a log in local time would start before the run did.
       at=$(grep -m1 -E '^[IWEF][0-9]{4} ' "$RUN/apiserver-1.log" | cut -c2-14)
       [[ ! $at < $SINCE ]] || fail "apiserver-1.log starts at $at, before $SINCE: it is not in UTC"
 
+      # Without the run's PORT_BASE, stop and restart would not know the server: both must be refused.
       old=$(server)
-      "$api" restart
-      [ "$(server)" != "$old" ] || fail "restart left the old kube-apiserver running"
+      for verb in stop restart; do
+        ! env -u PORT_BASE "$api" "$verb" >"$T/verb.log" 2>&1 || fail "$verb without the run's PORT_BASE passed"
+        grep -q "same PORT_BASE" "$T/verb.log" || { cat "$T/verb.log" >&2; fail "$verb was refused for another reason"; }
+        { [ "$(server)" = "$old" ] && kill -0 "$old"; } || fail "$verb without the run's PORT_BASE touched the run"
+      done
+
+      # A restart reads the interval of the first start, whatever COMPACTION says by then.
+      echo 7m >"$RUN/compaction.txt"
+      COMPACTION=9m "$api" restart || fail "restart left the old kube-apiserver running"
       [ -s "$RUN/apiserver-2.log" ] || fail "restart wrote no apiserver-2.log"
-      interval_is_5m
+      interval_is 7m
 
       # A second restart while one is under way must be refused and leave the first alone.
       old=$(server)
@@ -42,10 +60,11 @@ if [ $# -gt 0 ]; then
       while [ "$(server)" = "$old" ] && kill -0 "$first" 2>/dev/null; do sleep 0.05; done
       kill -STOP "$first"
       second=0
-      "$api" restart || second=$?
+      "$api" restart >"$T/verb.log" 2>&1 || second=$?
       kill -CONT "$first"
       wait "$first" || fail "the first of two restarts failed"
       [ "$second" -ne 0 ] || fail "a second restart ran while the first was under way"
+      grep -q "is under way" "$T/verb.log" || { cat "$T/verb.log" >&2; fail "the second restart failed for another reason"; }
       "$BIN/kubectl" get --raw /readyz >/dev/null || fail "no kube-apiserver answers after two restarts"
       kill -0 "$(server)" || fail "apiserver.pid is gone or stale after two restarts"
 
@@ -57,6 +76,7 @@ if [ $# -gt 0 ]; then
       while [ "$(server)" = "$old" ] && kill -0 $! 2>/dev/null; do sleep 0.05; done ;;
     kill-minus) pkill -9 -f "minus -listen 127.0.0.1:$MINUS_PORT " && sleep 1 ;;
     kill-etcd) pkill -9 -f "etcd --data-dir=etcd-data --listen-client-urls=http://127.0.0.1:$ETCD_PORT " && sleep 1 ;;
+    kill-apiserver) kill -9 "$(server)" && sleep 1 ;;
     fail-minus-at-stop)
       # A stopped minus cannot act on SIGTERM. It is killed once cleanup has begun, so that it is
       # still there when cleanup looks, and then ends badly, as when it cannot write its end line.
@@ -65,6 +85,8 @@ if [ $# -gt 0 ]; then
       set -m
       (while [ ! -e "$RUN/stopping" ]; do sleep 0.1; done; sleep 2; kill -9 "$pid") >/dev/null 2>&1 & ;;
     hold) # stay inside the run until the outer test has seen enough
+      listens "$PORT_BASE" $((PORT_BASE + 1)) $((PORT_BASE + 2))
+      run_line_is A
       : >"$T/in.$$"
       while [ ! -e "$T/release" ]; do sleep 0.1; done ;;
   esac
@@ -87,11 +109,22 @@ free() { # PORT_BASE: nothing may be left on its four ports
 free "$ports"
 free $((ports + 4))
 
-# refused STATUS SETTING: run.sh must refuse with this status and start nothing.
+# said TEXT: what ran last failed for this reason, and not for some other one.
+said() { grep -qE -- "$1" "$T/out" || { cat "$T/out" >&2; fail "the output does not say: $1"; }; }
+
+# The exit status of the command is that of the run. All checks inside a run rely on this.
+status=0
+RUN_NAME=test-exit PORT_BASE=$ports "$ROOT/lab/run.sh" etcd sh -c 'exit 7' >"$T/out" 2>&1 || status=$?
+[ "$status" -eq 7 ] || { cat "$T/out" >&2; fail "a command that exits 7: the run exits $status"; }
+free "$ports"
+
+# refused STATUS SETTING [TEXT]: run.sh must refuse with this status, say why (by default the name of
+# the setting) and start nothing.
 refused() {
   local status=0
   env RUN_NAME=test-refused PORT_BASE="$ports" "$2" "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1 || status=$?
   [ "$status" -eq "$1" ] || { cat "$T/out" >&2; fail "$2: exit $status, want $1"; }
+  said "${3:-${2%%=*}}"
 }
 refused 2 RUN_NAME=../out
 refused 2 RUN_NAME=run.lock
@@ -101,47 +134,65 @@ refused 2 MINUS_FLAGS=
 refused 2 MINUS_FLAGS=-listen=127.0.0.1:1
 refused 2 "MINUS_FLAGS=-skip-change='x'"
 mkdir -p "$LAB/test-refused.lock" # as taken by a run that has not yet written anything
-refused 1 RUN_NAME=test-refused
+refused 1 RUN_NAME=test-refused "another run is using"
 rmdir "$LAB/test-refused.lock"
 
-# A pid file may hold a number that by now is another run's kube-apiserver, or anything else.
+# A pid file may hold a number that by now is another run's kube-apiserver, or anything else. Both of
+# the run's ports must be on its command line, so one of the two is not enough.
 mkdir -p "$LAB/test-stale"
-set -m
-bash -c 'exec -a "/x/kube-apiserver --etcd-servers=http://127.0.0.1:1 --secure-port=2" sleep 300' &
-other=$!
-set +m
-sleep 1
-echo "$other" >"$LAB/test-stale/apiserver.pid"
-RUN_NAME=test-stale PORT_BASE=$ports "$ROOT/lab/apiserver.sh" stop >"$T/out" 2>&1 || fail "stop failed on a stale pid"
-kill "$other" 2>/dev/null || fail "stop killed a process that is not this run's kube-apiserver"
-{ wait "$other" || true; } 2>/dev/null
+for both in "$((ports + 1)) 2" "1 $((ports + 3))"; do
+  read -r etcd api_port <<<"$both"
+  set -m
+  bash -c "exec -a '/x/kube-apiserver --etcd-servers=http://127.0.0.1:$etcd --x --secure-port=$api_port' sleep 300" &
+  other=$!
+  set +m
+  sleep 1
+  echo "$other" >"$LAB/test-stale/apiserver.pid"
+  RUN_NAME=test-stale PORT_BASE=$ports "$ROOT/lab/apiserver.sh" stop >"$T/out" 2>&1 || fail "stop failed on a stale pid"
+  kill "$other" 2>/dev/null || fail "stop killed a kube-apiserver of other ports ($both)"
+  { wait "$other" || true; } 2>/dev/null
+done
 rm -rf "$LAB/test-stale"
 
 # A whole run with a flag, restarts and all.
 SINCE=$(date -u +'%m%d %H:%M:%S')
 export SINCE
-RUN_NAME=test-api PORT_BASE=$ports RUN_ID=test TZ=Etc/GMT+12 \
+RUN_NAME=test-api PORT_BASE=$ports RUN_ID=test-$$ TZ=Etc/GMT+12 \
   MINUS_FLAGS="-late=1s -skip-change=DELETE:/registry/configmaps/default/ghost" \
   "$ROOT/lab/run.sh" all "$self" api || fail "the run with a flag and restarts failed"
 [[ $(tail -n 1 "$LAB/test-api/minus.jsonl") == *'"end"'* ]] || fail "minus.jsonl has no end line"
 [ ! -e "$LAB/test-api/apiserver.pid" ] || fail "apiserver.pid is left after the run"
 free "$ports"
 
-# A run whose servers did not last, or whose minus ended badly, must fail.
-for part in kill-minus kill-etcd fail-minus-at-stop; do
-  if RUN_NAME=test-dies PORT_BASE=$ports RUN_ID=test "$ROOT/lab/run.sh" etcd "$self" "$part" >"$T/out" 2>&1; then
-    fail "$part: the run passed"
-  fi
-  free "$ports"
-done
+# An API server that never becomes ready, here because of its interval, must fail the run.
+if RUN_NAME=test-dies PORT_BASE=$ports COMPACTION=never "$ROOT/lab/run.sh" all true >"$T/out" 2>&1; then
+  fail "the run passed although its kube-apiserver never became ready"
+fi
+said 'invalid argument "never"'
+said "kube-apiserver did not become ready"
+free "$ports"
 
-# together NAME BASE NAME BASE: two runs started at once, which share a folder or ports. Exactly one
-# may get as far as its command.
+# dies MODE PART TEXT: a run whose servers did not last, or whose minus ended badly, must fail.
+dies() {
+  if RUN_NAME=test-dies PORT_BASE=$ports RUN_ID=test "$ROOT/lab/run.sh" "$1" "$self" "$2" >"$T/out" 2>&1; then
+    fail "$2: the run passed"
+  fi
+  said "$3"
+  free "$ports"
+}
+dies etcd kill-minus "minus ended before the run did"
+dies etcd kill-etcd "etcd ended before the run did"
+dies etcd fail-minus-at-stop "minus ended with status"
+dies all kill-apiserver "kube-apiserver ended before the run did"
+
+# together WANT NAME BASE NAME BASE: two runs started at once. WANT of them get as far as their
+# command: both when they share nothing, one when they share a folder or ports.
 together() {
-  local a b passed=0
+  local want=$1 a b passed=0
+  shift
   rm -f "$T"/in.* "$T/release"
-  RUN_NAME=$1 PORT_BASE=$2 "$ROOT/lab/run.sh" etcd "$self" hold >"$T/a" 2>&1 & a=$!
-  RUN_NAME=$3 PORT_BASE=$4 "$ROOT/lab/run.sh" etcd "$self" hold >"$T/b" 2>&1 & b=$!
+  RUN_NAME=$1 PORT_BASE=$2 RUN_ID=test-a "$ROOT/lab/run.sh" etcd "$self" hold >"$T/a" 2>&1 & a=$!
+  RUN_NAME=$3 PORT_BASE=$4 RUN_ID=test-b "$ROOT/lab/run.sh" etcd "$self" hold >"$T/b" 2>&1 & b=$!
   while kill -0 "$a" 2>/dev/null && kill -0 "$b" 2>/dev/null; do
     [ "$(find "$T" -name 'in.*' | wc -l)" -lt 2 ] || break
     sleep 0.1
@@ -149,11 +200,14 @@ together() {
   : >"$T/release"
   wait "$a" && passed=$((passed + 1))
   wait "$b" && passed=$((passed + 1))
-  [ "$passed" -eq 1 ] || { cat "$T/a" "$T/b" >&2; fail "$passed of the runs $1:$2 and $3:$4 passed, want 1"; }
+  cat "$T/a" "$T/b" >"$T/out"
+  [ "$passed" -eq "$want" ] || { cat "$T/out" >&2; fail "$passed of the runs $1:$2 and $3:$4 passed, want $want"; }
+  [ "$want" -eq 2 ] || said "another run is using|is already in use|did not become ready"
   free "$2"
   free "$4"
 }
-together test-one "$ports" test-one $((ports + 4))
-together test-one "$ports" test-two "$ports"
-rm -rf "$LAB"/test-{api,dies,one,two}
+together 2 test-one "$ports" test-two $((ports + 4))
+together 1 test-one "$ports" test-one $((ports + 4))
+together 1 test-one "$ports" test-two "$ports"
+rm -rf "$LAB"/test-{api,dies,exit,one,two}
 echo "lab/test.sh: pass"
