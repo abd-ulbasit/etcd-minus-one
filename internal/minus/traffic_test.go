@@ -51,6 +51,53 @@ func TestPassesManyAnswersOnInOrderAndOnce(t *testing.T) {
 	}
 }
 
+// Every stream is busy at the same moment here. A proxy that mixed them up could give one watch the
+// change that was hidden from another.
+func TestKeepsBusyStreamsApart(t *testing.T) {
+	const streams = 16
+	store := standIn(func(_ any, s grpc.ServerStream) error {
+		var name []byte
+		if err := s.RecvMsg(&name); err != nil {
+			return err
+		}
+		for i := range many {
+			answer := fmt.Appendf(nil, "%s-%d", name, i)
+			if err := s.SendMsg(&answer); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	stream, _ := open(context.Background(), t, serve(t, store), io.Discard)
+	results := make(chan error, streams)
+	for n := range streams {
+		s := stream()
+		go func() { results <- readsOnlyItsOwn(s, fmt.Sprintf("stream%d", n)) }()
+	}
+	for range streams {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func readsOnlyItsOwn(s grpc.ClientStream, name string) error {
+	request := []byte(name)
+	if err := s.SendMsg(&request); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	for i := range many {
+		var got []byte
+		if err := s.RecvMsg(&got); err != nil {
+			return fmt.Errorf("%s, answer %d: %w", name, i, err)
+		}
+		if want := fmt.Sprintf("%s-%d", name, i); string(got) != want {
+			return fmt.Errorf("%s got %q, want %q", name, got, want)
+		}
+	}
+	return nil
+}
+
 // numbered makes many requests that carry their place as the revision. Which of them have a limit,
 // and so another line in the log, is random, to show the order of the lines.
 func numbered(t *testing.T, seed uint64) (requests [][]byte, log string) {
