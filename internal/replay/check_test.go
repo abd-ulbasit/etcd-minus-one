@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
 // compare says whether every copy is what the model says after a step.
@@ -62,8 +64,10 @@ func (p *player) wrong() []string {
 	return found
 }
 
-// flush takes what the model still has on the way, then sends one more progress message. It has to
-// be the next thing on every watch: a message the model does not have would come before it.
+// flush takes what the model still has on the way, then writes once more and sends one more progress
+// message. It has to be the next thing on every watch: a message the model does not have would come
+// before it. The write gives it a revision that no earlier message has, so that a progress message
+// left over from the story cannot pass for it.
 func (p *player) flush(last state) error {
 	for ; len(last.Stream) > 0; last.Stream = last.Stream[1:] {
 		if err := p.receive(last); err != nil {
@@ -76,9 +80,10 @@ func (p *player) flush(last state) error {
 	if len(last.Open) == 0 {
 		return nil
 	}
+	fresh := p.etcd.Write(record.EventPut, path(keys[0]))
 	p.etcd.Progress()
 	for _, key := range last.Open {
-		if err := p.progressed(key, p.revision(len(last.Log))); err != nil {
+		if err := p.progressed(key, fresh); err != nil {
 			return err
 		}
 	}

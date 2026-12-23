@@ -144,6 +144,9 @@ func readStory(path string) (story, error) {
 	if err == nil && (len(s.States) < 2 || s.States[0].Action != "init") {
 		err = fmt.Errorf("want init and at least one step")
 	}
+	if err == nil {
+		err = follows(s.States)
+	}
 	if err != nil {
 		return s, fmt.Errorf("reading the story %s: %w", s.name, err)
 	}
