@@ -2,6 +2,7 @@ package noticed
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -37,29 +38,53 @@ func plain(message string) string {
 
 // addLogLines adds the warning, error and fatal lines of the window.
 func addLogLines(set Set, w window, log io.Reader) error {
+	oldest, newest, err := eachLine(log, w.from, func(t int64, level, message string) {
+		if level != "I" && t >= w.from && t <= w.to {
+			set[Signal{Kind: LogLine, Name: level + " " + plain(message)}] = true
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return covers(w, oldest, newest)
+}
+
+// Span returns the times of the oldest and the newest klog line of a log, in microseconds since
+// 1970. near picks the year, which klog does not write.
+func Span(log io.Reader, near int64) (oldest, newest int64, err error) {
+	oldest, newest, err = eachLine(log, near, func(int64, string, string) {})
+	if err == nil && oldest == 0 {
+		err = errNoHeader
+	}
+	return oldest, newest, err
+}
+
+var errNoHeader = errors.New("no log line with a klog header")
+
+// eachLine gives every line with a klog header to found, and returns the oldest and newest time.
+// Both are 0 when there is no such line.
+func eachLine(log io.Reader, near int64, found func(t int64, level, message string)) (int64, int64, error) {
 	// Not a bufio.Scanner: it gives up on a long line, and the API server writes long ones.
 	input := bufio.NewReader(log)
 	var oldest, newest int64
 	for {
 		text, err := input.ReadString('\n')
 		if err != nil && err != io.EOF {
-			return err
+			return 0, 0, err
 		}
-		if found := klogLine.FindStringSubmatch(strings.TrimRight(text, "\r\n")); found != nil {
-			t, timeErr := logTime(found[2], w.from)
+		if parts := klogLine.FindStringSubmatch(strings.TrimRight(text, "\r\n")); parts != nil {
+			t, timeErr := logTime(parts[2], near)
 			if timeErr != nil {
-				return timeErr
+				return 0, 0, timeErr
 			}
 			if oldest == 0 || t < oldest {
 				oldest = t
 			}
 			newest = max(newest, t)
-			if found[1] != "I" && t >= w.from && t <= w.to {
-				set[Signal{Kind: LogLine, Name: found[1] + " " + plain(found[3])}] = true
-			}
+			found(t, parts[1], parts[3])
 		}
 		if err == io.EOF {
-			return covers(w, oldest, newest)
+			return oldest, newest, nil
 		}
 	}
 }
@@ -69,7 +94,7 @@ func addLogLines(set Set, w window, log io.Reader) error {
 func covers(w window, oldest, newest int64) error {
 	switch {
 	case oldest == 0:
-		return fmt.Errorf("no log line with a klog header")
+		return errNoHeader
 	case oldest > w.from:
 		return fmt.Errorf("the log starts after the delete (was the API server run with TZ=UTC?)")
 	case newest < w.to:

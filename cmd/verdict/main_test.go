@@ -1,11 +1,20 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/agree"
 )
+
+func TestOtherPrintingGoesToStandardError(t *testing.T) {
+	stdout := os.Stdout
+	defer func() { os.Stdout = stdout }()
+	if out := keepOutputForVerdicts(); out != stdout || os.Stdout != os.Stderr {
+		t.Error("verdicts go to standard output, everything else to standard error")
+	}
+}
 
 func TestCommandLine(t *testing.T) {
 	cases := []struct {

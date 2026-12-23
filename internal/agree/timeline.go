@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
@@ -21,7 +22,7 @@ type moment struct {
 
 // timeline tells what happened, each line with the time since the confirmed delete. Every time
 // is from the files. The times of minus and of the client are from clocks of one machine.
-func timeline(f *files, report fired.Report) []string {
+func timeline(f *files, report fired.Report, healed questions.Healed) []string {
 	deleted, _ := ghostDelete(f.observation)
 	moments := []moment{
 		{deleted.End, "delete confirmed"},
@@ -29,14 +30,31 @@ func timeline(f *files, report fired.Report) []string {
 	}
 	moments = append(moments, hiddenOrDelivered(f.logB, report)...)
 	moments = append(moments, answerMoments(f.observation)...)
+	if healed.Round > 0 {
+		moments = append(moments, moment{roundStart(f.observation, healed.Round),
+			fmt.Sprintf("all rounds are right from round %d on", healed.Round)})
+	}
 	moments = append(moments, cleanups(report.Compactions)...)
 	slices.SortStableFunc(moments, func(a, b moment) int { return cmp.Compare(a.t, b.t) })
 	var lines []string
 	for _, m := range moments {
-		since := (time.Duration(m.t-deleted.End) * time.Microsecond).Round(time.Millisecond)
-		lines = append(lines, fmt.Sprintf("%12s  %s", since, m.what))
+		lines = append(lines, fmt.Sprintf("%12s  %s", sinceDelete(deleted, m.t), m.what))
 	}
 	return lines
+}
+
+func sinceDelete(deleted record.Write, t int64) time.Duration {
+	return (time.Duration(t-deleted.End) * time.Microsecond).Round(time.Millisecond)
+}
+
+// roundStart is when the first answer of a round was asked for, or 0 when there is no such round.
+func roundStart(o record.Observation, round int) int64 {
+	for _, a := range o.Answers() {
+		if a.Round == round {
+			return a.Start
+		}
+	}
+	return 0
 }
 
 func hiddenOrDelivered(log record.Log, report fired.Report) []moment {
@@ -61,9 +79,12 @@ func answerMoments(o record.Observation) []moment {
 	}
 	right := moment{}
 	for _, a := range o.Answers() {
-		reason := wrong(writes, a)
-		if reason != "" {
-			bad = append(bad, moment{a.Start, reason})
+		if !a.OK {
+			continue // it showed nothing, and question 1 says that it failed
+		}
+		shows := questions.Wrong(writes, a)
+		if shows != "" {
+			bad = append(bad, moment{a.Start, fmt.Sprintf("a %s shows %s", a.How, shows)})
 		} else if right.t == 0 && restart.Ready != 0 && a.Start >= restart.Ready && a.How == record.HowList {
 			right = moment{a.Start, "first right list after the restart"}
 		}

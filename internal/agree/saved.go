@@ -28,7 +28,8 @@ func (f *files) readSaved(dir string) {
 		f.saved, err = storejudge.JudgeSaved(plain)
 	}
 	if err != nil {
-		f.fail("a/saved: %v", err)
+		// The copy is gone when this is read. The folder of the run is what can be looked at.
+		f.fail("a/saved: %s", strings.ReplaceAll(err.Error(), plain, dir))
 		return
 	}
 	f.ids = append(f.ids, from{"a/saved", saved.ID})

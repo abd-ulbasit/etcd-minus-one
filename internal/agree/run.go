@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
@@ -16,10 +18,14 @@ type Run struct {
 	Refusals []string // empty when the run is what its variant must be
 
 	files    *files
-	judged   bool // the three fields below are only set when it is true
+	signals  noticed.Set // who noticed, set by Agree
+	blind    error       // why the signals could not be read
+	judged   bool        // the fields below are only set when it is true
 	etcd     storejudge.Result
 	answers  questions.Report
 	timeline []string
+	// healedAfter is the time from the confirmed delete to the round from which all are right.
+	healedAfter time.Duration
 }
 
 // Judge judges one run folder from its raw files.
@@ -35,7 +41,9 @@ func Judge(dir string) Run {
 	}
 	run.judged = true
 	run.etcd, run.answers = f.saved, questions.Judge(f.observation)
-	run.timeline = timeline(f, *f.flagB)
+	deleted, _ := ghostDelete(f.observation)
+	run.healedAfter = sinceDelete(deleted, roundStart(f.observation, run.answers.Healed.Round))
+	run.timeline = timeline(f, *f.flagB, run.answers.Healed)
 	run.Refusals = mustBe(f, run.etcd, run.answers)
 	return run
 }
@@ -74,9 +82,12 @@ func (f *files) checkRunB() {
 		f.fail("b/observation.jsonl: ghost was never deleted")
 		return
 	}
+	f.deletedAt = deleted.Start
 	if reason := wrongBefore(f.observation, deleted); reason != "" {
-		f.fail("b/observation.jsonl: already wrong before the delete: %s", reason)
+		f.fail("b/observation.jsonl: %s", reason)
 	}
+	f.checkSameDelete(deleted)
+	f.checkRestartLogs(deleted)
 	if f.variant == fired.Twin {
 		if err := listedWhileLate(f.observation, deleted); err != nil {
 			f.fail("b/observation.jsonl: %v", err)

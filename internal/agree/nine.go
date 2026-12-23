@@ -8,6 +8,7 @@ import (
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
 // What a row asks of nine runs, docs/milestones/1.md.
@@ -57,6 +58,10 @@ func Agree(dirs []string, rulesDir string) Agreement {
 			a.refuse("%s: %s", dir, reason)
 		}
 		a.checkLength(run)
+		if run.judged {
+			run.signals, run.blind = signalsOf(run)
+		}
+		run.files.dropLines()
 		a.Runs = append(a.Runs, run)
 	}
 	a.checkVariants()
@@ -65,6 +70,12 @@ func Agree(dirs []string, rulesDir string) Agreement {
 	a.checkSame()
 	a.whoNoticed(rulesDir)
 	return a
+}
+
+// dropLines lets go of the records of a judged run. Nine long runs are too much to keep at once.
+func (f *files) dropLines() {
+	f.logA, f.logB = record.Log{}, record.Log{}
+	f.observation, f.metrics = record.Observation{}, record.Metrics{}
 }
 
 // checkLength wants the run to be long enough for the history to be cleaned up.
@@ -115,12 +126,18 @@ func (a *Agreement) checkVariants() {
 // checkIDs also finds one folder that is given twice, under whatever name.
 func (a *Agreement) checkIDs() {
 	seen := map[string]string{}
+	deletes := map[int64]string{} // a copy under another ID still has the times of the run
 	for _, run := range a.Runs {
 		id := run.files.id
 		if other, twice := seen[id]; twice && id != "" {
 			a.refuse("%s and %s have the same run ID %q: nine runs need nine IDs", other, run.Dir, id)
 		}
 		seen[id] = run.Dir
+		at := run.files.deletedAt
+		if other, twice := deletes[at]; twice && at != 0 {
+			a.refuse("%s and %s deleted ghost in the same microsecond: they are one run", other, run.Dir)
+		}
+		deletes[at] = run.Dir
 	}
 }
 

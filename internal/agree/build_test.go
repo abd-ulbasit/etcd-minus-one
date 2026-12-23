@@ -58,7 +58,7 @@ func good(variant fired.Variant, id string) *folder {
 	f.logA, f.logB = minusLog(variant, id, record.PartA), minusLog(variant, id, record.PartB)
 	f.observation = observation(variant, id, f.restartSecond)
 	f.metrics, f.log1 = signals(variant, id, f.restartSecond)
-	f.log2 = "I1223 13:21:00.000000   1 server.go:1] started\n"
+	f.log2 = startedAt(f.restartSecond)
 	return f
 }
 
@@ -192,9 +192,16 @@ func signals(variant fired.Variant, id string, restart float64) (record.Metrics,
 	if variant == fired.Break {
 		log += "E1223 13:07:00.000000   1 checker.go:1] \"Cache consistency check failed\"\n"
 	}
-	return m, log + base.Add(time.Duration(restart+5)*time.Second).Format("I0102 15:04:05.000000") +
-		"   1 server.go:2] stopping\n"
+	return m, log + klogAt(restart+5, "stopping")
 }
+
+// klogAt is a line of the log of an API server, s seconds after the run began.
+func klogAt(s float64, message string) string {
+	return time.UnixMicro(at(s)).UTC().Format("I0102 15:04:05.000000") + "   1 server.go:2] " + message + "\n"
+}
+
+// startedAt is the log of the server that the restart at this second started.
+func startedAt(restart float64) string { return klogAt(restart+8, "started") }
 
 // listsShowGhost makes every list of a round in the time show ghost.
 func (f *folder) listsShowGhost(from, to int64) {
@@ -207,8 +214,18 @@ func (f *folder) listsShowGhost(from, to int64) {
 	}
 }
 
+// editWrite changes the one write of the observation with this op and, for a delete, of ghost.
+func (f *folder) editWrite(op string, edit func(*record.Write)) {
+	for i, line := range f.observation.Lines {
+		if w, ok := line.(record.Write); ok && w.Op == op {
+			edit(&w)
+			f.observation.Lines[i] = w
+		}
+	}
+}
+
 // write makes the folder in a new temporary place.
-func (f *folder) write(t *testing.T) string {
+func (f *folder) write(t testing.TB) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "run")
 	for _, sub := range []string{"a", "b"} {
@@ -229,7 +246,7 @@ func (f *folder) write(t *testing.T) string {
 	return dir
 }
 
-func writeRecord[T record.Line](t *testing.T, dir, name string, kind record.File, run record.Run, lines []T) {
+func writeRecord[T record.Line](t testing.TB, dir, name string, kind record.File, run record.Run, lines []T) {
 	t.Helper()
 	file, err := os.Create(filepath.Join(dir, name))
 	check(t, err)
@@ -285,7 +302,7 @@ func zip(t *testing.T, path string) {
 	check(t, os.Remove(path))
 }
 
-func check(t *testing.T, err error) {
+func check(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)

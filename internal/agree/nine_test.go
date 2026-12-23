@@ -19,6 +19,8 @@ func nine(t *testing.T, edit func(i int, f *folder)) []string {
 	var dirs []string
 	for i := range allRuns {
 		f := good(variants[i/runsPerVariant], "id"+string(rune('0'+i)))
+		// No two real runs delete ghost in the same microsecond.
+		f.editWrite(record.OpDelete, func(w *record.Write) { w.Start += int64(i) + 1 })
 		if edit != nil {
 			edit(i, f)
 		}
@@ -127,6 +129,7 @@ func TestAgreeRefuses(t *testing.T) {
 		{"a short run", "between the delete and the restart, want 20m0s", only(6, func(f *folder) {
 			f.observation = observation(fired.Clean, "id6", 1239)
 			f.metrics, f.log1 = signals(fired.Clean, "id6", 1239)
+			f.log2 = startedAt(1239)
 		})},
 		{"one clean-up", "1 successful Compact calls there", only(0, keepCompactions(1))},
 		{"no clean-up", "0 successful Compact calls there", only(0, keepCompactions(0))},

@@ -80,7 +80,7 @@ func (r *run) checkWatches() error {
 func (r *run) checkCauses() error {
 	for _, e := range r.watches[1] {
 		// The writes are in time order, so the first that could have caused it began first.
-		i := slices.IndexFunc(r.writes, func(w record.Write) bool { return causedBy(e, w) })
+		i := slices.IndexFunc(r.writes, func(w record.Write) bool { return Causes(w, e) })
 		if i >= 0 && e.T < r.writes[i].Start {
 			return fmt.Errorf("the watch shows %s %s at %d, before that write began: "+
 				"a wrong clock, or for a delete a change nobody asked for", e.Type, e.Name, e.T)

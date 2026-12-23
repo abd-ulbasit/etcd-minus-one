@@ -17,7 +17,7 @@ func (r *run) confirmed() Result {
 	for _, open := range r.opens[1:] {
 		// An OPEN has only one time: when the watch had begun.
 		for _, name := range []string{keep, ghost} {
-			if version := versionIn(open.Objects, name); !r.allowed(name, version, open.T, open.T) {
+			if version := versionIn(open.Objects, name); !allowed(r.writes, name, version, open.T, open.T) {
 				return Result{No, fmt.Sprintf("the OPEN of watch %d shows %s", open.Watch, told(name, version))}
 			}
 		}
@@ -27,14 +27,24 @@ func (r *run) confirmed() Result {
 
 // wrong says what an answer shows that it must not, or "".
 func (r *run) wrong(a record.Answer) string {
+	if shows := Wrong(r.writes, a); shows != "" {
+		return fmt.Sprintf("a %s at %d shows %s", a.How, a.Start, shows)
+	}
+	return ""
+}
+
+// Wrong is the rule of question 1 for one get or list, given the writes of the run in order. It
+// returns what the answer shows of keep or ghost that it must not, or "". It is exported so that
+// package agree does not state the rule a second time.
+func Wrong(writes []record.Write, a record.Answer) string {
 	names := []string{keep, ghost}
 	if a.How == record.HowGet {
 		names = []string{a.Name}
 	}
 	for _, name := range names {
 		version := versionIn(a.Objects, name)
-		if ours(name) && !r.allowed(name, version, a.Start, a.End) {
-			return fmt.Sprintf("a %s at %d shows %s", a.How, a.Start, told(name, version))
+		if ours(name) && !allowed(writes, name, version, a.Start, a.End) {
+			return told(name, version)
 		}
 	}
 	return ""
@@ -43,9 +53,9 @@ func (r *run) wrong(a record.Answer) string {
 // allowed says whether an answer asked for at start, and here at end, may show this version of the
 // object, "" being not there. It may show the state after the last write confirmed before start,
 // or after a later write that began before end.
-func (r *run) allowed(name, version string, start, end int64) bool {
+func allowed(writes []record.Write, name, version string, start, end int64) bool {
 	states := []string{""} // before the first write it is not there
-	for _, w := range r.writes {
+	for _, w := range writes {
 		switch {
 		case w.Name != name:
 		case w.End < start:

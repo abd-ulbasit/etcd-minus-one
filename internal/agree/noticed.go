@@ -24,9 +24,9 @@ func (a *Agreement) whoNoticed(rulesDir string) {
 		if !run.judged {
 			continue // its reasons are listed already
 		}
-		signals, err := signalsOf(run)
-		if err != nil {
-			a.refuse("%s: who noticed: %v", run.Dir, err)
+		signals := run.signals
+		if run.blind != nil {
+			a.refuse("%s: who noticed: %v", run.Dir, run.blind)
 		}
 		if run.files.variant == fired.Break {
 			breaks = append(breaks, signals)

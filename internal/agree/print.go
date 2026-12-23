@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 )
@@ -29,7 +30,7 @@ func (r Run) String() string {
 			b.WriteByte('\n')
 		}
 		fmt.Fprintf(&b, "%s\ntimeline, from the confirmed delete:\n%s\n",
-			healing(r.answers), strings.Join(r.timeline, "\n"))
+			healing(r.answers, r.healedAfter), strings.Join(r.timeline, "\n"))
 	} else {
 		b.WriteString("not judged\n")
 	}
@@ -42,12 +43,11 @@ func (r Run) String() string {
 	return b.String()
 }
 
-func healing(answers questions.Report) string {
+func healing(answers questions.Report, after time.Duration) string {
 	switch h := answers.Healed; h.How {
-	case questions.Alone:
-		return fmt.Sprintf("healed alone: all rounds are right from round %d on", h.Round)
-	case questions.ByRestart:
-		return fmt.Sprintf("healed by the restart: all rounds are right from round %d on", h.Round)
+	case questions.Alone, questions.ByRestart:
+		return fmt.Sprintf("healed %s: all rounds are right from round %d on, %s after the confirmed delete",
+			h.How, h.Round, after)
 	case questions.Never:
 		return "not healed: the last round is still wrong"
 	}

@@ -175,7 +175,7 @@ func TestRunRefuses(t *testing.T) {
 			list.Objects = objects("10", "")
 			f.observation.Lines[2] = list
 		}},
-		{"a wrong watch before the delete", fired.Break, "nobody wrote", func(f *folder) {
+		{"a wrong watch before the delete", fired.Break, "which is not the next write", func(f *folder) {
 			f.observation.Lines = slices.Insert(f.observation.Lines, 4,
 				record.ObservationLine(event(1, record.TypeModified, "keep", "99", 7.5)))
 		}},

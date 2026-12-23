@@ -8,6 +8,7 @@ package agree
 // Every file under a/ and b/ may be NAME.gz instead.
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,8 @@ import (
 
 // files is what a folder holds. A part that could not be read is left empty, and said in problems.
 type files struct {
+	dir         string
+	deletedAt   int64 // when the delete of ghost was asked for
 	row         Row
 	variant     fired.Variant
 	id          string
@@ -48,7 +51,7 @@ func (f *files) fail(format string, args ...any) {
 
 // readFolder reads everything, also after a failure, so that all reasons are told at once.
 func readFolder(dir string) *files {
-	f := &files{}
+	f := &files{dir: dir}
 	f.readWant(filepath.Join(dir, "want.json"))
 	f.logA = readLines(f, dir, "a/minus.jsonl", record.PartA, record.ReadLog, func(l record.Log) record.Run { return l.Run })
 	f.logB = readLines(f, dir, "b/minus.jsonl", record.PartB, record.ReadLog, func(l record.Log) record.Run { return l.Run })
@@ -76,16 +79,23 @@ func (f *files) readWant(path string) {
 		Variant fired.Variant `json:"variant"`
 		Run     string        `json:"run"`
 	}
-	var fields map[string]json.RawMessage
+	var names []string
 	data, err := os.ReadFile(path)
 	if err == nil {
-		err = errors.Join(json.Unmarshal(data, &fields), json.Unmarshal(data, &want))
+		err = json.Unmarshal(data, &want)
+	}
+	if err == nil {
+		names, err = fieldNames(data)
 	}
 	if err != nil {
 		f.fail("want.json: %v", err)
 		return
 	}
-	for name := range fields {
+	for i, name := range names {
+		// encoding/json lets the last one win, so a script could say two things.
+		if slices.Contains(names[:i], name) {
+			f.fail("want.json: field %q twice", name)
+		}
 		if name != "row" && name != "variant" && name != "run" {
 			f.fail("want.json: unknown field %q", name)
 		}
@@ -103,6 +113,28 @@ func (f *files) readWant(path string) {
 		f.fail("want.json: no run ID")
 	}
 	f.variant, f.id = want.Variant, want.Run
+}
+
+// fieldNames lists the fields of a JSON object as they are written, one that is there twice, twice.
+// data must be valid JSON.
+func fieldNames(data []byte) ([]string, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return nil, errors.New("not an object")
+	}
+	var names []string
+	for decoder.More() {
+		name, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		names = append(names, fmt.Sprint(name))
+	}
+	return names, nil
 }
 
 // readLines reads one of the files of package record and notes who it says it is.

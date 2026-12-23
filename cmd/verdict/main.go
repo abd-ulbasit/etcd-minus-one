@@ -49,6 +49,15 @@ func verdict(args []string, out, errors io.Writer) int {
 	return agree.ExitUsage
 }
 
+// keepOutputForVerdicts returns standard output for the verdict and sends everything else that
+// prints to it to standard error: etcd's validator prints a diff of all watch events with fmt.Print.
+func keepOutputForVerdicts() *os.File {
+	out := os.Stdout
+	os.Stdout = os.Stderr
+	return out
+}
+
 func main() {
-	os.Exit(verdict(os.Args[1:], os.Stdout, os.Stderr))
+	out := keepOutputForVerdicts()
+	os.Exit(verdict(os.Args[1:], out, os.Stderr))
 }
