@@ -82,9 +82,9 @@ func (s *Server) handle(st *stream, req *pb.WatchRequest) error {
 // create registers a watch and confirms it. The client sends one create at a time and takes the next
 // "created" answer to be for it. It reads watch ID -1 there as a refusal, so IDs start at 0.
 func (s *Server) create(st *stream, c *pb.WatchCreateRequest) error {
-	if c.PrevKv || len(c.Filters) > 0 || c.WatchId != 0 {
-		s.t.Errorf("fakeetcd: watch of %q: previous values, filters and chosen IDs are not served", c.Key)
-		return status.Error(codes.InvalidArgument, "fakeetcd: not served")
+	if why := refusal(c); why != "" {
+		s.t.Errorf("fakeetcd: watch of %q: %s", c.Key, why)
+		return status.Error(codes.InvalidArgument, "fakeetcd: "+why)
 	}
 	w := &watch{key: c.Key, end: c.RangeEnd, from: c.StartRevision, sent: map[string]int64{}}
 	if w.from == 0 {
@@ -96,6 +96,20 @@ func (s *Server) create(st *stream, c *pb.WatchCreateRequest) error {
 	// The client resumes a watch that started at 0 from this header revision until it has seen
 	// more, so it can be sent the write at that revision again, as with etcd.
 	return st.grpc.Send(&pb.WatchResponse{Header: s.header(s.revision()), WatchId: id, Created: true})
+}
+
+// refusal says why a create is not served, or "" if it is. etcd refuses the last two as well.
+// Accepting them would answer a test that computed a wrong start or end with plausible messages.
+func refusal(c *pb.WatchCreateRequest) string {
+	switch {
+	case c.PrevKv || len(c.Filters) > 0 || c.WatchId != 0:
+		return "previous values, filters and chosen IDs are not served"
+	case c.StartRevision < 0:
+		return "negative start revision"
+	case len(c.RangeEnd) > 0 && string(c.RangeEnd) != "\x00" && string(c.RangeEnd) <= string(c.Key):
+		return "the range covers no key"
+	}
+	return ""
 }
 
 // Watches is the number of open watches. After Disconnect it is 0 until a client creates them again.

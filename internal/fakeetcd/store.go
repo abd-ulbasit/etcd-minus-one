@@ -97,6 +97,9 @@ func (s *Server) Range(_ context.Context, req *pb.RangeRequest) (*pb.RangeRespon
 	if !proto.Equal(req, served) {
 		return nil, status.Errorf(codes.Unimplemented, "fakeetcd: range option not served: %v", req)
 	}
+	if len(req.Key) == 0 {
+		return nil, rpctypes.ErrGRPCEmptyKey
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if req.Revision > s.revision() {

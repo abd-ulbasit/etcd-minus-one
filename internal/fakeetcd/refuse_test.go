@@ -1,11 +1,14 @@
 package fakeetcd
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
+	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -63,20 +66,55 @@ func TestACallThatMakesNoSenseFailsTheTest(t *testing.T) {
 	f.want(t, "2 watches cover")
 }
 
-func TestAWatchThatAsksForMoreThanWeServeFailsTheTest(t *testing.T) {
-	for name, opt := range map[string]clientv3.OpOption{
-		"previous value": clientv3.WithPrevKV(),
-		"filter":         clientv3.WithFilterDelete(),
+// The first two we do not serve. etcd itself refuses the others, and a test that computed such a
+// start or end got it wrong.
+func TestAWatchWeDoNotServeFailsTheTest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opt  clientv3.OpOption
+		want string
+	}{
+		"previous value":    {clientv3.WithPrevKV(), "not served"},
+		"filter":            {clientv3.WithFilterDelete(), "not served"},
+		"negative revision": {clientv3.WithRev(-5), "negative start revision"},
+		"end before key":    {clientv3.WithRange("0"), "covers no key"},
+		"end at the key":    {clientv3.WithRange("a"), "covers no key"},
 	} {
 		f := &failures{TB: t}
 		s := Start(f)
 		c, ctx := connect(t, s)
-		ch := c.Watch(ctx, "a", opt)
+		ch := c.Watch(ctx, "a", tc.opt)
 		if got := next(t, ch); !strings.HasPrefix(got, "error ") {
 			t.Errorf("%s: got %q, want an error", name, got)
 		}
-		f.want(t, "not served")
+		f.want(t, tc.want)
 	}
+}
+
+func TestRangeRefusesAnEmptyKey(t *testing.T) {
+	c, ctx := connect(t, Start(t))
+	if r, err := c.Get(ctx, ""); !errors.Is(err, rpctypes.ErrEmptyKey) {
+		t.Errorf("Get of an empty key: %v, %v, want %v", r, err, rpctypes.ErrEmptyKey)
+	}
+}
+
+// broken is a stream on which nothing can be sent.
+type broken struct{ watchStream }
+
+func (broken) Send(*pb.WatchResponse) error { return errors.New("stream is broken") }
+
+// A message that went nowhere must not look delivered.
+func TestAMessageThatCannotBeSentFailsTheTest(t *testing.T) {
+	f := &failures{TB: t}
+	s := Start(f)
+	s.Write("PUT", "a")
+	w := &watch{key: []byte("a"), from: 1, sent: map[string]int64{}}
+	s.mu.Lock()
+	s.streams[&stream{grpc: broken{}, watches: map[int64]*watch{0: w}}] = true
+	s.mu.Unlock()
+	s.Send("a")
+	f.want(t, "stream is broken")
+	s.Progress()
+	f.want(t, "stream is broken")
 }
 
 func TestDisconnectWithNoStreamFailsTheTest(t *testing.T) {

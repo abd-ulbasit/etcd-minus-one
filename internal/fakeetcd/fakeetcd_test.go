@@ -172,6 +172,32 @@ func TestAWatchResumesAfterTheLastRevisionItSaw(t *testing.T) {
 	expect(t, ch, fmt.Sprintf("PUT a %d", fourth))
 }
 
+// A reader takes an event's header revision as how far it is up to date. With later changes still
+// owed it must be the revision of the change sent, not of the store.
+func TestAnEventCarriesItsOwnRevisionAndADeleteOnlyKeyAndRevision(t *testing.T) {
+	s := Start(t)
+	c, ctx := connect(t, s)
+	ch := c.Watch(ctx, "a", clientv3.WithRev(1))
+	s.Write("PUT", "a")
+	s.Write("PUT", "a")
+	deleted := s.Write("DELETE", "a")
+	s.Write("PUT", "a") // never sent
+	for rev := int64(2); rev <= deleted; rev++ {
+		s.Send("a")
+		select {
+		case r := <-ch:
+			if r.Header.Revision != rev || len(r.Events) != 1 || r.Events[0].Kv.ModRevision != rev {
+				t.Fatalf("header revision %d with events %v, want both at %d", r.Header.Revision, r.Events, rev)
+			}
+			if kv := r.Events[0].Kv; rev == deleted && (kv.CreateRevision != 0 || kv.Version != 0) {
+				t.Errorf("delete has create revision %d and version %d, want 0 and 0", kv.CreateRevision, kv.Version)
+			}
+		case <-ctx.Done():
+			t.Fatal("no response on the watch")
+		}
+	}
+}
+
 func TestCancelClosesOneWatch(t *testing.T) {
 	s := Start(t)
 	c, ctx := connect(t, s)
@@ -209,7 +235,8 @@ func TestAWatchOfARangeGetsEachKeyItCovers(t *testing.T) {
 	expect(t, ch, fmt.Sprintf("PUT dir/two %d", two), fmt.Sprintf("PUT dir/one %d", one))
 }
 
-func list(t *testing.T, c *clientv3.Client, ctx context.Context, key string, opts ...clientv3.OpOption) []string {
+// list also returns the revision in the header, which says how current the answer's sender is.
+func list(t *testing.T, c *clientv3.Client, ctx context.Context, key string, opts ...clientv3.OpOption) (int64, []string) {
 	t.Helper()
 	r, err := c.Get(ctx, key, opts...)
 	if err != nil {
@@ -222,7 +249,7 @@ func list(t *testing.T, c *clientv3.Client, ctx context.Context, key string, opt
 	if r.Count != int64(len(r.Kvs)) {
 		t.Errorf("count %d for %d keys", r.Count, len(r.Kvs))
 	}
-	return out
+	return r.Header.Revision, out
 }
 
 func TestRangeGivesTheStateAtARevision(t *testing.T) {
@@ -245,12 +272,10 @@ func TestRangeGivesTheStateAtARevision(t *testing.T) {
 		{"a", []clientv3.OpOption{clientv3.WithRange("b"), clientv3.WithRev(4)}, []string{"a mod=3 create=3 version=1"}},
 		{"a", []clientv3.OpOption{clientv3.WithFromKey()}, []string{"a mod=6 create=6 version=1", "b mod=4 create=2 version=2"}},
 	} {
-		if got := list(t, c, ctx, tc.key, tc.opts...); !slices.Equal(got, tc.want) {
-			t.Errorf("Get %q: got %q, want %q", tc.key, got, tc.want)
+		// As in etcd, the header has the current revision, also for a read at an old one.
+		if at, got := list(t, c, ctx, tc.key, tc.opts...); at != last || !slices.Equal(got, tc.want) {
+			t.Errorf("Get %q: got %q at revision %d, want %q at %d", tc.key, got, at, tc.want, last)
 		}
-	}
-	if r, err := c.Get(ctx, "a"); err != nil || r.Header.Revision != last {
-		t.Errorf("header revision: %v, %v, want %d", r, err, last)
 	}
 	if mod, ok := s.At("a", 4); mod != 3 || !ok {
 		t.Errorf("At(a, 4) = %d, %v, want 3, true", mod, ok)
