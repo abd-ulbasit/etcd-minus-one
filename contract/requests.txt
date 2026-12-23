@@ -1,0 +1,20 @@
+KV/Compact
+KV/Range one-key
+KV/Range one-key limit
+KV/Range range count-only
+KV/RangeStream range
+KV/RangeStream range limit
+KV/Txn if[mod equal set] then[delete one-key] else[get one-key]
+KV/Txn if[mod equal set] then[put lease] else[get one-key]
+KV/Txn if[mod equal set] then[put] else[get one-key]
+KV/Txn if[mod equal zero] then[put lease] else[]
+KV/Txn if[mod equal zero] then[put lease] else[get one-key]
+KV/Txn if[mod equal zero] then[put] else[]
+KV/Txn if[mod equal zero] then[put] else[get one-key]
+KV/Txn if[version equal set] then[put] else[get one-key]
+KV/Txn if[version equal zero] then[put] else[get one-key]
+Lease/LeaseGrant
+Maintenance/Status
+Watch/Watch create one-key start-revision
+Watch/Watch create range start-revision progress-notify prev-kv
+Watch/Watch progress

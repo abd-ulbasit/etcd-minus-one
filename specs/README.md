@@ -1,0 +1,44 @@
+# The watch promise, as a model
+
+This folder holds a **model**: a small description of the design, not the program. A checker called
+[Quint](https://quint.sh) walks through *every* order in which things can happen in the model, within the sizes
+set at the top of the file, and looks for one that breaks the promise. If it finds one, it prints the story step by step.
+
+```bash
+specs/check.sh
+```
+
+That checks four things: the promise holds when nothing is broken, each planted break is caught, the model really
+reaches the interesting case, and the file has no type errors. About a minute. It needs Java 17 and Node 20 or newer.
+
+## How to read `watch.qnt`
+
+Start near the bottom with `copyIsTrue`: *for every open watch, the client's copy equals the real data at the revision the
+client says it is at.* Then read the four variables under "The server" and the three under "The client". Then the actions
+in order: write, open a watch, send a change, send a progress message, receive, reconnect. Notice why progress messages
+exist: a watch on key `a` hears nothing when only `b` changes, so without them it would never know that time has passed.
+
+A line such as `sent' = sent.set(k, r)` means "in the next step, `sent` is this". Everything that does not change is
+listed too. `all { }` means all of these must hold. `any { }` means the checker tries each one.
+
+## Exercise, before you run anything
+
+For each break, write in [the notebook](../docs/NOTEBOOK.md): will the promise fail, and what is the **shortest
+story** you can think of that breaks it? Then run it and compare.
+
+```bash
+specs/check.sh drop
+specs/check.sh overtake
+specs/check.sh unsynced
+```
+
+Each prints the shortest story there is, one step at a time, showing only what that step changed.
+
+After that, remove one condition from the unbroken model yourself, predict, and run the check again. Put it back.
+
+## What a pass does not mean
+
+- It says the **design** is sound, not that any program follows it. That is what etcd's checker on real runs is for.
+- It covers 2 keys with a watch each, 4 revisions and 3 messages on the way. Most mistakes of this kind show up in tiny cases, but that is experience, not a proof.
+- Deleting is written like any other change. Swapped and doubled changes, clean-up of old history and server restarts are not in it.
+- It cannot see anything about speed.

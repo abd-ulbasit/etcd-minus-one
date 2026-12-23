@@ -1,0 +1,38 @@
+# One command per task. "make check" is what CI runs on every change.
+SHELL := /usr/bin/env bash
+.DEFAULT_GOAL := help
+
+help: ## list the targets
+	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+
+check: fmt vet test shellcheck check-text ## all the cheap checks, no cluster needed
+
+fmt: ## fail if gofmt would change a Go file
+	@out=$$(gofmt -l cmd) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
+
+vet: ## run go vet
+	go vet ./...
+
+test: ## run the Go tests
+	go test ./...
+
+shellcheck: ## check the shell scripts
+	@lab/fetch.sh shellcheck
+	@source lab/env.sh && "$$SHELLCHECK" -x lab/*.sh scripts/*.sh specs/check.sh
+
+check-text: ## look for em dashes, home paths, emails and tokens
+	scripts/check-text.sh
+
+baseline: ## real API server and etcd: compare the request list, run etcd's checker
+	lab/baseline.sh
+
+contract: ## rewrite contract/requests.txt on purpose
+	lab/baseline.sh write
+
+specs: ## check the model (needs Java 21 and Node 20, or newer)
+	specs/check.sh
+
+clean: ## delete downloads and run files
+	rm -rf .lab
+
+.PHONY: help check fmt vet test shellcheck check-text baseline contract specs clean

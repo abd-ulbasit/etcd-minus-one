@@ -1,0 +1,116 @@
+### clean main
+stale update succeeded: false
+get /registry/pods/stale = writerB (rev 11)
+get /registry/pods/ghost = <absent> (rev 11)
+get /registry/pods/slow = v1 (rev 11)
+history: kvOps=16 watchEvents=10 progress=37 walRequests=11
+RESULT assumptions=<nil>
+RESULT linearization=Success 
+RESULT watch=Success 
+RESULT serializable=Success 
+RESULT all-watch-validators-failing: []
+### drop-delete main -drop DELETE:pods/ghost
+stale update succeeded: false
+get /registry/pods/stale = writerB (rev 11)
+get /registry/pods/ghost = <absent> (rev 11)
+get /registry/pods/slow = v1 (rev 11)
+history: kvOps=16 watchEvents=9 progress=37 walRequests=11
+RESULT assumptions=<nil>
+RESULT linearization=Success 
+RESULT watch=Failure broke Reliable - a sequence of events will never drop any subsequence of events; if there are events ordered in time as a < b < c, then if the watch receives events a and c, it is guaranteed to receive b
+RESULT serializable=Success 
+RESULT all-watch-validators-failing: [reliable]
+FAULT dropped DELETE /registry/pods/ghost rev=4 watch=0
+   1 "reliable"
+### hold-legal main -hold pods/slow
+stale update succeeded: false
+get /registry/pods/stale = writerB (rev 11)
+get /registry/pods/ghost = <absent> (rev 11)
+get /registry/pods/slow = v1 (rev 11)
+history: kvOps=16 watchEvents=10 progress=37 walRequests=11
+RESULT assumptions=<nil>
+RESULT linearization=Success 
+RESULT watch=Success 
+RESULT serializable=Success 
+RESULT all-watch-validators-failing: []
+FAULT hold /registry/pods/slow rev=8 watch=0 early=false
+### hold-early main -hold pods/slow -early
+stale update succeeded: false
+get /registry/pods/stale = writerB (rev 11)
+get /registry/pods/ghost = <absent> (rev 11)
+get /registry/pods/slow = v1 (rev 11)
+history: kvOps=16 watchEvents=10 progress=37 walRequests=11
+RESULT assumptions=<nil>
+RESULT linearization=Success 
+RESULT watch=Failure broke Ordered - events are ordered by revision; an event will never appear on a watch if it precedes an event in time that has already been posted
+RESULT serializable=Success 
+RESULT all-watch-validators-failing: [ordered bookmarkable reliable]
+FAULT hold /registry/pods/slow rev=8 watch=0 early=true
+   1 "ordered"
+### txn-nocompare main -txn pods/stale -drop-compare
+stale update succeeded: true
+get /registry/pods/stale = writerA-stale (rev 12)
+get /registry/pods/ghost = <absent> (rev 12)
+get /registry/pods/slow = v1 (rev 12)
+history: kvOps=16 watchEvents=11 progress=37 walRequests=11
+RESULT assumptions=<nil>
+RESULT linearization=Failure illegal
+RESULT watch=skipped
+RESULT serializable=skipped
+RESULT all-watch-validators-failing: []
+FAULT txn /registry/pods/stale modrev=10 hold=0s dropCompare=true
+### dup main -dup pods/ord
+stale update succeeded: false
+get /registry/pods/stale = writerB (rev 11)
+get /registry/pods/ghost = <absent> (rev 11)
+get /registry/pods/slow = v1 (rev 11)
+history: kvOps=16 watchEvents=11 progress=37 walRequests=11
+RESULT assumptions=<nil>
+RESULT linearization=Success 
+RESULT watch=Failure broke Unique - an event will never appear on a watch twice
+RESULT serializable=Success 
+RESULT all-watch-validators-failing: [unique atomic reliable]
+FAULT dup /registry/pods/ord rev=5
+   1 "unique"
+### reorder main -reorder pods/ord
+stale update succeeded: false
+get /registry/pods/stale = writerB (rev 11)
+get /registry/pods/ghost = <absent> (rev 11)
+get /registry/pods/slow = v1 (rev 11)
+history: kvOps=16 watchEvents=10 progress=38 walRequests=11
+RESULT assumptions=<nil>
+RESULT linearization=Success 
+RESULT watch=Failure broke Ordered - events are ordered by revision; an event will never appear on a watch if it precedes an event in time that has already been posted
+RESULT serializable=Success 
+RESULT all-watch-validators-failing: [ordered reliable]
+FAULT reorder: holding /registry/pods/ord rev=6
+FAULT reorder: released after rev=7
+   1 "ordered"
+### lease-clean lease
+get /registry/events/e = v (rev 2)
+get /registry/events/e = <absent> (rev 3)
+history: kvOps=7 watchEvents=3 progress=39 walRequests=4
+RESULT assumptions=<nil>
+RESULT linearization=Failure illegal
+RESULT watch=skipped
+RESULT serializable=skipped
+RESULT all-watch-validators-failing: []
+### lease-ttl lease -lease-ttl 3600
+get /registry/events/e = v (rev 2)
+get /registry/events/e = v (rev 2)
+history: kvOps=7 watchEvents=2 progress=40 walRequests=3
+RESULT assumptions=<nil>
+RESULT linearization=Success 
+RESULT watch=Success 
+RESULT serializable=Success 
+RESULT all-watch-validators-failing: []
+FAULT lease ttl 2 -> 3600
+### rollback rollback
+get /registry/pods/lost = v1 (rev 3)
+get /registry/pods/lost = <absent> (rev 2)
+history: kvOps=7 watchEvents=2 progress=75 walRequests=2
+RESULT assumptions=<nil>
+RESULT linearization=Failure illegal
+RESULT watch=skipped
+RESULT serializable=skipped
+RESULT all-watch-validators-failing: [reliable]

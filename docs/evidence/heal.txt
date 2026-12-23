@@ -1,0 +1,58 @@
+### heal-drop 1
+t+1s list: 1 get: 0
+t+10s list: 1 get: 0
+t+20s list: 1 get: 0
+t+30s list: 1 get: 0
+t+40s list: 1 get: 0
+t+50s list: 1 get: 0
+t+60s list: 1 get: 0
+t+70s list: 1 get: 0
+t+80s list: 1 get: 0
+t+90s list: 1 get: 0
+E/W lines naming configmaps cacher before restart: 0
+after API server restart list: 0
+FAULT dropped DELETE /registry/configmaps/default/ord rev=213 watch=0
+### heal-reorder 1
+t+1s list: 0 get: 0
+t+10s list: 0 get: 0
+t+20s list: 0 get: 0
+t+30s list: 0 get: 0
+t+40s list: 1 get: 0
+t+50s list: 1 get: 0
+t+60s list: 1 get: 0
+t+70s list: 1 get: 0
+t+80s list: 1 get: 0
+t+90s list: 1 get: 0
+E/W lines naming configmaps cacher before restart: 0
+after API server restart list: 0
+FAULT reorder: holding /registry/configmaps/default/ord rev=213
+FAULT reorder: released after rev=214
+### heal-drop 2
+t+1s list: 1 get: 0
+t+10s list: 1 get: 0
+t+20s list: 1 get: 0
+t+30s list: 1 get: 0
+t+40s list: 1 get: 0
+t+50s list: 1 get: 0
+t+60s list: 1 get: 0
+t+70s list: 1 get: 0
+t+80s list: 1 get: 0
+t+90s list: 1 get: 0
+E/W lines naming configmaps cacher before restart: 0
+after API server restart list: 0
+FAULT dropped DELETE /registry/configmaps/default/ord rev=213 watch=0
+### heal-reorder 2
+t+1s list: 0 get: 0
+t+10s list: 0 get: 0
+t+20s list: 0 get: 0
+t+30s list: 0 get: 0
+t+40s list: 1 get: 0
+t+50s list: 1 get: 0
+t+60s list: 1 get: 0
+t+70s list: 1 get: 0
+t+80s list: 1 get: 0
+t+90s list: 1 get: 0
+E/W lines naming configmaps cacher before restart: 0
+after API server restart list: 0
+FAULT reorder: holding /registry/configmaps/default/ord rev=212
+FAULT reorder: released after rev=213

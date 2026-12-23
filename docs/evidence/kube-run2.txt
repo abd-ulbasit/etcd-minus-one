@@ -1,0 +1,236 @@
+### clean clean
+$ create cm ghost --from-literal=x=1
+configmap/ghost created
+$ delete cm ghost
+configmap "ghost" deleted from default namespace
+$ get cm
+No resources found in default namespace.
+$ get cm ghost
+Error from server (NotFound): configmaps "ghost" not found
+watch saw (ghost):
+ADDED ghost 1 0s
+DELETED ghost 1 0s
+after 30s and a compaction:
+$ get cm
+No resources found in default namespace.
+$ create cm ghost --from-literal=x=2
+configmap/ghost created
+watch saw (ghost):
+ADDED ghost 1 0s
+DELETED ghost 1 0s
+ADDED ghost 1 0s
+### drop-delete drop -drop DELETE:configmaps/default/ghost
+$ create cm ghost --from-literal=x=1
+configmap/ghost created
+$ delete cm ghost
+configmap "ghost" deleted from default namespace
+$ get cm
+NAME    DATA   AGE
+ghost   1      5s
+$ get cm ghost
+Error from server (NotFound): configmaps "ghost" not found
+watch saw (ghost):
+ADDED ghost 1 0s
+after 30s and a compaction:
+$ get cm
+NAME    DATA   AGE
+ghost   1      35s
+$ create cm ghost --from-literal=x=2
+configmap/ghost created
+watch saw (ghost):
+ADDED ghost 1 0s
+MODIFIED ghost 1 0s
+after API server restart:
+$ get cm
+NAME    DATA   AGE
+ghost   1      66s
+FAULT dropped DELETE /registry/configmaps/default/ghost rev=213 watch=0
+### hold-legal hold -hold configmaps/default/slow
+configmap/slow created
+list right after create took 3.3s
+listRV=211 contains_slow=1 objectRV=211
+watch from listRV, 8s: events_for_slow=0
+earlier watcher lines for slow: 1
+list later: contains_slow=1
+FAULT hold /registry/configmaps/default/slow rev=211 watch=0 early=false
+### hold-early hold -hold configmaps/default/slow -early
+configmap/slow created
+list right after create took 0.2s
+listRV=211 contains_slow=0 objectRV=211
+watch from listRV, 8s: events_for_slow=0
+earlier watcher lines for slow: 1
+list later: contains_slow=1
+FAULT hold /registry/configmaps/default/slow rev=211 watch=0 early=true
+### txn-compare txn -txn configmaps/default/lu -txn-hold 3s
+configmap/lu created
+$ patch cm lu -p {"data":{"b":"B"}}
+configmap/lu patched
+after B: {"b":"B","x":"1"}
+A said: configmap/lu patched
+get: {"a":"A","b":"B","x":"1"}
+list: {"a":"A","b":"B","x":"1"}
+watch saw (lu):
+ADDED lu 1 0s
+MODIFIED lu 2 3s
+MODIFIED lu 3 5s
+FAULT txn /registry/configmaps/default/lu modrev=211 hold=3s dropCompare=false
+### txn-nocompare txn -txn configmaps/default/lu -txn-hold 3s -drop-compare
+configmap/lu created
+$ patch cm lu -p {"data":{"b":"B"}}
+configmap/lu patched
+after B: {"b":"B","x":"1"}
+A said: configmap/lu patched
+get: {"a":"A","x":"1"}
+list: {"a":"A","x":"1"}
+watch saw (lu):
+ADDED lu 1 0s
+MODIFIED lu 2 3s
+MODIFIED lu 2 5s
+FAULT txn /registry/configmaps/default/lu modrev=211 hold=3s dropCompare=true
+### lease-clean lease
+event/e1 created
+$ get events
+LAST SEEN   TYPE     REASON   OBJECT        MESSAGE
+<unknown>   Normal   Spike    configmap/b   m
+30s later (event-ttl=10s):
+$ get events
+No resources found in default namespace.
+$ get events e1 -o name
+Error from server (NotFound): events "e1" not found
+$ get events -o name
+watch saw (Spike|e1):
+ADDED <unknown> Normal Spike configmap/b m
+DELETED <unknown> Normal Spike configmap/b m
+### lease-ttl lease -lease-ttl 3600
+event/e1 created
+$ get events
+LAST SEEN   TYPE     REASON   OBJECT        MESSAGE
+<unknown>   Normal   Spike    configmap/b   m
+30s later (event-ttl=10s):
+$ get events
+LAST SEEN   TYPE     REASON   OBJECT        MESSAGE
+<unknown>   Normal   Spike    configmap/b   m
+$ get events e1 -o name
+event/e1
+$ get events -o name
+event/e1
+watch saw (Spike|e1):
+ADDED <unknown> Normal Spike configmap/b m
+FAULT lease ttl 15 -> 3600
+FAULT lease ttl 10 -> 3600
+FAULT lease ttl 15 -> 3600
+FAULT lease ttl 15 -> 3600
+FAULT lease ttl 15 -> 3600
+### dup dup -dup configmaps/default/ord
+$ create cm ord --from-literal=x=1
+configmap/ord created
+$ patch cm ord -p {"data":{"x":"2"}}
+configmap/ord patched
+$ get cm
+NAME   DATA   AGE
+ord    1      4s
+$ get cm ord -o jsonpath={.data}{"
+"}
+{"x":"2"}
+watch saw (ord):
+ADDED ord 1 0s
+MODIFIED ord 1 0s
+MODIFIED ord 1 2s
+$ delete cm ord
+configmap "ord" deleted from default namespace
+$ get cm
+No resources found in default namespace.
+watch saw (ord):
+ADDED ord 1 0s
+MODIFIED ord 1 0s
+MODIFIED ord 1 2s
+DELETED ord 1 4s
+FAULT dup /registry/configmaps/default/ord rev=211
+### reorder reorder -reorder configmaps/default/ord
+$ create cm ord --from-literal=x=1
+configmap/ord created
+$ patch cm ord -p {"data":{"x":"2"}}
+configmap/ord patched
+$ delete cm ord
+configmap "ord" deleted from default namespace
+$ get cm
+No resources found in default namespace.
+$ get cm ord
+Error from server (NotFound): configmaps "ord" not found
+watch saw (ord):
+ADDED ord 1 0s
+DELETED ord 1 2s
+ADDED ord 1 2s
+after 30s and a compaction:
+$ get cm
+No resources found in default namespace.
+$ create cm ord --from-literal=x=3
+configmap/ord created
+$ get cm ord -o jsonpath={.data}{"
+"}
+{"x":"3"}
+$ get cm
+NAME   DATA   AGE
+ord    1      2s
+watch saw (ord):
+ADDED ord 1 0s
+DELETED ord 1 2s
+ADDED ord 1 2s
+MODIFIED ord 1 0s
+after API server restart:
+$ get cm
+NAME   DATA   AGE
+ord    1      65s
+FAULT reorder: holding /registry/configmaps/default/ord rev=212
+FAULT reorder: released after rev=213
+### rollback rollback
+$ create cm a --from-literal=x=1
+configmap/a created
+$ create cm lost --from-literal=x=1
+configmap/lost created
+$ get cm
+NAME   DATA   AGE
+a      1      9s
+lost   1      0s
+--- etcd data dir restored ---
+$ get cm lost
+Error from server (NotFound): configmaps "lost" not found
+$ get cm
+NAME   DATA   AGE
+a      1      22s
+lost   1      13s
+$ get cm lost
+Error from server (NotFound): configmaps "lost" not found
+watch saw (lost):
+ADDED lost 1 0s
+lost listRV=214
+$ create cm after --from-literal=x=1
+configmap/after created
+$ get cm
+NAME   DATA   AGE
+a      1      24s
+lost   1      15s
+watch saw (lost|after):
+ADDED lost 1 0s
+after 30s:
+$ get cm
+NAME   DATA   AGE
+a      1      54s
+lost   1      45s
+$ get cm lost
+Error from server (NotFound): configmaps "lost" not found
+$ create cm after2 --from-literal=x=1
+configmap/after2 created
+$ get cm
+NAME     DATA   AGE
+a        1      56s
+after2   1      2s
+lost     1      47s
+watch saw (after):
+ADDED after2 1 0s
+after API server restart:
+$ get cm
+NAME     DATA   AGE
+a        1      119s
+after    1      97s
+after2   1      65s

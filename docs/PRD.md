@@ -1,0 +1,184 @@
+# etcd minus one: what we are building
+
+Status: draft for the owner to read. No product code is written until it is accepted.
+Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
+
+## In one minute
+
+Kubernetes keeps everything it knows in one database, etcd, and trusts it completely. etcd earns that trust by
+making promises, such as "you will be told about every change" and "a write only succeeds if nobody
+changed the thing first".
+
+We put a small program between a real Kubernetes and a real etcd, break **one promise at a time**, and write down
+what happens: what people see, whether it heals, and whether anything raises an alarm.
+
+**What exists at the end**
+1. A table: nine promises, what a cluster does without each one, how long it lasts, and who notices.
+2. `minus`, the small program, so anyone can repeat it on a test cluster with one flag per promise.
+3. The same promises checked on [kine](https://github.com/k3s-io/kine), which lets Kubernetes run on SQLite, MySQL or Postgres instead of etcd.
+
+## Why it is worth doing
+
+Here is the first promise, already tried (spike). We hid a single "this was deleted" message:
+
+| Time | What happened |
+|---|---|
+| 0 | `kubectl get configmap ghost` says NotFound. `kubectl get configmaps` still lists it |
+| about 7 min | Kubernetes compares its memory with etcd, sees they differ, writes one log line and raises one metric |
+| 25 min | Three such checks have failed. The deleted object is still listed. Nothing repaired it |
+| API server restarted | The list is right again |
+
+None of the 159 alert rules in the usual monitoring bundle reads that metric. So Kubernetes knows, and tells nobody.
+
+This is not an imaginary failure. In [kine #770](https://github.com/k3s-io/kine/issues/770) an object could be read by
+name and was missing from every list. In [kine #861](https://github.com/k3s-io/kine/issues/861) a create was confirmed
+and never stored. [etcd #15220](https://github.com/etcd-io/etcd/issues/15220) sent a "you are up to date" message too early.
+
+**Who it is for:** people who run Kubernetes on something other than etcd, people who build such stores, and anyone
+who wants to know what Kubernetes really relies on.
+
+## What exists already
+
+| Work | What it does | What is left for us |
+|---|---|---|
+| [Mutiny](https://arxiv.org/abs/2404.11169) (2024) | About 9,000 corrupted or dropped messages between Kubernetes and etcd, from inside modified Kubernetes code. Results by fault type | Results by promise, with unmodified programs. Watch messages, leases and conditional writes one by one |
+| [etcd robustness tests](https://github.com/etcd-io/etcd/tree/main/tests/robustness) | Check that etcd keeps its promises, under crashes and network faults | What a cluster does when one is not kept. **We use their checker as our judge** |
+| [Kubernetes storage tests](https://github.com/kubernetes/kubernetes/tree/master/test/integration/apiserver/storage) | Check the API server's cache and its etcd code against a model. Since October 2026 they also inject broken and late watches and missing progress messages, inside the test program | Real messages between real programs, what people then see, and who notices |
+| [KEP-2340](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache), [KEP-4988](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/4988-snapshottable-api-server-cache) | Explain one of these failures, and add the self-check seen above | Measure both |
+| [Sieve](https://github.com/sieve-project/sieve) | Shows controllers stale or missing data to find controller bugs | Break the store, not the controller's view |
+| [Holt](https://arxiv.org/abs/2612.15270) (2026) | Proves properties of etcd's own code | We make no claim about etcd's code |
+
+| [f8n](https://github.com/melgenek/f8n), [t4](https://github.com/t4db/t4), [kube-foundationdb](https://github.com/railgrid/kube-foundationdb) | Other stores for Kubernetes that run etcd's robustness tests on themselves | They test the store, not what Kubernetes does when it fails. We do this for kine |
+
+Our searches found no published table of promise against cluster symptom. That is all we may say about being new.
+
+## The nine promises
+
+Each break has a **legal twin**: the same disturbance without breaking the promise. A slow message is allowed, a
+missing one is not. If the twin looks as bad as the break, the row shows slowness, not a broken promise.
+**Late** always means the same thing: `minus` holds that message *and everything behind it*, then lets all of it go in order.
+
+| | etcd promises | We break it by | Legal twin | What sets it off |
+|---|---|---|---|---|
+| 1 | No change is skipped | hiding one change, then letting a later message through | that change is late | deleting one ConfigMap |
+| 2 | Changes arrive in order | swapping two changes | both are late | updating it, then deleting it |
+| 3 | Each change arrives once | sending one twice | it is sent once, late | creating one |
+| 4 | "You are up to date" is true when it is said | saying it while a change is still held back | both are late | creating one, then listing |
+| 5 | A conditional write fails if the object changed first | removing the condition | the write is late, condition kept | two people patching different fields at once |
+| 6 | A confirmed write is stored | confirming a create, then deleting it in etcd and hiding both changes | the confirmation is late | creating one |
+| 7 | The revision number never goes back | putting back an older copy of etcd's data | a plain restart | creating one after the copy was made |
+| 8 | A read from cleaned-up history is refused | answering it with current data | the refusal is late | asking for page two of a list begun before the clean-up |
+| 9 | A read shows the latest confirmed write | answering from an older revision | the answer is late | reading right after an update |
+
+Number 7 is done to etcd's files, all others by `minus`. Rows 1 to 5 and 7 were tried in the spike and can be broken
+this way. The results are kept out of this document on purpose, so you can predict first. Rows 6, 8 and 9 are untried. If
+one turns out to be impossible for a small proxy, it is dropped and the table says so.
+
+**Left out on purpose:** time limits, because etcd only promises to *choose* a limit and tell you, and its checker
+has no rule for a key that runs out normally (spike). Changing several keys as one unit, because Kubernetes writes one object at a time.
+
+Promises 1 to 4 are about **watches**, the stream of changes. Kubernetes answers many reads from a copy that watches keep
+up to date, so I expect mistakes to last longest there.
+
+**What we record for each row:** what `get`, `list` and a watch say; what a tiny controller would do, which is a program
+that prints its own copy of the data; whether it heals, and when, over 20 minutes and after an API server restart; and who
+noticed: the API server's log, its metrics, or a default alert whose rule reads such a metric. Every five minutes the API
+server has old history cleaned up, and some effects only show after that. So 20 minutes covers at least two clean-ups, and
+every time we publish says which interval was used.
+
+## How a run works
+
+Every row is run in two ways, with the same flag:
+
+```
+A. Is the promise really broken?     etcd's own test client -> minus -> etcd       judged by etcd's checker
+B. What does Kubernetes do then?     kubectl, a small watcher -> kube-apiserver -> minus -> etcd
+                                                                                   judged by three questions
+```
+
+`minus` is a plain Go program that passes every message on unchanged unless its one flag matches. It logs what it
+received, what it sent on, and each time the flag did something. Everything runs directly on a laptop: no cluster and no
+container until milestone 3. kube-apiserver and etcd are the real, unmodified programs.
+
+**The three questions about Kubernetes**, asked about the objects our small test workload uses:
+1. Does every answer include all writes that were confirmed before it was asked for?
+2. Once the workload has been quiet for 30 seconds, do `get`, `list` and a watch opened before the break agree on which objects exist, and in which version?
+3. Did that watch see each object's changes in order, and each one once?
+
+They answer yes or no. They do not say which promise was broken; that is what run A is for. All three must be yes on every
+clean run and every legal twin. A break only counts if the log shows that the flag did its work. Row 8 may need a question of its own.
+
+## Milestones
+
+Weeks assume 20 to 30 hours a week on this project alone, and are a guess.
+
+| | You can see | Done when | About |
+|---|---|---|---|
+| **0. Baseline** (setup, now) | `make baseline`: a real API server on a real etcd through a proxy that changes nothing, and the list of requests Kubernetes makes | The kinds of requests match the committed list. etcd's checker passes. The model in [specs/](../specs/README.md) passes and catches its three planted breaks | now |
+| **1. One promise, end to end** | Row 1, with its twin and a 20 minute timeline | Run A: etcd's checker names the broken promise, and passes the twin. Run B: at least one of the three questions is answered no, and all are yes for the twin. Three runs agree | week 1 |
+| **2. All nine, one API server** | The first public table | Every row has three agreeing runs in which the flag did its work, and a twin, or says why not | weeks 2 to 3 |
+| **3. A whole cluster** | Rows 1, 4, 5 and 7 again, with real controllers and nodes: does a deleted Pod keep running, does a rollout stall? | Each effect is seen in the cluster's own objects, not only in our log | weeks 4 to 5 |
+| **4. Other stores** | The verdict on kine with SQLite and Postgres | The lost create of kine #861 on Postgres is caught in v0.17.7 and not in v0.17.8, using the forced timing from kine's own test. "Could not reproduce" is an allowed answer for anything that depends on luck | weeks 6 to 7 |
+| **5. Write-up** | One post, and an alert rule for the self-check metric offered upstream | Every number links to a run | week 8 |
+
+## How we know it is right
+
+This is the project where checking tools fit best. There are three layers. You meet them in this order.
+
+1. **A model of the promise.** [specs/watch.qnt](../specs/watch.qnt) describes a watch in under 100 lines. The checker tries every order of events within a small size, about 150,000 situations. It passes as written and fails for each of three planted breaks, with the shortest story that goes wrong. One is row 1. The other two are two ways a store can get row 4 wrong. Rows 2 and 3 are not in the model.
+2. **An independent judge of the store.** etcd's own checker reads what its test client saw, together with etcd's log on disk, and says which promise was broken. In the spike it passed the clean run and the legal twin we gave it, and caught rows 1 to 5 and 7. It was never given Kubernetes traffic, and we do not plan to: that is why each row has a run A and a run B.
+3. **Our own judge of Kubernetes:** the three questions above. A test feeds it hand-written answers that are wrong in each way, and it must catch every one.
+
+The model and the runs must also agree with each other. If the model says the client's copy goes wrong and the real
+cluster is fine, or the reverse, we have misunderstood something. That is the most valuable result we can get, and it is reported.
+
+**What this does not show:** the model is about the design and covers tiny cases. The checker only judges runs we made.
+Neither proves that etcd or Kubernetes is correct, and we never write that they do.
+
+## Your part and Claude's part
+
+| You | Claude |
+|---|---|
+| Before each row, write what you expect: what people see, whether it heals, who notices | Builds `minus`, the runs and the tables |
+| Read each promise and its twin. Is the twin really legal? | Shows the etcd document or source line behind each promise |
+| Read the model line by line, remove one condition yourself, predict, run it | Writes the model and explains any line you ask about |
+| Explain each surprise in [the notebook](NOTEBOOK.md) in your own words | Shows the request log and the API server code behind it |
+| Find the planted mistake, once per milestone | Has a separate session hide it, and reveals it after your answer |
+
+**What you will learn:** how the API server really uses etcd, what a watch is and why Kubernetes depends on it,
+optimistic locking, compaction, how to say exactly what a system promises, and how to check it.
+
+## Not doing
+
+- **Our own etcd replacement.** An earlier plan had one. A throwaway version ran a real API server on the first attempt with 462 lines (spike), and several already exist. It would add weeks and teach less than the breaks do.
+- **Our own checker for etcd.** Theirs works.
+- Raft, clusters of several etcd servers, performance, network faults, or proving code correct.
+
+## Risks and when to stop
+
+| Risk | What we do |
+|---|---|
+| Somebody publishes this table first | Check again before milestone 2. If so, go straight to kine |
+| Results depend on timing | Three runs per row, and a legal twin. Rows that disagree are marked, not averaged |
+| The proxy itself causes the effect | The clean run goes through the same proxy and must pass |
+| etcd's checker needs etcd's own log, which kine does not have | Five of its watch checks work without the log, from a small copy of its code, and so do our three questions. Rebuild the log from `minus` only if that takes under a week |
+| Fewer than 4 of the 9 rows show anything a user would notice | Stop after milestone 2 and publish the short table |
+
+## Decisions for you
+
+1. **Is it right to drop our own store?** I recommend it. Say no if having written one matters to you.
+2. **When does this go public?** I suggest at milestone 2, with the first table.
+3. **Is kine the right second store?** It is what k3s uses. Its rules for AI help are strict: say so in the pull request, no AI co-author line in commits, keep reports short, and **you** must answer reviewers yourself, without AI. So anything we send there needs your time.
+
+## Evidence
+
+The raw files are in [evidence/](evidence/README.md). Some show results you may want to predict first.
+
+Measured on 2026-12-23 on an M1 Pro: Kubernetes API server 1.37.0 and etcd 3.7.0, unmodified, running directly on the Mac.
+In a run of 114 seconds the API server used seven kinds of requests: Range, RangeStream, Txn, Watch, LeaseGrant,
+Compact and Status. The self-check is the `DetectCacheInconsistency` feature, on by default since 1.34; it runs
+every 5 to 7.5 minutes ([source](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/consistency/checker.go)).
+Its design says that after a mismatch most requests are still served from the same memory. The deleted
+object timeline is one run of 26 minutes beside one clean run, which had three passing self-checks. Each break in rows 1 to 5
+and 7 was run twice. The metric is `apiserver_storage_consistency_checks_total`; the rule
+bundle searched was `kube-prometheus-stack` 96.9.4.

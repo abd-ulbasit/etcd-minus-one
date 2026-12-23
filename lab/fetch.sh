@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Download a pinned tool into .lab/ and check its sha256. Usage: lab/fetch.sh envtest|shellcheck
+set -euo pipefail
+# shellcheck source=lab/env.sh
+source "$(dirname "$0")/env.sh"
+
+case "${1:-}" in
+  envtest) # kube-apiserver, etcd and kubectl, built by the controller-tools project
+    dest=$BIN strip=2 # the archive holds controller-tools/envtest/
+    url=https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v$K8S_VERSION/envtest-v$K8S_VERSION-$PLATFORM.tar.gz
+    case $PLATFORM in
+      darwin-arm64) want=23cb186d265b8c7d6cd9934f03731b4981e2c06f0fbaccc6d4803958d030fba0 ;;
+      linux-amd64) want=f03faedfc68d2a78cee5cb02618bb44e7f67044f4c5fc957f72d3307fda61a9c ;;
+      linux-arm64) want=ff2a0cdcadd0a6b3181faa4758e28fc63b774d2e40f29f62645dd7fa0b881a2c ;;
+    esac
+    ;;
+  shellcheck)
+    dest=$(dirname "$SHELLCHECK") strip=1
+    case $PLATFORM in
+      darwin-arm64) arch=darwin.aarch64 want=c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307 ;;
+      linux-amd64) arch=linux.x86_64 want=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e ;;
+      linux-arm64) arch=linux.aarch64 want=67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed ;;
+    esac
+    url=https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.$arch.tar.gz
+    ;;
+  *) echo "usage: lab/fetch.sh envtest|shellcheck" >&2; exit 2 ;;
+esac
+
+[ -d "$dest" ] && exit 0
+mkdir -p "$LAB"
+tmp=$(mktemp -d "$LAB/fetch.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+echo "fetching $url"
+curl -fsSL --retry 3 -o "$tmp/archive" "$url"
+if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/archive"); else got=$(shasum -a 256 "$tmp/archive"); fi
+got=${got%% *}
+[ "$got" = "$want" ] || { echo "sha256 mismatch for $url: got $got, want $want" >&2; exit 1; }
+mkdir "$tmp/out"
+tar -xf "$tmp/archive" -C "$tmp/out" --strip-components="$strip"
+# Moving into place last means a half download is never used.
+mv "$tmp/out" "$dest"
