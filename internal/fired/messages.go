@@ -63,9 +63,10 @@ func (x index) checkMessage(m record.Message) error {
 	return checkUntouched(m)
 }
 
-// checkTimes holds a message against the open and close lines of its stream. Every stream
-// closes in the end, so a close excuses an unsent message only if it came before the message
-// had to leave: at once, or a delay that is always below blockTimeout.
+// checkTimes holds a message against the open and close lines of its stream, and against
+// blockTimeout. A message has to leave at once, or after a delay that is always below it. So one
+// sent later than that was delayed, marked or not. And as every stream closes in the end, a
+// close excuses an unsent message only if it came sooner than that.
 func (x index) checkTimes(m record.Message) error {
 	end, closed := x.closes[m.Stream]
 	if m.TIn < x.opens[m.Stream].T || (closed && max(m.TIn, m.TOut) > end.T) {
@@ -74,6 +75,11 @@ func (x index) checkTimes(m record.Message) error {
 	}
 	if m.TOut == 0 && !hidAll(m) && (!closed || end.T-m.TIn >= blockTimeout.Microseconds()) {
 		return fmt.Errorf("rule: a message not sent was hidden, or its stream closed before it was due")
+	}
+	// A message that was never sent has t_out 0, so its wait is below 0.
+	if m.TOut-m.TIn >= blockTimeout.Microseconds() {
+		return fmt.Errorf("rule: a message is sent less than %v after it arrived: t_in %d, t_out %d",
+			blockTimeout, m.TIn, m.TOut)
 	}
 	return nil
 }

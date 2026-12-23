@@ -106,12 +106,12 @@ func checkTwin(x index, seen sightings, late int64) error {
 
 func checkDelays(x index, seen sightings, late int64) error {
 	first, limit := seen.messages[0], blockTimeout.Microseconds()
-	wait := first.TOut - first.TIn
-	// A message that was never sent has t_out 0, so its wait is below 0.
-	if first.Did != record.DidHeld || wait < late || wait >= limit {
-		return fmt.Errorf("rule: the first watch that saw the target got it, held, between %d and %d us "+
+	// A message that was never sent has t_out 0, so its wait is below 0. checkTimes has
+	// refused one that was sent too late.
+	if first.Did != record.DidHeld || first.TOut-first.TIn < late {
+		return fmt.Errorf("rule: the first watch that saw the target got it, held, %d us or more "+
 			"after first sight: stream %d has did %q and t_out %d, first seen %d",
-			late, limit, first.Stream, first.Did, first.TOut, first.TIn)
+			late, first.Stream, first.Did, first.TOut, first.TIn)
 	}
 	for _, m := range seen.messages {
 		if !seen.delivered(m) {

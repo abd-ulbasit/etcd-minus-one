@@ -95,7 +95,6 @@ func TestTwinRules(t *testing.T) {
 		{"something hidden", Twin, replace(1, 2, hidden(answer(1, 2, 2, 4, ghostPut))), "nothing is hidden"},
 		{"not marked", Twin, change(1, 3, func(m *record.Message) { m.Did = "" }), first},
 		{"too early", Twin, both(sent(1, 3, 6.999), sent(2, 2, 7.001)), first},
-		{"at 3 seconds", Twin, both(sent(1, 3, 8), sent(1, 4, 8)), first},
 		{"never sent", Twin, both(add(closedAt(1, 6)), change(1, 3, unsent), change(1, 4, unsent)), first},
 		{"another watch got it early", Twin, sent(2, 2, 6.5), "no watch got it earlier"},
 		{"another watch waited too long", Twin, sent(2, 2, 8), "on time"},

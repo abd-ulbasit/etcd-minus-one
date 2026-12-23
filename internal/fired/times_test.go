@@ -59,6 +59,8 @@ func TestTwinUnsentChange(t *testing.T) {
 	refuses(t, []broken{
 		{"closed when it was due", Twin, both(change(2, 2, unsent), add(closedAt(2, 7))), onTime},
 		{"closed after it was due", Twin, both(change(2, 2, unsent), add(closedAt(2, 8))), onTime},
+		{"unmarked, closed after it was due", Twin, both(change(2, 2, unsent),
+			change(2, 2, func(m *record.Message) { m.Did = "" }), add(closedAt(2, 8))), onTime},
 		{"held after the delay, never sent", Twin, both(change(3, 1, held), add(closedAt(3, 101))), onTime},
 		{"early after one that closed", Twin, both(change(2, 2, unsent), add(closedAt(2, 6.5),
 			open(4, methodWatch), sentAt(answer(4, 1, 6.5, 5, ghostDelete), 6.6))), "no watch got it earlier"},
@@ -100,4 +102,44 @@ func TestMessagesLieInTheTimeOfTheirStream(t *testing.T) {
 		{"leaves after the close", Clean, add(closedAt(1, 5)), rule},
 		{"arrives after the close", Clean, add(unsentAnswer(2, 2, 5), closedAt(2, 4)), rule},
 	})
+}
+
+// A message minus kept for 3 seconds or more was delayed, whether or not the flag says so.
+func TestASentMessageMayNotBeLateEither(t *testing.T) {
+	rule := "sent less than 3s after it arrived"
+	asHeld := change(3, 1, func(m *record.Message) { m.Did = record.DidHeld })
+	refuses(t, []broken{
+		{"the delete, after exactly 3 seconds", Clean, sent(1, 3, 8), rule},
+		{"a later update", Break, sent(1, 4, 1300), rule},
+		{"a watch that came back", Twin, sent(3, 1, 150), rule},
+		{"held after the delay, sent late", Twin, both(sent(3, 1, 150), asHeld), rule},
+		{"the first watch", Twin, both(sent(1, 3, 8), sent(1, 4, 8)), rule},
+	})
+	l := goodClean()
+	sent(1, 3, 7.999)(&l)
+	if _, err := Check(l, wants[Clean]); err != nil {
+		t.Errorf("sent just before 3 seconds: %v", err)
+	}
+}
+
+// Each of these is exactly on an edge of a time rule, and is still a good run.
+func TestEdgesOfTheTimeRules(t *testing.T) {
+	// Stream 2 first sees the change at second 7, exactly when it is due, so not during the delay.
+	whenDue := change(2, 2, func(m *record.Message) { m.TIn, m.Did = at(7), "" })
+	for name, c := range map[string]struct {
+		variant Variant
+		edit    edit
+	}{
+		"arrives as the stream opens": {Clean, openedAt(1, 1)},
+		"leaves as the stream closes": {Clean, both(sent(1, 3, 5.5), add(closedAt(1, 5.5)))},
+		"first seen when due, unsent": {Twin, both(whenDue, change(2, 2, unsent), add(closedAt(2, 8)))},
+		// 3 seconds after first sight, but only 1 after this watch saw it.
+		"first seen when due, sent later": {Twin, both(whenDue, sent(2, 2, 8))},
+	} {
+		l := good[c.variant]()
+		c.edit(&l)
+		if _, err := Check(l, wants[c.variant]); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
