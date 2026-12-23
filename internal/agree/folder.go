@@ -6,7 +6,7 @@ package agree
 //	b/metrics.jsonl  b/apiserver-1.log  b/apiserver-2.log
 //
 // Every file under a/ and b/ may be NAME.gz instead. The first line of each log of the API server
-// is "run ID", which the lab script writes before it starts the server.
+// is "run ID", which the lab script writes before it starts the server. No later line is one.
 
 import (
 	"bufio"
@@ -206,7 +206,7 @@ func openPlainOrZipped(path string) (io.ReadCloser, error) {
 const maxFirstLine = 256
 
 // readServerLog returns the run ID on the first line of a log of the API server. It reads the
-// rest too and throws it away, so that a cut off .gz is found.
+// rest too, to find the log of another run behind it, and a cut off .gz.
 func readServerLog(path string) (string, error) {
 	log, err := openPlainOrZipped(path)
 	if err != nil {
@@ -222,10 +222,38 @@ func readServerLog(path string) (string, error) {
 	case err != nil && err != io.EOF && !errors.Is(err, bufio.ErrBufferFull):
 		return "", err
 	}
-	id, found := strings.CutPrefix(strings.TrimSuffix(string(line), "\n"), "run ")
-	if !found || id == "" || errors.Is(err, bufio.ErrBufferFull) {
+	// Without its end the line may be too long, or the writing stopped in the middle of the ID.
+	text, whole := strings.CutSuffix(string(line), "\n")
+	id, found := strings.CutPrefix(text, "run ")
+	if !whole || !found || id == "" {
 		return "", fmt.Errorf("the first line is not \"run ID\" of at most %d bytes", maxFirstLine)
 	}
-	_, err = io.Copy(io.Discard, input)
-	return id, err
+	return id, refuseLaterRunLine(input)
+}
+
+// refuseLaterRunLine reads a log from its second line to its end. A line "run WORD" there is
+// the start of another log, so the file would count the signals of two runs for one.
+func refuseLaterRunLine(input *bufio.Reader) error {
+	number, atStart := 2, true
+	for {
+		piece, err := input.ReadSlice('\n')
+		full := errors.Is(err, bufio.ErrBufferFull)
+		if err != nil && err != io.EOF && !full {
+			return err
+		}
+		// A line that does not fit is too long to be an ID line, and so is each piece of it.
+		if atStart && !full {
+			text := strings.TrimSuffix(string(piece), "\n")
+			if word, found := strings.CutPrefix(text, "run "); found && len(strings.Fields(word)) == 1 {
+				return fmt.Errorf("line %d is %q, and only the first line may be a \"run ID\" line", number, text)
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		atStart = !full
+		if atStart {
+			number++
+		}
+	}
 }

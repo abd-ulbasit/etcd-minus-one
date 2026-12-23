@@ -72,9 +72,12 @@ func FuzzDamagedFolder(f *testing.F) {
 	})
 }
 
-// A log of the API server is accepted only when it begins with "run ", an ID and the end of a line.
+// A log of the API server is accepted only when its first line, with its end, is "run " and the ID,
+// and no later line is "run " and one word.
 func FuzzFirstLine(f *testing.F) {
-	for _, seed := range []string{"run id1\nI1223 ...\n", "run id1", "run \n", "run\n", "text\nrun id1\n",
+	for _, seed := range []string{"run id1\nI1223 ...\n", "run id1", "run id1\r\n", "run \n", "run\n",
+		"text\nrun id1\n", "run id1\nrun id0\n", "run id1\ntext\nrun id0", "run id1\nrun the thing\n",
+		"run id1\n" + strings.Repeat("x", maxFirstLine) + "run id0\n",
 		"run " + strings.Repeat("1", maxFirstLine) + "\n", ``} {
 		f.Add(seed)
 	}
@@ -85,9 +88,14 @@ func FuzzFirstLine(f *testing.F) {
 		if err != nil {
 			return
 		}
-		first, _, _ := strings.Cut(text, "\n")
-		if id == "" || first != "run "+id || len(first) > maxFirstLine {
+		first, rest, ended := strings.Cut(text, "\n")
+		if id == "" || !ended || first != "run "+id || len(first) >= maxFirstLine {
 			t.Errorf("accepted %q with ID %q", text, id)
+		}
+		for _, line := range strings.Split(rest, "\n") {
+			if strings.HasPrefix(line, "run ") && len(strings.Fields(line)) == 2 && len(line) < maxFirstLine {
+				t.Errorf("accepted %q with the line %q", text, line)
+			}
 		}
 	})
 }

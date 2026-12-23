@@ -46,6 +46,10 @@ func TestLogWithoutItsRunID(t *testing.T) {
 		"too long":            {"run " + strings.Repeat("1", maxFirstLine) + "\n", missing},
 		"another ID":          {"run other\n", `has "other"`},
 		"more after the ID":   {"run id1 \n", `has "id1 "`},
+		"the start of the ID": {"run id\n", `has "id"`},
+		"a carriage return":   {"run id1\r\n", `has "id1\r"`},
+		"twice":               {"run id1\nrun id1\n", `line 2 is "run id1"`},
+		"twice, another ID":   {"run id1\nrun other\n", `line 2 is "run other"`},
 	}
 	for name, c := range cases {
 		for n := 1; n <= 2; n++ {
@@ -59,5 +63,52 @@ func TestLogWithoutItsRunID(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The script writes the line with its end. Without one, the writing may have stopped in the ID.
+func TestLogThatEndsInItsFirstLine(t *testing.T) {
+	dir := good(fired.Break, "id1").write(t)
+	check(t, os.WriteFile(filepath.Join(dir, "b", "apiserver-1.log"), []byte("run id1"), 0o600))
+	refused(t, dir, `b/apiserver-1.log: the first line is not "run ID"`)
+}
+
+// The log of another run after the right one: its lines would count for this run.
+func TestLogWithASecondLogAppended(t *testing.T) {
+	long := strings.Repeat("x", 3*maxFirstLine) + "\n"
+	for name, c := range map[string]struct {
+		appended string
+		zipped   bool
+		want     string
+	}{
+		"plain":            {"run id0\n" + klogAt(1, "other"), false, `line 5 is "run id0"`},
+		"zipped":           {"run id0\n" + klogAt(1, "other"), true, `line 5 is "run id0"`},
+		"after long lines": {long + long + "run id0\n", false, `line 7 is "run id0"`},
+		"no line end":      {"run id0", false, `line 5 is "run id0"`},
+		"carriage return":  {"run id0\r\n", false, `line 5 is "run id0\r"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := good(fired.Break, "id1")
+			f.log1 += c.appended
+			dir := f.write(t)
+			if c.zipped {
+				zip(t, filepath.Join(dir, "b", "apiserver-1.log"))
+			}
+			run := refused(t, dir, "b/apiserver-1.log: "+c.want)
+			if len(run.Refusals) != 1 {
+				t.Errorf("want one reason, got %q", run.Refusals)
+			}
+		})
+	}
+}
+
+// Only a line of the shape "run WORD" is the line of another run. A long line is held in pieces,
+// and a piece in its middle is not a line.
+func TestLogWithOtherLinesLikeTheRunID(t *testing.T) {
+	f := good(fired.Break, "id1")
+	f.log1 += "run the thing\n run id0\nrun \nrunning\n" +
+		strings.Repeat("x", maxFirstLine) + "run id0\n" + "run " + strings.Repeat("1", maxFirstLine) + "\n"
+	if got := Judge(f.write(t)).Refusals; len(got) > 0 {
+		t.Errorf("refused: %q", got)
 	}
 }
