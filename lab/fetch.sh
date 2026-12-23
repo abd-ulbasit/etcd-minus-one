@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download a pinned tool into .lab/ and check its sha256. Usage: lab/fetch.sh envtest|shellcheck
+# Download a pinned tool into .lab/ and check its sha256. Usage: lab/fetch.sh envtest|shellcheck|rules
 set -euo pipefail
 # shellcheck source=lab/env.sh
 source "$(dirname "$0")/env.sh"
@@ -23,7 +23,13 @@ case "${1:-}" in
     esac
     url=https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.$arch.tar.gz
     ;;
-  *) echo "usage: lab/fetch.sh envtest|shellcheck" >&2; exit 2 ;;
+  rules) # the chart with the usual default alert rules; we only read its files as text
+    chart=kube-prometheus-stack-96.9.4
+    dest=$LAB/$chart strip=1 # the archive holds kube-prometheus-stack/
+    url=https://github.com/prometheus-community/helm-charts/releases/download/$chart/$chart.tgz
+    want=720eb76111998920ce0218228eef3073bc01e365a92d5adc4f78aac31477e86a # the same on every platform
+    ;;
+  *) echo "usage: lab/fetch.sh envtest|shellcheck|rules" >&2; exit 2 ;;
 esac
 
 [ -d "$dest" ] && exit 0
