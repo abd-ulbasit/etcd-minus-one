@@ -26,6 +26,10 @@ shellcheck: ## check the shell scripts
 check-text: ## look for em dashes, home paths, emails and tokens
 	scripts/check-text.sh
 
+mutants: ## change the judge one line at a time, then fuzz; slow, CI runs it in parts (PART="part 1 2")
+	scripts/mutants-test.sh
+	scripts/mutants.sh $(PART)
+
 baseline: ## real API server and etcd: compare the request list, run etcd's checker
 	lab/baseline.sh
 
@@ -38,4 +42,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help check fmt vet test coverage-test shellcheck check-text baseline contract specs clean
+.PHONY: help check fmt vet test coverage-test shellcheck check-text mutants baseline contract specs clean
