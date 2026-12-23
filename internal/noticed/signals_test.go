@@ -306,3 +306,46 @@ func TestLogFromTheYearBeforeTheDelete(t *testing.T) {
 		t.Fatalf("got %v, %v", set, err)
 	}
 }
+
+// A gauge, or a line after the restart, does not end the reading of the file.
+func TestCountersBehindAGauge(t *testing.T) {
+	set := find(t, metrics(sample(-20, "a", "1"), sample(10, "b_total", "1")), "")
+	if !set[Signal{Kind: Metric, Name: "b_total"}] {
+		t.Fatalf("got %v", set)
+	}
+}
+
+func TestTimesThatGoBackBehindTheRestart(t *testing.T) {
+	m := metrics()
+	m.Lines = append(m.Lines, sample(1201, "a_total", "1"), sample(10, "a_total", "1"))
+	_, err := Signals(observation(), m, strings.NewReader(before+after))
+	if err == nil || !strings.Contains(err.Error(), "times go back") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestLogThatStartsAsTheDeleteDoes(t *testing.T) {
+	log := header("I", 0, "1") + "a.go:1] first\n" + after
+	if _, err := Signals(observation(), metrics(), strings.NewReader(log)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// klog writes no year. The 29th of February is in one of the three tried years only, and at the
+// same distance from two of them the earlier one is taken.
+func TestYearOfALogLine(t *testing.T) {
+	day := func(year int, month time.Month, d, hour int) int64 {
+		return time.Date(year, month, d, hour, 0, 0, 0, time.UTC).UnixMicro()
+	}
+	for _, c := range []struct {
+		stamp      string
+		near, want int64
+	}{
+		{"0229 00:00:00.000000", day(2028, time.March, 1, 0), day(2028, time.February, 29, 0)},
+		{"0701 00:00:00.000000", day(2025, time.December, 30, 12), day(2025, time.July, 1, 0)},
+	} {
+		if got, err := logTime(c.stamp, c.near); err != nil || got != c.want {
+			t.Errorf("%s: got %v, %v", c.stamp, time.UnixMicro(got).UTC(), err)
+		}
+	}
+}

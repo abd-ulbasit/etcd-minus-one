@@ -149,11 +149,21 @@ survivors() {
       echo "$status $type at $file:$line:$column (run by this script)" >&2
       [ "$status" != 'not viable' ] || continue
     fi
-    text=$(sed -n "${line}p" "$tmp/tree/internal/$name/$file" | sed 's/^[[:space:]]*//')
+    text=$(code_at "$tmp/tree/internal/$name/$file" "$line")
     [ -n "$text" ] || die "$name: the report names line $line of $file, which is empty or missing"
-    printf 'internal/%s/%s\t%s\t%s\t%s\t%s\n' "$name" "$file" "$type" "$status" "$column" "$text"
+    printf 'internal/%s/%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$file" "$type" "$status" "$column" "$text" "$line"
   done <"$tmp/$name.all" >"$tmp/$name.results"
-  grep -v $'\tkilled\t' "$tmp/$name.results" | LC_ALL=C sort || true
+  grep -v $'\tkilled\t' "$tmp/$name.results" | cut -f1-5 | LC_ALL=C sort || true
+}
+
+# code_at FILE LINE: how the allowed list names a line. Its number would change with every line added
+# above it, so its text does. A bare "continue" or "break" says nothing, so it takes the line above.
+code_at() {
+  awk -v want="$2" '
+    { sub(/^[ \t]+/, "") }
+    NR == want { print ($0 == "continue" || $0 == "break" ? above " " : "") $0; exit }
+    { above = $0 }
+  ' "$1"
 }
 
 # compare NAME: the survivors and the allowed lines of the package must be the same, one for one.
@@ -175,6 +185,10 @@ compare() {
     say "the change, add the line to scripts/mutants-allowed.txt with a reason a reader can check"
     say "(fields: file, mutator, kind, column, text of the line, reason):"
     sed 's/$/\t<reason>/' "$tmp/$name.new" >&2
+    say "$name: where each of them is now:"
+    awk -F'\t' 'NR == FNR { new[$0] = 1; next }
+      ($1 FS $2 FS $3 FS $4 FS $5) in new { print "  " $1 ":" $6 ":" $4 " " $2 " " $3 }
+    ' "$tmp/$name.new" "$tmp/$name.results" >&2
     ok=1
   fi
   if [ -s "$tmp/$name.stale" ]; then

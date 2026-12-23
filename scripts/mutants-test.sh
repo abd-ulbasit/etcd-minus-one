@@ -79,6 +79,14 @@ allow "$equivalent" && tests '1 1 1'
 expect fail 'CONDITIONALS_NEGATION.*lived'
 tests
 
+# A bare continue is named with the line above it, or it could be any other one.
+printf 'package p\n\nfunc Max(a, b int) int {\n\tfor range 1 {\n\t\tif a < b {\n\t\t\tcontinue\n\t\t}\n\t\treturn a\n\t}\n\treturn b\n}\n' \
+  >"$dir/internal/p/p.go"
+tests '1 2 2' '2 1 2' && allow
+expect fail $'INVERT_LOOPCTRL\tlived\t4\tif a < b \{ continue'
+expect fail 'internal/p/p.go:6:4 INVERT_LOOPCTRL lived'
+source_file && tests '1 2 2' '2 1 2'
+
 # Nothing that was not run may look like nothing that survived.
 echo 'package p' >"$dir/internal/p/p_test.go"
 expect fail 'no mutant was killed'

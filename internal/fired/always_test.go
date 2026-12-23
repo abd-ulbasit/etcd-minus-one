@@ -52,7 +52,7 @@ func TestStreamsAndPositions(t *testing.T) {
 		{"opened twice", Clean, add(open(1, methodWatch)), "opened once"},
 		{"closed twice", Clean, add(closedAt(1, 500), closedAt(1, 500)), "closed once"},
 		{"first message missing", Clean, change(2, 1, func(m *record.Message) { m.Pos = 2 }), "no gap in pos"},
-		{"gap", Clean, change(1, 3, func(m *record.Message) { m.Pos = 4 }), "no gap in pos"},
+		{"gap", Clean, change(1, 3, func(m *record.Message) { m.Pos = 4 }), "no gap in pos: want pos 3"},
 		{"same pos twice", Clean, add(answer(1, 3, 6, 5)), "no gap in pos"},
 		{"a request is missing", Clean, add(plain(2, record.DirRequest, 3, 6)), "no gap in pos"},
 		{"arrives before the one ahead", Clean, change(1, 3, func(m *record.Message) { m.TIn = at(1.5) }), "times never go back"},
@@ -103,5 +103,13 @@ func TestNothingAlteredThatTheFlagDidNotClaim(t *testing.T) {
 		{"hid all and sent the rest", Break, change(1, 3, func(m *record.Message) { m.TOut, m.HashOut = at(5)+10, "cc" }), "empty response"},
 		{"hid part, bytes unchanged", Break, change(2, 2, func(m *record.Message) { m.HashOut = m.HashIn }), "hid changes the bytes"},
 		{"hid part, never sent", Break, change(2, 2, unsent), "hidden, or its stream closed"},
+	})
+}
+
+// A message that was not sent, because all of it was hidden, has others behind it on its
+// stream. Those must be looked at too.
+func TestTheHiddenRevisionBehindAnEmptiedMessage(t *testing.T) {
+	refuses(t, []broken{
+		{"sent after all", Break, add(answer(1, 5, 6, 6, ghostDelete)), "in nobody's events_out"},
 	})
 }

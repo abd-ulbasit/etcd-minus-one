@@ -128,3 +128,8 @@ func TestTheReasonCountsFromOne(t *testing.T) {
 		t.Error(reason)
 	}
 }
+
+// A round may begin in the microsecond the round before it ended.
+func TestRoundsBackToBack(t *testing.T) {
+	check(t, []row{{"round 9 right behind round 8", shifted(9, endOfRound(8)-at(9)), allYes}})
+}
