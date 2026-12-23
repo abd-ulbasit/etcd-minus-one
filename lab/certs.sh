@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Make throwaway certificates and a kubeconfig for one run, under .lab/run/pki.
+# Make throwaway certificates and a kubeconfig for one run, in the pki folder of the run.
 set -euo pipefail
 # shellcheck source=lab/env.sh
 source "$(dirname "$0")/env.sh"
