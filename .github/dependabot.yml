@@ -3,9 +3,13 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
+  # Only etcd itself. The other direct dependencies are the ones etcd's own tests use, and they stay at the
+  # versions that etcd release asks for, so that the judge is etcd's checker as etcd runs it.
   - package-ecosystem: gomod
     directory: /
     schedule: {interval: weekly}
+    allow:
+      - dependency-name: "go.etcd.io/etcd/*"
   - package-ecosystem: npm
     directory: /specs
     schedule: {interval: weekly}

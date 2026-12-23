@@ -47,7 +47,6 @@ who wants to know what Kubernetes really relies on.
 | [KEP-2340](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache), [KEP-4988](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/4988-snapshottable-api-server-cache) | Explain one of these failures, and add the self-check seen above | Measure both |
 | [Sieve](https://github.com/sieve-project/sieve) | Shows controllers stale or missing data to find controller bugs | Break the store, not the controller's view |
 | [Holt](https://arxiv.org/abs/2612.15270) (2026) | Proves properties of etcd's own code | We make no claim about etcd's code |
-
 | [f8n](https://github.com/melgenek/f8n), [t4](https://github.com/t4db/t4), [kube-foundationdb](https://github.com/railgrid/kube-foundationdb) | Other stores for Kubernetes that run etcd's robustness tests on themselves | They test the store, not what Kubernetes does when it fails. We do this for kine |
 
 Our searches found no published table of promise against cluster symptom. That is all we may say about being new.
