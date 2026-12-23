@@ -73,13 +73,17 @@ func (r *run) checkWatches() error {
 }
 
 // checkCauses refuses a change that a watch showed before its write had begun. All times are from
-// one clock, so such a recording is wrong. Only watch 1 can: watch 2 opens after the last write.
+// one clock. A version did not exist before its write, so for a create or update the recording is
+// wrong. A delete has no version: an early one may also be a delete nobody asked for. We cannot
+// tell which, so it is not judged either. Only watch 1 is looked at: watch 2 opens after the last
+// write.
 func (r *run) checkCauses() error {
 	for _, e := range r.watches[1] {
 		// The writes are in time order, so the first that could have caused it began first.
 		i := slices.IndexFunc(r.writes, func(w record.Write) bool { return causedBy(e, w) })
 		if i >= 0 && e.T < r.writes[i].Start {
-			return fmt.Errorf("times go back: the watch shows %s %s at %d, before that write began", e.Type, e.Name, e.T)
+			return fmt.Errorf("the watch shows %s %s at %d, before that write began: "+
+				"a wrong clock, or for a delete a change nobody asked for", e.Type, e.Name, e.T)
 		}
 	}
 	return nil

@@ -175,6 +175,29 @@ func TestAgreement(t *testing.T) {
 	})
 }
 
+// createdAgain makes ghost once more after the update, and the watch shows it with this event.
+func createdAgain(seen record.Watch) edit {
+	later := func(how, name string) func(record.Answer) bool {
+		return func(a record.Answer) bool { return a.Start >= at(43.6) && a.How == how && a.Name == name }
+	}
+	again := state{keep: "13", ghost: "15"}
+	return edits(insert(writeAt(42.5), write(record.OpCreate, "ghost", "15", 43.4, 43.6)),
+		insert(eventAt(42.9), seen),
+		change(later(record.HowGet, "ghost"), func(a *record.Answer) { a.Objects = get("ghost", "15") }),
+		change(later(record.HowList, ""), func(a *record.Answer) { a.Objects = again.list() }),
+		change(eventAt(223), func(w *record.Watch) { w.Objects = again.list() }))
+}
+
+// A create returns a version, so both its type and its version are compared.
+func TestOrderOfACreate(t *testing.T) {
+	seen := func(typ, version string) edit { return createdAgain(event(1, typ, "ghost", version, 43.5)) }
+	check(t, []row{
+		{"the create is seen", seen(record.TypeAdded, "15"), allYes},
+		{"wrong version of a create", seen(record.TypeAdded, "16"), verdicts{Yes, No, No}},
+		{"wrong type of a create", seen(record.TypeModified, "15"), verdicts{Yes, Yes, No}},
+	})
+}
+
 func TestOrder(t *testing.T) {
 	deleted, updated := eventAt(41.5), eventAt(42.9)
 	check(t, []row{

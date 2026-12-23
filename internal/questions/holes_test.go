@@ -92,6 +92,13 @@ func TestTimesGoBack(t *testing.T) {
 	refused(t, []hole{
 		{"a change seen before its write began", change(eventAt(41.5), func(w *record.Watch) { w.T = at(40.6) }),
 			`before that write began`},
+		{"an update seen before its write began", change(eventAt(42.9), func(w *record.Watch) { w.T = at(42.2) }),
+			`before that write began`},
+		{"a create seen before its write began",
+			createdAgain(event(1, record.TypeAdded, "ghost", "15", 43.35)), `before that write began`},
+		// A delete has no version, so this may also be a change that nobody asked for.
+		{"a delete seen early, and again in its turn",
+			insert(eventAt(7), event(1, record.TypeDeleted, "ghost", "12", 20)), `or for a delete a change nobody asked for`},
 		{"answers of one round overlap", change(in(60, record.HowGet, "ghost"), func(a *record.Answer) { a.Start = at(60.05) }),
 			`times go back in round`},
 		{"a write ends before it starts", change(writeAt(1), func(w *record.Write) { w.End = at(0.5) }), `ends before it starts`},
