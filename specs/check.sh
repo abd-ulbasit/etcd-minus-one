@@ -2,7 +2,7 @@
 # Check the model: the promise holds, every planted break is caught, and the interesting case is reachable.
 # Usage: specs/check.sh          all of it
 #        specs/check.sh NAME     one break, and print the shortest story that goes wrong
-# Needs: Java 21 or newer and Node 20 or newer. The first run downloads the checker (about 240 MB).
+# Needs: Java 21 or newer and Node 22 or newer. The first run downloads the checker (about 240 MB).
 set -euo pipefail
 cd "$(dirname "$0")"
 

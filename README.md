@@ -17,7 +17,7 @@ model checker into `~/.quint`, checked by sha256. `make clean` removes neither.
 ```bash
 make check      # formatting, vet, tests, shellcheck, text rules. No cluster.
 make baseline   # real kube-apiserver and etcd on localhost, through a proxy that changes nothing
-make specs      # check the model. Also needs Java 21 and Node 20, or newer.
+make specs      # check the model. Also needs Java 21 and Node 22, or newer.
 make help       # every target
 ```
 
