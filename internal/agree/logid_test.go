@@ -102,6 +102,20 @@ func TestLogWithASecondLogAppended(t *testing.T) {
 	}
 }
 
+// A real log is long, so the rest is read to its very end, however far that is.
+func TestLogWithASecondLogFarIntoTheFile(t *testing.T) {
+	const lines = 30000
+	klog := strings.Repeat(klogAt(1, "other"), lines)
+	if len(klog) < 1<<20 {
+		t.Fatalf("the log is only %d bytes", len(klog))
+	}
+	f := good(fired.Break, "id1")
+	// The line of the run ID comes before f.log1, and 1 makes the next line the appended one.
+	number := 1 + strings.Count(f.log1, "\n") + lines + 1
+	f.log1 += klog + "run id0\n"
+	refused(t, f.write(t), "b/apiserver-1.log: line "+strconv.Itoa(number)+` is "run id0"`)
+}
+
 // Only a line of the shape "run WORD" is the line of another run. A long line is held in pieces,
 // and a piece in its middle is not a line.
 func TestLogWithOtherLinesLikeTheRunID(t *testing.T) {

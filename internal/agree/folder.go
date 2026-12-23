@@ -206,7 +206,8 @@ func openPlainOrZipped(path string) (io.ReadCloser, error) {
 const maxFirstLine = 256
 
 // readServerLog returns the run ID on the first line of a log of the API server. It reads the
-// rest too, to find the log of another run behind it, and a cut off .gz.
+// rest too, to find a cut off .gz, and the log of another run behind this one. That other log is
+// found only when it starts on a line of its own: after a last line without its end it is not.
 func readServerLog(path string) (string, error) {
 	log, err := openPlainOrZipped(path)
 	if err != nil {
