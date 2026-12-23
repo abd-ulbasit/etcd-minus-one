@@ -8,7 +8,7 @@
 # from being trusted fails too: it must never look like "no survivors".
 set -euo pipefail
 
-packages=(breaks record storejudge follow fired noticed questions)
+packages=(breaks record storejudge follow fired noticed questions agree)
 fuzzed=(record breaks)
 
 gremlins_version=v0.6.0
