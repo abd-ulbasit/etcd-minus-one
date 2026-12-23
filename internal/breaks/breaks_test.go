@@ -108,8 +108,14 @@ func TestOnlyTheExactTypeAndKeyMatch(t *testing.T) {
 func TestOnlyTheFirstRevisionIsHidden(t *testing.T) {
 	s := newBreak(0).NewStream()
 	step(t, s, t0, encode(t, del(5), put("k", 6)), encode(t, put("k", 6)), t0, "hid")
+	// An hour on, so a pick that wears off would show.
 	later := encode(t, put(ghost, 7), del(8))
-	step(t, s, t0, later, later, t0, "")
+	step(t, s, t0.Add(time.Hour), later, later, t0.Add(time.Hour), "")
+
+	twin := newBreak(2 * time.Second).NewStream()
+	first := encode(t, del(5))
+	step(t, twin, t0, first, first, t0.Add(2*time.Second), "held")
+	step(t, twin, t0.Add(time.Hour), later, later, t0.Add(time.Hour), "")
 }
 
 func TestHiddenFromEveryStreamForGood(t *testing.T) {
