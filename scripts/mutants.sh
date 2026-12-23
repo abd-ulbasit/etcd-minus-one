@@ -14,6 +14,8 @@ fuzzed=(record breaks)
 gremlins_version=v0.6.0
 # The test run of a mutant may take this many times the test run of the unchanged package.
 timeout_coefficient=15
+# The same limit for the mutants this script runs itself. go test counts only the test, not the build.
+rerun_timeout=${MUTANTS_TIMEOUT:-60s}
 fuzz_time=30s
 # Without -fuzzminimizetime 1x, Go spends its time shrinking inputs and tries almost nothing. A run
 # under this many inputs did not really fuzz.
@@ -43,7 +45,7 @@ check_allowed() {
   awk -F'\t' '
     /^#/ || /^$/ { next }
     NF != 6 { print "line " NR ": want six fields with tabs between them"; bad = 1; next }
-    $3 != "lived" && $3 != "not covered" && $3 != "timed out" { print "line " NR ": kind " $3; bad = 1 }
+    $3 != "lived" && $3 != "timed out" { print "line " NR ": kind " $3; bad = 1 }
     $6 ~ /^[ ]*$/ || $6 == "<reason>" { print "line " NR ": no reason"; bad = 1 }
     END { exit bad }
   ' "$allowed" >&2 || die "bad $allowed"
@@ -75,6 +77,57 @@ run_gremlins() {
   [ -s "$tmp/$name.json" ] || die "$name: gremlins wrote no report"
 }
 
+# operators KIND: what gremlins puts in place of what, longest first.
+operators() {
+  case $1 in
+    ARITHMETIC_BASE) echo '+:- *:/ /:* %:* -:+' ;;
+    CONDITIONALS_BOUNDARY) echo '>=:> <=:< >:>= <:<=' ;;
+    CONDITIONALS_NEGATION) echo '==:!= !=:== >=:< <=:> >:<= <:>=' ;;
+    INCREMENT_DECREMENT) echo '++:-- --:++' ;;
+    INVERT_ASSIGNMENTS) echo '+=:-= -=:+= *=:/= /=:*=' ;;
+    INVERT_BITWISE) echo '&^:& <<:>> >>:<< &:| |:& ^:&' ;;
+    INVERT_BWASSIGN) echo '&^=:&= <<=:>>= >>=:<<= &=:|= |=:&= ^=:&=' ;;
+    INVERT_LOGICAL) echo '&&:|| ||:&&' ;;
+    INVERT_LOOPCTRL) echo 'break:continue continue:break' ;;
+    INVERT_NEGATIVES) echo '-:+' ;;
+    REMOVE_SELF_ASSIGNMENTS) echo '&^=:= <<=:= >>=:= +=:= -=:= *=:= /=:= %=:= &=:= |=:= ^=:=' ;;
+  esac
+}
+
+# mutate_line FILE LINE COLUMN KIND: change the operator that starts at that byte of the line.
+mutate_line() {
+  local pair
+  for pair in $(set -f && operators "$4"); do
+    if OLD=${pair%%:*} NEW=${pair#*:} LC_ALL=C awk -v line="$2" -v col="$3" '
+      NR == line && substr($0, col, length(ENVIRON["OLD"])) == ENVIRON["OLD"] {
+        $0 = substr($0, 1, col - 1) ENVIRON["NEW"] substr($0, col + length(ENVIRON["OLD"])); done = 1
+      }
+      { print }
+      END { exit !done }
+    ' "$1" >"$tmp/mutated"; then
+      cp "$tmp/mutated" "$1"
+      return
+    fi
+  done
+  die "$1:$2:$3: no operator of kind $4 there"
+}
+
+# rerun NAME FILE LINE COLUMN KIND: print what the tests say about one mutant.
+rerun() {
+  local path=$tmp/tree/internal/$1/$2 result=killed
+  cp "$path" "$tmp/original"
+  mutate_line "$path" "$3" "$4" "$5"
+  if ! (cd "$tmp/tree" && go test -c -o "$tmp/test.bin" "./internal/$1") >"$tmp/rerun.log" 2>&1; then
+    result='not viable'
+  elif (cd "$tmp/tree" && go test -failfast -timeout "$rerun_timeout" "./internal/$1") >"$tmp/rerun.log" 2>&1; then
+    result=lived
+  elif grep -q 'panic: test timed out after' "$tmp/rerun.log"; then
+    result='timed out'
+  fi
+  cp "$tmp/original" "$path"
+  echo "$result"
+}
+
 # survivors NAME: one line for each mutant that was not killed, as the allowed list writes it,
 # without the reason. NOT VIABLE did not compile, so no test could run it.
 survivors() {
@@ -89,6 +142,13 @@ survivors() {
   ' "$tmp/$name.json" >"$tmp/$name.all" 2>"$tmp/jq.err" ||
     die "$name: cannot read the report: $(cat "$tmp/jq.err")"
   while IFS=$'\t' read -r file type status line column; do
+    # gremlins takes what runs from the coverage profile, and Go's profile has no block for the
+    # expression of a "case" or of a package constant. It never tries those, so they are tried here.
+    if [ "$status" = 'not covered' ]; then
+      status=$(rerun "$name" "$file" "$line" "$column" "$type")
+      echo "$status $type at $file:$line:$column (run by this script)" >&2
+      [ "$status" != 'not viable' ] || continue
+    fi
     text=$(sed -n "${line}p" "$tmp/tree/internal/$name/$file" | sed 's/^[[:space:]]*//')
     [ -n "$text" ] || die "$name: the report names line $line of $file, which is empty or missing"
     printf 'internal/%s/%s\t%s\t%s\t%s\t%s\n' "$name" "$file" "$type" "$status" "$column" "$text"
@@ -132,9 +192,10 @@ compare() {
 }
 
 # unchanged NAME WHEN: go test fails the same way for a broken test, a full disk and a killed mutant,
-# so the unchanged package has to pass before and after. -cover makes the build gremlins will time.
+# so the unchanged package has to pass before and after. Not with -cover: gremlins times its own -cover
+# run, build and all, and takes the limit for each mutant from that.
 unchanged() {
-  (cd "$tmp/tree" && go test -cover "./internal/$1") >"$tmp/test.log" 2>&1 ||
+  (cd "$tmp/tree" && go test "./internal/$1") >"$tmp/test.log" 2>&1 ||
     { cat "$tmp/test.log" >&2 && die "$1: tests do not pass $2 any mutant"; }
 }
 

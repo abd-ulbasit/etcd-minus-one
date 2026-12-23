@@ -81,7 +81,7 @@ tests
 
 # Nothing that was not run may look like nothing that survived.
 echo 'package p' >"$dir/internal/p/p_test.go"
-expect fail 'NOT COVERED|not covered|no mutant was killed'
+expect fail 'no mutant was killed'
 printf 'package p\n\nimport "testing"\n\nfunc TestMax(t *testing.T) { Gone() }\n' >"$dir/internal/p/p_test.go"
 expect fail 'tests do not pass before any mutant'
 tests '1 2 2' '2 1 2'
@@ -89,6 +89,23 @@ expect fail 'no such package' absent
 mkdir -p "$dir/internal/q" && printf 'package q\n\n// T is a type.\ntype T struct{}\n' >"$dir/internal/q/q.go"
 printf 'package q\n\nimport "testing"\n\nfunc TestT(t *testing.T) { _ = T{} }\n' >"$dir/internal/q/q_test.go"
 expect fail 'no mutants' q
+
+# gremlins reports what is in a "case" as not covered and does not run it. The script has to.
+printf 'package p\n\nfunc Max(a, b int) int {\n\tswitch {\n\tcase a > b:\n\t\treturn a\n\t}\n\treturn b\n}\n' \
+  >"$dir/internal/p/p.go"
+tests '1 2 2' '2 1 2' && allow
+expect fail $'CONDITIONALS_BOUNDARY\tlived\t9\tcase a > b:'
+if grep -q $'CONDITIONALS_NEGATION\t' "$tmp/out"; then echo "mutants-test.sh: case: a killed mutant was listed" >&2 && failed=1; fi
+tests '1 1 1'
+expect fail $'CONDITIONALS_NEGATION\tlived'
+
+# A mutant that never ends is neither killed nor lived.
+printf 'package p\n\nfunc Count(n int) int {\n\tfor i := 0; ; i++ {\n\t\tswitch {\n\t\tcase i >= n:\n\t\t\treturn i\n\t\t}\n\t}\n}\n' \
+  >"$dir/internal/p/p.go"
+printf 'package p\n\nimport "testing"\n\nfunc TestCount(t *testing.T) {\n\tif Count(0) != 0 || Count(2) != 2 {\n\t\tt.Error("wrong")\n\t}\n}\n' \
+  >"$dir/internal/p/p_test.go"
+MUTANTS_TIMEOUT=2s expect fail $'CONDITIONALS_NEGATION\ttimed out'
+source_file && tests '1 2 2' '2 1 2'
 
 # Stand-ins for gremlins. fake BODY: BODY runs with $out set to the report it was asked for.
 fake() {

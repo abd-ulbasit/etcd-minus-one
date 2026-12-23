@@ -1,3 +1,3 @@
 # Mutants that no test kills. One mutant to a line, six fields with tabs between them:
-# file, mutator, kind (lived, not covered, timed out), column, text of the line, reason.
+# file, mutator, kind (lived, timed out), column, text of the line, reason.
 # The text of the line stands in for its number, so that adding code above does not unmake a line.
