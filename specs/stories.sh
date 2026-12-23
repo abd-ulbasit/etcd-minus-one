@@ -3,7 +3,7 @@
 # If these files were wrong or stale, the replay could pass while the code and the model disagree.
 # Usage: specs/stories.sh          make them again and compare with specs/stories/
 #        specs/stories.sh write    replace specs/stories/
-# Needs: Node 20 or newer. No Java and no download: quint's "typescript" backend needs neither.
+# Needs: Node 22 or newer. No Java and no download: quint's "typescript" backend needs neither.
 set -euo pipefail
 cd "$(dirname "$0")"
 
