@@ -1,6 +1,8 @@
 package noticed
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -82,5 +84,20 @@ func TestNoRulesIsAnError(t *testing.T) {
 	}
 	if _, err := ReadRules(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("a missing folder was accepted")
+	}
+}
+
+// The alerts of the other files must not stand in for those of a file that cannot be read.
+func TestUnreadableRuleFileIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(chart), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A link to nothing cannot be read by any user, root included.
+	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "b.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRules(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("got %v", err)
 	}
 }

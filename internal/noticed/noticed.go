@@ -37,7 +37,7 @@ const (
 type Signal struct {
 	Kind   string
 	Name   string // the metric, or the log line without time, thread and numbers
-	Labels string // of a metric
+	Labels string // of a metric, as in the recording: without braces
 }
 
 // Set is the signals one run raised.
@@ -60,7 +60,11 @@ type Row struct {
 func (r Row) Noticed() bool { return r.Breaks == breakRuns && r.Others == 0 }
 
 func (r Row) String() string {
-	text := fmt.Sprintf("%s %s%s: ", r.Kind, r.Name, r.Labels)
+	name := r.Name
+	if r.Labels != "" {
+		name += "{" + r.Labels + "}"
+	}
+	text := fmt.Sprintf("%s %s: ", r.Kind, name)
 	if r.Noticed() {
 		text += "noticed: "
 	}

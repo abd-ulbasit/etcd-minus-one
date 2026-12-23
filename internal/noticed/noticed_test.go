@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	grown = Signal{Kind: Metric, Name: "checks_total", Labels: `{status="failure"}`}
+	grown = Signal{Kind: Metric, Name: "checks_total", Labels: `status="failure"`}
 	line  = Signal{Kind: LogLine, Name: `E checker.go:# "failed"`}
 )
 
@@ -62,8 +62,8 @@ func TestCompare(t *testing.T) {
 }
 
 func TestCompareOrder(t *testing.T) {
-	a := Signal{Kind: Metric, Name: "a_total", Labels: `{x="1"}`}
-	b := Signal{Kind: Metric, Name: "a_total", Labels: `{x="2"}`}
+	a := Signal{Kind: Metric, Name: "a_total", Labels: `x="1"`}
+	b := Signal{Kind: Metric, Name: "a_total", Labels: `x="2"`}
 	c := Signal{Kind: Metric, Name: "b_total"}
 	all := Set{a: true, b: true, c: true, line: true, grown: true}
 	for range 20 { // map order is random
@@ -95,5 +95,13 @@ func TestNoteSaysWhatWasNotLookedAt(t *testing.T) {
 		if !strings.Contains(Note, limit) {
 			t.Errorf("the note does not speak of %q: %s", limit, Note)
 		}
+	}
+}
+
+// A metric without labels has no braces.
+func TestRowWithoutLabels(t *testing.T) {
+	row := Row{Signal: Signal{Kind: Metric, Name: "a_total"}, Breaks: 1}
+	if got, want := row.String(), "metric a_total: 1 of 3 breaks, 0 of 6 other runs"; got != want {
+		t.Fatalf("got %s, want %s", got, want)
 	}
 }

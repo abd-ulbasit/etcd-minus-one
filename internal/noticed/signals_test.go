@@ -2,10 +2,13 @@ package noticed
 
 import (
 	"cmp"
+	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -97,8 +100,8 @@ func TestCounterAfterTheRestartDoesNotCount(t *testing.T) {
 
 func TestSeriesAreToldApartByLabels(t *testing.T) {
 	failure, success := sample(10, "a_total", "1"), sample(-20, "a_total", "5")
-	failure.Labels, success.Labels = `{s="failure"}`, `{s="success"}`
-	want := Set{{Kind: Metric, Name: "a_total", Labels: `{s="failure"}`}: true}
+	failure.Labels, success.Labels = `s="failure"`, `s="success"`
+	want := Set{{Kind: Metric, Name: "a_total", Labels: `s="failure"`}: true}
 	if got := find(t, metrics(success, failure), ""); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
@@ -177,6 +180,16 @@ func TestLogOverNewYear(t *testing.T) {
 	log := "I1231 23:58:00.000000 1 a.go:1] start\nW0101 00:00:01.000000 1 a.go:1] x\nI0101 00:01:00.000000 1 a.go:1] stop\n"
 	set, err := Signals(o, m, strings.NewReader(log))
 	if err != nil || len(set) != 1 {
+		t.Fatalf("got %v, %v", set, err)
+	}
+}
+
+// A read error is not the end of the log, even when what was read already covers the window.
+func TestLogReadError(t *testing.T) {
+	broken := errors.New("disk gone")
+	log := io.MultiReader(strings.NewReader(before+after), iotest.ErrReader(broken))
+	set, err := Signals(observation(), metrics(), log)
+	if set != nil || !errors.Is(err, broken) {
 		t.Fatalf("got %v, %v", set, err)
 	}
 }
@@ -265,12 +278,12 @@ func TestLastReadingBeforeTheRestart(t *testing.T) {
 }
 
 // With a restart sooner than the longest silence, only the readings themselves say whether the
-// window was covered.
+// window was covered. A reading after the restart does not: the counters have fallen to 0 by then.
 func TestShortWindow(t *testing.T) {
 	o := observation()
 	o.Lines[2] = record.Restart{Start: at(60)}
-	for last, accepted := range map[int]bool{60: true, 0: false} {
-		m := record.Metrics{Run: o.Run, Lines: []record.Metric{sample(-30, "up_total", "1"), sample(last, "up_total", "1")}}
+	for last, accepted := range map[int]bool{60: true, 0: false, 70: false} {
+		m := record.Metrics{Run: o.Run, Lines: []record.Metric{sample(-10, "up_total", "1"), sample(last, "up_total", "1")}}
 		_, err := Signals(o, m, strings.NewReader(before+after))
 		if (err == nil) != accepted {
 			t.Errorf("last reading at %ds: got %v", last, err)
