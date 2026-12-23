@@ -59,27 +59,30 @@ console.log(`{"main":"${main}","seed":${Number(seed)},"states":[\n${lines}\n]}`)
 JS
 }
 
-# make_story MODULE INVARIANT SEED: prints a story in which the model checker breaks INVARIANT.
+# make_story MODULE INVARIANT SEED [SAMPLES]: prints a story in which the model checker breaks INVARIANT.
 make_story() {
   rm -f "$out/raw.json"
   npx --no-install quint run watch.qnt --main="$1" --invariant="$2" --mbt --backend=typescript \
-    --seed="$3" --max-samples=20000 --out-itf="$out/raw.json" >"$out/log" 2>&1 || true
+    --seed="$3" --max-samples="${4:-20000}" --out-itf="$out/raw.json" >"$out/log" 2>&1 || true
   # Without a violation the story does not reach the case it is saved for.
   grep -q '\[violation\]' "$out/log" || { cat "$out/log" >&2; echo "$1 seed $3: $2 was not broken" >&2; exit 1; }
   tidy "$out/raw.json" "$1" "$3"
 }
 
-# refused SEED REASON: a known bad "drop" story must be refused for that reason. The saved seeds
-# never reach the two refusals, so without this they could be lost unnoticed.
+# refused REASON MODULE INVARIANT SEED [SAMPLES]: make_story must refuse this one, for that reason. The
+# saved seeds never reach a refusal, so without this one could be lost unnoticed.
 refused() {
-  if make_story drop copyIsTrue "$1" >/dev/null 2>"$out/why" || ! grep -qF "$2" "$out/why"; then
+  # In a subshell: make_story exits when it refuses, and that must not end the script without a word.
+  if (make_story "${@:2}") >/dev/null 2>"$out/why" || ! grep -qF "$1" "$out/why"; then
     cat "$out/why" >&2
-    echo "drop seed $1 was not refused with \"$2\". If the model changed: pick another bad seed" >&2
+    echo "$2 seed $4 was not refused with \"$1\". If the model changed: pick another bad seed" >&2
     exit 1
   fi
 }
-refused 4 "sends the dropped change"
-refused 20 "must drop exactly one"
+refused "sends the dropped change" drop copyIsTrue 4
+refused "must drop exactly one" drop copyIsTrue 20
+# intact cannot break the promise, so a few samples are enough to get no violation.
+refused "copyIsTrue was not broken" intact copyIsTrue 1 100
 
 # For drop the promise itself fails. For intact it cannot, so ask for the model's interesting case.
 for seed in "${DROP_SEEDS[@]}"; do make_story drop copyIsTrue "$seed" >"$out/new/drop-$seed.json"; done
