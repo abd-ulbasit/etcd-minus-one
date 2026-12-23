@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -16,13 +17,35 @@ import (
 
 func TestNewSaysWhichFileItCouldNotRead(t *testing.T) {
 	good := writePKI(t, newFake(t, hangUp).server)
-	for name, config := range map[string]Config{
-		"ca.crt":     {Server: "https://x", PKI: t.TempDir()},
-		"a bad URL":  {Server: "x", PKI: good},
-		"plain http": {Server: "http://x", PKI: good},
-	} {
-		if _, err := New(config); err == nil {
-			t.Errorf("%s: no error", name)
+	// pkiWithout copies the good folder but for one file.
+	pkiWithout := func(left string) string {
+		dir := t.TempDir()
+		for _, name := range []string{"ca.crt", "admin.crt", "admin.key"} {
+			data, err := os.ReadFile(filepath.Join(good, name))
+			if err == nil && name != left {
+				err = os.WriteFile(filepath.Join(dir, name), data, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	noCertificate := pkiWithout("ca.crt")
+	if err := os.WriteFile(filepath.Join(noCertificate, "ca.crt"), []byte("nonsense"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct{ server, pki, says string }{
+		"no ca.crt":                {"https://x", t.TempDir(), "ca.crt"},
+		"ca.crt without a cert":    {"https://x", noCertificate, "ca.crt holds no certificate"},
+		"no admin.crt":             {"https://x", pkiWithout("admin.crt"), "admin.crt: no such file"},
+		"no admin.key":             {"https://x", pkiWithout("admin.key"), "admin.key: no such file"},
+		"a server without https":   {"x", good, `the server "x"`},
+		"a server with plain http": {"http://x", good, `the server "http://x"`},
+	}
+	for name, c := range cases {
+		if _, err := New(Config{Server: c.server, PKI: c.pki}); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: error %v, want %q in it", name, err, c.says)
 		}
 	}
 }
@@ -113,6 +136,41 @@ func TestABrokenConnectionIsNotRetried(t *testing.T) {
 	}
 	if a := f.lines(t)[1].(record.Answer); a.OK {
 		t.Errorf("%+v, want ok false", a)
+	}
+}
+
+// A refusal is an answer too. Asking again would hide it, and the line would say ok true.
+func TestARefusedRequestIsNotSentAgain(t *testing.T) {
+	ctx := context.Background()
+	calls := map[string]func(*fake) error{
+		"get":     func(f *fake) error { return f.Get(ctx, 1, "keep") },
+		"list":    func(f *fake) error { _, err := f.List(ctx, 1); return err },
+		"create":  func(f *fake) error { return f.Create(ctx, "keep") },
+		"update":  func(f *fake) error { return f.Update(ctx, "keep") },
+		"delete":  func(f *fake) error { return f.Delete(ctx, "keep") },
+		"watch":   func(f *fake) error { _, err := f.Watch(ctx, 1, from); return err },
+		"metrics": func(f *fake) error { return f.scrape(ctx) },
+	}
+	for name, call := range calls {
+		for _, status := range []int{429, 500, 503} {
+			t.Run(fmt.Sprint(name, " ", status), func(t *testing.T) {
+				var requests atomic.Int32
+				f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+					if requests.Add(1) == 1 {
+						answer(status, conflict)(w, r)
+						return
+					}
+					// Whoever asks again gets a good answer, so no retry loop hangs the test.
+					answer(200, keepObject)(w, r)
+				})
+				if err := call(f); err == nil {
+					t.Error("no error returned")
+				}
+				if n := requests.Load(); n != 1 {
+					t.Errorf("the server got %d requests, want 1", n)
+				}
+			})
+		}
 	}
 }
 

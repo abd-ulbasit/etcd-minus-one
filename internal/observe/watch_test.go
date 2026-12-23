@@ -80,7 +80,7 @@ func watched(t *testing.T, lines []record.ObservationLine) []record.Watch {
 func TestEveryEventOfAWatchIsALine(t *testing.T) {
 	var asked string
 	body := event("ADDED", "ghost", "10") + event("MODIFIED", "keep", "11") + event("DELETED", "ghost", "12") +
-		event("BOOKMARK", "", "13") + gone
+		event("MODIFIED", "kube-root-ca.crt", "13") + event("BOOKMARK", "", "14") + gone
 	calls := 0
 	f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -103,7 +103,8 @@ func TestEveryEventOfAWatchIsALine(t *testing.T) {
 		{Watch: 2, Type: "ADDED", Name: "ghost", Version: "10"},
 		{Watch: 2, Type: "MODIFIED", Name: "keep", Version: "11"},
 		{Watch: 2, Type: "DELETED", Name: "ghost", Version: "12"},
-		{Watch: 2, Type: "BOOKMARK", Version: "13"},
+		{Watch: 2, Type: "MODIFIED", Name: "kube-root-ca.crt", Version: "13"},
+		{Watch: 2, Type: "BOOKMARK", Version: "14"},
 		{Watch: 2, Type: "ERROR"},
 		{Watch: 2, Type: "CLOSED"},
 	}
@@ -112,6 +113,40 @@ func TestEveryEventOfAWatchIsALine(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("%d requests: a watch must never reopen by itself", calls)
+	}
+}
+
+// A line has the time at which its event arrived, not the time at which we began to wait for it.
+// Otherwise a change that came very late would look early.
+func TestTheTimeOfAnEventIsWhenItArrived(t *testing.T) {
+	second, finish := make(chan struct{}), make(chan struct{})
+	f := newFake(t, stream(event("ADDED", "keep", "10"), func(w http.ResponseWriter, r *http.Request) {
+		<-second
+		stream(event("MODIFIED", "keep", "11"), func(http.ResponseWriter, *http.Request) { <-finish })(w, r)
+	}))
+	done, err := f.Watch(context.Background(), 1, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// later lets the client wait for a while, and then lets the server go on.
+	later := func(seen string, release chan struct{}) int64 {
+		awaitText(t, f.obsPath, seen)
+		time.Sleep(50 * time.Millisecond)
+		now := f.config.Clock.Now()
+		close(release)
+		return now
+	}
+	sent := later(`"type":"ADDED"`, second)
+	ended := later(`"type":"MODIFIED"`, finish)
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	lines := f.lines(t) // OPEN, ADDED, MODIFIED, CLOSED
+	if got := lines[2].(record.Watch); got.T < sent {
+		t.Errorf("%+v, but the event was sent after %d", got, sent)
+	}
+	if got := lines[3].(record.Watch); got.T < ended {
+		t.Errorf("%+v, but the answer ended after %d", got, ended)
 	}
 }
 

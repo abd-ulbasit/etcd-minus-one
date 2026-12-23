@@ -13,8 +13,10 @@ import (
 
 const (
 	keepObject = `{"kind":"ConfigMap","metadata":{"name":"keep","resourceVersion":"7"}}`
-	twoObjects = `{"kind":"ConfigMapList","metadata":{"resourceVersion":"9"},"items":[
-		{"metadata":{"name":"ghost","resourceVersion":"8"}},{"metadata":{"name":"keep","resourceVersion":"7"}}]}`
+	// The third object is in every namespace of a real cluster and is not ours. It is written too.
+	threeObjects = `{"kind":"ConfigMapList","metadata":{"resourceVersion":"9"},"items":[
+		{"metadata":{"name":"ghost","resourceVersion":"8"}},{"metadata":{"name":"keep","resourceVersion":"7"}},
+		{"metadata":{"name":"kube-root-ca.crt","resourceVersion":"6"}}]}`
 	notFound = `{"kind":"Status","status":"Failure","message":"configmaps \"ghost\" not found","reason":"NotFound","code":404}`
 	conflict = `{"kind":"Status","status":"Failure","message":"already exists","reason":"AlreadyExists","code":409}`
 	deleted  = `{"kind":"Status","status":"Success","details":{"name":"ghost"}}`
@@ -148,7 +150,7 @@ func TestARoundIsTwoGetsAndAListWithOneNumber(t *testing.T) {
 			w.WriteHeader(404)
 			io.WriteString(w, notFound)
 		default:
-			io.WriteString(w, twoObjects)
+			io.WriteString(w, threeObjects)
 		}
 	})
 	if err := f.Round(context.Background(), 4); err != nil {
@@ -163,8 +165,8 @@ func TestARoundIsTwoGetsAndAListWithOneNumber(t *testing.T) {
 	if want := []string{path + "/keep", path + "/ghost", path, path}; !reflect.DeepEqual(asked, want) {
 		t.Errorf("asked %q, want %q", asked, want)
 	}
-	both := record.Objects{{Name: "ghost", Version: "8"}, {Name: "keep", Version: "7"}}
-	if want := (Listed{Version: "9", Objects: both}); !reflect.DeepEqual(listed, want) {
+	all := record.Objects{{Name: "ghost", Version: "8"}, {Name: "keep", Version: "7"}, {Name: "kube-root-ca.crt", Version: "6"}}
+	if want := (Listed{Version: "9", Objects: all}); !reflect.DeepEqual(listed, want) {
 		t.Errorf("listed %+v, want %+v", listed, want)
 	}
 	var got []record.Answer
@@ -179,8 +181,8 @@ func TestARoundIsTwoGetsAndAListWithOneNumber(t *testing.T) {
 	want := []record.Answer{
 		{Round: 4, How: "get", Name: "keep", OK: true, Objects: record.Objects{{Name: "keep", Version: "7"}}},
 		{Round: 4, How: "get", Name: "ghost", OK: true, Objects: record.Objects{}},
-		{Round: 4, How: "list", OK: true, Objects: both},
-		{Round: 0, How: "list", OK: true, Objects: both},
+		{Round: 4, How: "list", OK: true, Objects: all},
+		{Round: 0, How: "list", OK: true, Objects: all},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
