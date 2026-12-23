@@ -1,0 +1,186 @@
+package record
+
+import (
+	"bytes"
+	"compress/gzip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func join(lines []string) string { return strings.Join(lines, "\n") + "\n" }
+
+func TestGoodSamplesAreAccepted(t *testing.T) {
+	for _, f := range []File{MinusFile, ObservationFile, MetricsFile} {
+		_, lines, err := read(strings.NewReader(join(goodLines(f))), "good", f)
+		if err != nil {
+			t.Fatalf("file %d: %v", f, err)
+		}
+		if want := len(goodLines(f)) - 2; len(lines) != want {
+			t.Errorf("file %d: %d lines, want %d", f, len(lines), want)
+		}
+	}
+}
+
+// Each case is a good file with one edit: old is replaced by new on one line (counted from 1).
+var broken = []struct {
+	rule     string
+	file     File
+	line     int
+	old, new string
+	want     string
+}{
+	{"unknown field", MinusFile, 2, `"t":5`, `"t":5,"x":1`, `unknown field "x"`},
+	{"field in the wrong case", MinusFile, 2, `"t":5`, `"t":5,"T":6`, `unknown field "T"`},
+	{"field twice", MinusFile, 2, `"t":5`, `"t":5,"t":6`, `field "t" twice`},
+	{"unknown field in an event", MinusFile, 4, `"key":"/k"`, `"key":"/k","x":1`, `unknown field "x"`},
+	{"unknown field in an object", ObservationFile, 3, `"version":"10"}`, `"version":"10","x":1}`, `unknown field "x"`},
+	{"unknown kind", MinusFile, 2, `"open"`, `"opened"`, `unknown kind "opened"`},
+	{"kind of another file", MetricsFile, 2, metMetric, obsRestart, `does not belong`},
+	{"no kind", MinusFile, 2, `"kind":"open",`, ``, `missing field "kind"`},
+	{"missing field", MinusFile, 2, `,"t":5`, ``, `missing field "t"`},
+	{"null field", ObservationFile, 2, `"ok":true`, `"ok":null`, `missing field "ok"`},
+	{"missing field in an event", MinusFile, 4, `,"revision":4}`, `}`, `missing field "revision"`},
+	{"missing field in an object", ObservationFile, 3, `,"version":"10"}`, `}`, `missing field "version"`},
+	{"half a watch response", MinusFile, 4, `,"events_out":[]`, ``, `watch response`},
+	{"half a flag setting", MinusFile, 1, `,"late_us":0`, ``, `flag, target and late_us`},
+	{"log without the flag", MinusFile, 1, logRun, obsRun, `flag, target and late_us`},
+	{"observation with a flag", ObservationFile, 1, obsRun, logRun, `flag, target and late_us`},
+	{"no run line first", MinusFile, 1, logRun, logOpen, `first line must be "run"`},
+	{"second run line", ObservationFile, 2, obsWrite, obsRun, `does not belong`},
+	{"wrong count", MinusFile, 6, `"lines":5`, `"lines":4`, `says 4 lines`},
+	{"not JSON", MinusFile, 2, `"t":5}`, `"t":5`, `unexpected`},
+	{"two objects on a line", MinusFile, 2, `"t":5}`, `"t":5}{}`, `after the object`},
+	{"not an object", MinusFile, 2, logOpen, `[1]`, `not an object`},
+	{"empty line", MinusFile, 2, logOpen, ``, `not an object`},
+	{"not UTF-8", MinusFile, 2, `Watch/Watch`, "Watch/\xff", `UTF-8`},
+	{"wrong type", MinusFile, 2, `"t":5`, `"t":"5"`, `cannot unmarshal`},
+	{"null optional name", ObservationFile, 4, `"how":"list"`, `"how":"list","name":null`, `field "name" is null`},
+	{"null optional list", ObservationFile, 6, `"version":"11"`, `"version":"11","objects":null`, `field "objects" is null`},
+	{"commit empty", MinusFile, 1, `"abc"`, `""`, `commit is empty`},
+	{"run ID empty", MinusFile, 1, `"r1"`, `""`, `run is empty`},
+	{"part", MinusFile, 1, `"part":"A"`, `"part":"C"`, `part "C"`},
+	{"flag", MinusFile, 1, `"skip-change"`, `"skip"`, `flag "skip"`},
+	{"negative delay", MinusFile, 1, `"late_us":0`, `"late_us":-1`, `late_us`},
+	{"stream 0", MinusFile, 2, `"stream":1`, `"stream":0`, `stream 0`},
+	{"method empty", MinusFile, 2, `"/etcdserverpb.Watch/Watch"`, `""`, `method is empty`},
+	{"open time", MinusFile, 2, `"t":5`, `"t":0`, `time t is 0`},
+	{"message stream 0", MinusFile, 3, `"stream":1`, `"stream":0`, `stream 0`},
+	{"dir", MinusFile, 3, `"dir":"request"`, `"dir":"up"`, `dir "up"`},
+	{"pos", MinusFile, 3, `"pos":1`, `"pos":0`, `pos 0`},
+	{"t_in", MinusFile, 3, `"t_in":6`, `"t_in":0`, `time t_in is 0`},
+	{"sent without a time", MinusFile, 3, `"t_out":7`, `"t_out":0`, `t_out`},
+	{"time without sending", MinusFile, 4, `"t_out":0`, `"t_out":9`, `t_out`},
+	{"hash_in", MinusFile, 3, `"hash_in":"aa"`, `"hash_in":""`, `hash_in is empty`},
+	{"did", MinusFile, 4, `"did":"hid"`, `"did":"lost"`, `did "lost"`},
+	{"event type", MinusFile, 4, `"DELETE","key"`, `"GONE","key"`, `event type "GONE"`},
+	{"event key", MinusFile, 4, `"key":"/k"`, `"key":""`, `key is empty`},
+	{"close stream 0", MinusFile, 5, `"stream":1`, `"stream":0`, `stream 0`},
+	{"status", MinusFile, 5, `"Canceled"`, `"Gone"`, `status "Gone"`},
+	{"close time", MinusFile, 5, `"t":9`, `"t":0`, `time t is 0`},
+	{"write start", ObservationFile, 2, `"start":1`, `"start":0`, `time start is 0`},
+	{"write end", ObservationFile, 2, `"end":2`, `"end":0`, `time end is 0`},
+	{"op", ObservationFile, 2, `"create"`, `"patch"`, `op "patch"`},
+	{"write name", ObservationFile, 2, `"keep"`, `""`, `name is empty`},
+	{"answer start", ObservationFile, 3, `"start":3`, `"start":0`, `time start is 0`},
+	{"answer end", ObservationFile, 3, `"end":4`, `"end":0`, `time end is 0`},
+	{"round", ObservationFile, 3, `"round":1`, `"round":-1`, `round -1`},
+	{"how", ObservationFile, 3, `"how":"get"`, `"how":"head"`, `how "head"`},
+	{"get without a name", ObservationFile, 3, `"how":"get","name":"keep"`, `"how":"get"`, `name`},
+	{"list with a name", ObservationFile, 4, `"how":"list"`, `"how":"list","name":"keep"`, `name`},
+	{"object name", ObservationFile, 3, `{"name":"keep"`, `{"name":""`, `object`},
+	{"object version", ObservationFile, 3, `"version":"10"}`, `"version":""}`, `object`},
+	{"watch time", ObservationFile, 5, `"t":5`, `"t":0`, `time t is 0`},
+	{"watch number", ObservationFile, 5, `"watch":1`, `"watch":3`, `watch 3`},
+	{"watch type", ObservationFile, 6, `"ADDED"`, `"SYNC"`, `type "SYNC"`},
+	{"OPEN without a list", ObservationFile, 5, `,"objects":[]`, ``, `objects`},
+	{"change with a list", ObservationFile, 6, `"version":"11"`, `"version":"11","objects":[]`, `objects`},
+	{"change without a name", ObservationFile, 6, `"name":"keep"`, `"name":""`, `name is empty`},
+	{"restart start", ObservationFile, 7, `"start":7`, `"start":0`, `time start is 0`},
+	{"restart ready", ObservationFile, 7, `"ready":8`, `"ready":0`, `time ready is 0`},
+	{"metric time", MetricsFile, 2, `"t":1`, `"t":0`, `time t is 0`},
+	{"metric name", MetricsFile, 2, `"up"`, `""`, `name is empty`},
+	{"metric value", MetricsFile, 2, `"+Inf"`, `"much"`, `value "much"`},
+}
+
+func TestBrokenSamplesAreRefused(t *testing.T) {
+	for _, c := range broken {
+		t.Run(c.rule, func(t *testing.T) {
+			lines := goodLines(c.file)
+			if !strings.Contains(lines[c.line-1], c.old) {
+				t.Fatalf("the sample line has no %q to replace", c.old)
+			}
+			lines[c.line-1] = strings.Replace(lines[c.line-1], c.old, c.new, 1)
+			refused(t, c.file, join(lines), c.line, c.want)
+		})
+	}
+}
+
+// The ways a whole file can be wrong, which one edit of one line cannot show.
+func TestBrokenFilesAreRefused(t *testing.T) {
+	good := join(goodLines(MetricsFile))
+	end := `{"kind":"end","lines":2}` + "\n"
+	body := strings.TrimSuffix(good, end)
+	refused(t, MetricsFile, "", 1, "no end line")
+	refused(t, MetricsFile, body, 3, "no end line")
+	refused(t, MetricsFile, good+metMetric+"\n", 4, "after the end line")
+	refused(t, MetricsFile, good+end, 4, "after the end line")
+	refused(t, MetricsFile, good+"\n", 4, "after the end line")
+	refused(t, MetricsFile, strings.TrimSuffix(good, "\n"), 3, "cut off")
+}
+
+func refused(t *testing.T, f File, data string, line int, want string) {
+	t.Helper()
+	_, _, err := read(strings.NewReader(data), "some.jsonl", f)
+	if err == nil {
+		t.Fatalf("accepted:\n%s", data)
+	}
+	where := "some.jsonl:" + string(rune('0'+line)) + ":"
+	if !strings.Contains(err.Error(), where) || !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q, want %q and %q", err, where, want)
+	}
+}
+
+func TestReadersOpenPlainAndGzippedFiles(t *testing.T) {
+	var zipped bytes.Buffer
+	z := gzip.NewWriter(&zipped)
+	z.Write([]byte(join(goodLines(MinusFile))))
+	z.Close()
+	dir := t.TempDir()
+	put := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, path := range []string{put("minus.jsonl", []byte(join(goodLines(MinusFile)))), put("minus.jsonl.gz", zipped.Bytes())} {
+		log, err := ReadLog(path)
+		if err != nil || log.Run.ID != "r1" || len(log.Lines) != 4 || len(log.Messages()) != 2 {
+			t.Errorf("%s: %+v, %v", path, log, err)
+		}
+	}
+	o, err := ReadObservation(put("observation.jsonl", []byte(join(goodLines(ObservationFile)))))
+	if err != nil || len(o.Lines) != 6 || len(o.Writes()) != 1 || len(o.Answers()) != 2 || len(o.Watches()) != 2 {
+		t.Errorf("observation: %+v, %v", o, err)
+	}
+	m, err := ReadMetrics(put("metrics.jsonl", []byte(join(goodLines(MetricsFile)))))
+	if err != nil || len(m.Lines) != 1 || m.Lines[0].Name != "up" {
+		t.Errorf("metrics: %+v, %v", m, err)
+	}
+
+	// A cut gzip file, a file that is not gzip and a missing file: all name the file.
+	cut := put("cut.jsonl.gz", zipped.Bytes()[:zipped.Len()-4])
+	for _, path := range []string{cut, put("plain.gz", []byte("x")), filepath.Join(dir, "absent")} {
+		if _, err := ReadLog(path); err == nil || !strings.Contains(err.Error(), filepath.Base(path)) {
+			t.Errorf("ReadLog(%s) = %v", path, err)
+		}
+		if _, err := ReadObservation(path); err == nil {
+			t.Errorf("ReadObservation(%s) accepted", path)
+		}
+		if _, err := ReadMetrics(path); err == nil {
+			t.Errorf("ReadMetrics(%s) accepted", path)
+		}
+	}
+}
