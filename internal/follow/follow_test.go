@@ -46,11 +46,38 @@ func TestApply(t *testing.T) {
 			[]record.Watch{deleted, event(record.TypeModified, "ghost", "13")},
 			map[string]string{"keep": "10", "ghost": "13"}, "13",
 		},
-		{"the same event twice", []record.Watch{added, deleted, added}, map[string]string{"keep": "10", "new": "12"}, "12"},
+		{"added again after a delete", []record.Watch{added, deleted, added}, map[string]string{"keep": "10", "new": "12"}, "12"},
+		{"the same event twice in a row", []record.Watch{added, added}, map[string]string{"keep": "10", "ghost": "11", "new": "12"}, "12"},
+		{
+			"added while it is already there",
+			[]record.Watch{event(record.TypeAdded, "keep", "12")},
+			map[string]string{"keep": "12", "ghost": "11"}, "12",
+		},
 		{
 			"a late event is applied, even if it goes back",
 			[]record.Watch{event(record.TypeModified, "keep", "15"), modified},
 			map[string]string{"keep": "12", "ghost": "11"}, "12",
+		},
+		{
+			// Update and delete swapped: the PRD's row 2. A follower that refused this would hide it.
+			"a late update brings a deleted object back",
+			[]record.Watch{event(record.TypeDeleted, "ghost", "13"), event(record.TypeModified, "ghost", "12")},
+			map[string]string{"keep": "10", "ghost": "12"}, "12",
+		},
+		{
+			"a late delete removes a newer object",
+			[]record.Watch{event(record.TypeModified, "ghost", "15"), deleted},
+			map[string]string{"keep": "10"}, "12",
+		},
+		{
+			"a late add is applied",
+			[]record.Watch{event(record.TypeModified, "keep", "15"), added},
+			map[string]string{"keep": "15", "ghost": "11", "new": "12"}, "12",
+		},
+		{
+			"an older bookmark goes back",
+			[]record.Watch{event(record.TypeBookmark, "", "20"), event(record.TypeBookmark, "", "15")},
+			map[string]string{"keep": "10", "ghost": "11"}, "15",
 		},
 	}
 	for _, c := range cases {

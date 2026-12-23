@@ -48,15 +48,45 @@ func TestFollowsRandomHistories(t *testing.T) {
 	}
 }
 
-// The comparison above is worth something only if a wrong copy differs from the state.
+// Late and doubled events, in many random orders. Nothing is judged, so for each name the
+// last line applied decides, and At is the version of the last line.
+func TestAppliesEveryOrder(t *testing.T) {
+	const seed = 39
+	t.Logf("seed %d", seed)
+	r := rand.New(rand.NewPCG(seed, 0))
+	for run := range 500 {
+		events, _ := history(r, 30)
+		events = append(events, events...)
+		r.Shuffle(len(events), func(i, j int) { events[i], events[j] = events[j], events[i] })
+		f := New(nil, "0")
+		want := map[string]string{}
+		for i, line := range events {
+			if err := f.Apply(line); err != nil {
+				t.Fatal(err)
+			}
+			if line.Type == record.TypeDeleted {
+				delete(want, line.Name)
+			} else {
+				want[line.Name] = line.Version
+			}
+			if !maps.Equal(f.Copy(), want) || f.At() != line.Version {
+				t.Fatalf("seed %d run %d step %d: copy %v at %q, want %v at %q",
+					seed, run, i, f.Copy(), f.At(), want, line.Version)
+			}
+		}
+	}
+}
+
+// The comparisons above are worth something only if a wrong copy differs from the state.
 // So hide one delete, as minus will, and the copy must be wrong at the end.
 func TestHiddenDeleteLeavesAWrongCopy(t *testing.T) {
 	f := start()
 	if err := f.Apply(event(record.TypeModified, "keep", "13")); err != nil {
 		t.Fatal(err)
 	}
-	truth := map[string]string{"keep": "13"} // ghost was deleted at 12, and the watch never said so
-	if maps.Equal(f.Copy(), truth) {
-		t.Errorf("copy %v equals the truth, though the delete of ghost was never applied", f.Copy())
+	// ghost was deleted at 12, and the watch never said so: the truth is keep at 13 alone.
+	want := map[string]string{"keep": "13", "ghost": "11"}
+	if !maps.Equal(f.Copy(), want) || f.At() != "13" {
+		t.Errorf("copy %v at %q, want the wrong copy %v at 13", f.Copy(), f.At(), want)
 	}
 }
