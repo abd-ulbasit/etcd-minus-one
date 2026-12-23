@@ -56,6 +56,9 @@ Our searches found no published table of promise against cluster symptom. That i
 Each break has a **legal twin**: the same disturbance without breaking the promise. A slow message is allowed, a
 missing one is not. If the twin looks as bad as the break, the row shows slowness, not a broken promise.
 **Late** always means the same thing: `minus` holds that message *and everything behind it*, then lets all of it go in order.
+In row 1 it is held for 2 seconds and must arrive in under 3, because after 3 seconds the API server
+[stops waiting](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/watch_cache.go#L49)
+for its own copy and [asks etcd](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/delegator.go#L161-L171).
 
 | | etcd promises | We break it by | Legal twin | What sets it off |
 |---|---|---|---|---|
@@ -91,7 +94,7 @@ Every row is run in two ways, with the same flag:
 
 ```
 A. Is the promise really broken?     etcd's own test client -> minus -> etcd       judged by etcd's checker
-B. What does Kubernetes do then?     kubectl, a small watcher -> kube-apiserver -> minus -> etcd
+B. What does Kubernetes do then?     one small client with a watch -> kube-apiserver -> minus -> etcd
                                                                                    judged by three questions
 ```
 
@@ -102,9 +105,12 @@ container until milestone 3. kube-apiserver and etcd are the real, unmodified pr
 **The three questions about Kubernetes**, asked about the objects our small test workload uses:
 1. Does every answer include all writes that were confirmed before it was asked for?
 2. Once the workload has been quiet for 30 seconds, do `get`, `list` and a watch opened before the break agree on which objects exist, and in which version?
-3. Did that watch see each object's changes in order, and each one once?
+3. Did that watch see each object's changes in order, each one exactly once, with none missing?
 
-They answer yes or no. They do not say which promise was broken; that is what run A is for. All three must be yes on every
+They answer yes, no or "cannot judge", for example when a recording has a hole or the watch stalled. "Cannot judge" is never a yes
+and never counts as a broken promise. The questions do not say which promise was broken; that is what run A is for.
+The API server restart ends the watch opened before the break, so question 3 stops there. Questions 1 and 2 go on after it with a
+new watch, and clean runs and twins must be right there too. All three must be yes on every
 clean run and every legal twin. A break only counts if the log shows that the flag did its work. Row 8 may need a question of its own.
 
 ## Milestones
