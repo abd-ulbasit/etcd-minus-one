@@ -1,17 +1,17 @@
 // Package minus is a gRPC proxy between a client and etcd. It passes every message on unchanged
-// and writes one line per request that says its kind and shape, never a key or a stored value.
+// unless its one flag says otherwise. It writes one line per request that says its kind and shape,
+// never a key or a stored value, and a message log: what it got, what it sent on, and what the flag did.
 //
-// It exists to be the one place that stands between the two, so that later we can break one promise
-// there. If it changed, dropped or reordered a message on its own, every result built on it would be
-// about the proxy and not about etcd.
+// It exists to be the one place that stands between the two, so that one promise can be broken there.
+// It only receives, asks package breaks, waits, sends and logs. If it changed, dropped or reordered a
+// message on its own, or logged something it did not do, every result built on it would be about the
+// proxy and not about etcd.
 package minus
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math"
 	"sync"
 	"time"
@@ -19,8 +19,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
-	"google.golang.org/grpc/metadata"
 
+	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/shape"
 )
 
@@ -35,90 +36,58 @@ func (rawCodec) Unmarshal(data []byte, v any) error {
 func (rawCodec) Name() string { return "proto" }
 
 type proxy struct {
-	etcd *grpc.ClientConn
-	mu   sync.Mutex
-	log  io.Writer
+	etcd     *grpc.ClientConn
+	breaker  *breaks.Break // nil: no flag
+	messages messageLog
+
+	mu       sync.Mutex
+	requests io.Writer
 }
 
-func (p *proxy) record(method string, request []byte) error {
+func (p *proxy) shapeOf(method string, request []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	_, err := fmt.Fprintln(p.log, shape.Of(method, request))
+	_, err := fmt.Fprintln(p.requests, shape.Of(method, request))
 	return err
 }
 
-// forward carries one call, unary or streaming, in both directions.
+// forward carries one call, unary or streaming, and logs its start and its end.
 func (p *proxy) forward(_ any, client grpc.ServerStream) error {
 	method, ok := grpc.MethodFromServerStream(client)
 	if !ok {
 		return errors.New("call without a method name")
 	}
-	md, _ := metadata.FromIncomingContext(client.Context())
-	ctx, cancel := context.WithCancel(metadata.NewOutgoingContext(client.Context(), md.Copy()))
-	defer cancel()
-	etcd, err := p.etcd.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, method)
-	if err != nil {
-		return err
-	}
-	go p.requests(method, client, etcd, cancel)
-
-	for first := true; ; first = false {
-		var response []byte
-		err := etcd.RecvMsg(&response)
-		if first {
-			header, headerErr := etcd.Header()
-			if headerErr == nil && len(header) > 0 {
-				if err := client.SetHeader(header); err != nil {
-					return err
-				}
-			}
-		}
-		if err != nil {
-			client.SetTrailer(etcd.Trailer())
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err // the status etcd sent, passed on as it is
-		}
-		if err := client.SendMsg(&response); err != nil {
-			return err
-		}
-	}
+	id := p.messages.open(method)
+	err := p.relay(&stream{proxy: p, id: id, method: method, client: client})
+	p.messages.close(id, err)
+	return err
 }
 
-// requests copies what the client sends to etcd until the client is done.
-func (p *proxy) requests(method string, client grpc.ServerStream, etcd grpc.ClientStream, cancel func()) {
-	for {
-		var request []byte
-		if err := client.RecvMsg(&request); err != nil {
-			if !errors.Is(err, io.EOF) || etcd.CloseSend() != nil {
-				cancel()
-			}
-			return
-		}
-		if err := p.record(method, request); err != nil {
-			log.Fatalf("writing the request log: %v", err) // a log with holes is worse than none
-		}
-		if err := etcd.SendMsg(&request); err != nil {
-			return // the receiving side reports why
-		}
-	}
+// Options says what the proxy stands in front of and what it does.
+type Options struct {
+	Etcd     string
+	Requests io.Writer      // one line per request: its kind and shape
+	Log      *record.Writer // the message log, or nil for none. The caller writes its end line.
+	Break    *breaks.Break  // the flag, or nil for none
+
+	dial []grpc.DialOption // for tests that need to see what is read from etcd
 }
 
-// New builds the proxy in front of the etcd at target. It writes the shape of each request to requests.
-// If that write fails it ends the program.
-func New(target string, requests io.Writer) (*grpc.Server, error) {
-	conn, err := grpc.NewClient(target,
+// New builds the proxy. If a log cannot be written, or the flag meets a response it cannot judge,
+// it ends the program. Stop on the server returns once every stream has its close line.
+func New(o Options) (*grpc.Server, error) {
+	conn, err := grpc.NewClient(o.Etcd, append(o.dial,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{}), grpc.MaxCallRecvMsgSize(math.MaxInt32)))
+		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{}), grpc.MaxCallRecvMsgSize(math.MaxInt32)))...)
 	if err != nil {
-		return nil, fmt.Errorf("connecting to etcd at %s: %w", target, err)
+		return nil, fmt.Errorf("connecting to etcd at %s: %w", o.Etcd, err)
 	}
-	p := &proxy{etcd: conn, log: requests}
+	p := &proxy{etcd: conn, breaker: o.Break, requests: o.Requests, messages: messageLog{out: o.Log, clock: record.NewClock()}}
 	return grpc.NewServer(
 		grpc.ForceServerCodec(rawCodec{}),
 		grpc.UnknownServiceHandler(p.forward),
 		grpc.MaxRecvMsgSize(math.MaxInt32),
+		grpc.WaitForHandlers(true), // so that the end line is written after every close line
 		// etcd allows a ping every 5 seconds. The gRPC default would cut off a client that etcd accepts.
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second}),
 	), nil
