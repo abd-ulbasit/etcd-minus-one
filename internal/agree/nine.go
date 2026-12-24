@@ -74,15 +74,15 @@ func Agree(dirs []string, rulesDir string) Agreement {
 
 // dropLines lets go of the records of a judged run. Nine long runs are too much to keep at once.
 func (f *files) dropLines() {
-	f.logA, f.logB = record.Log{}, record.Log{}
-	f.observation, f.metrics = record.Observation{}, record.Metrics{}
+	f.LogA, f.LogB = record.Log{}, record.Log{}
+	f.Observation, f.Metrics = record.Observation{}, record.Metrics{}
 }
 
 // checkLength wants the run to be long enough for the history to be cleaned up.
 func (a *Agreement) checkLength(run Run) {
 	f := run.files
-	deleted, ok := ghostDelete(f.observation)
-	restarts := restartsOf(f.observation)
+	deleted, ok := ghostDelete(f.Observation)
+	restarts := restartsOf(f.Observation)
 	if !ok || len(restarts) != 1 {
 		a.refuse("%s: cannot measure the run: it needs the delete of ghost and one restart", run.Dir)
 		return
@@ -114,7 +114,7 @@ func (a *Agreement) checkLength(run Run) {
 func (a *Agreement) checkVariants() {
 	count := map[fired.Variant]int{}
 	for _, run := range a.Runs {
-		count[run.files.variant]++
+		count[run.files.Variant]++
 	}
 	for _, v := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
 		if count[v] != runsPerVariant {
@@ -128,7 +128,7 @@ func (a *Agreement) checkIDs() {
 	seen := map[string]string{}
 	deletes := map[int64]string{} // a copy under another ID still has the times of the run
 	for _, run := range a.Runs {
-		id := run.files.id
+		id := run.files.ID
 		if other, twice := seen[id]; twice && id != "" {
 			a.refuse("%s and %s have the same run ID %q: nine runs need nine IDs", other, run.Dir, id)
 		}
@@ -145,13 +145,13 @@ func (a *Agreement) checkIDs() {
 func (a *Agreement) checkCommits() {
 	var all []string
 	for _, run := range a.Runs {
-		for _, c := range run.files.commits {
-			if c.value == "unknown" || strings.HasSuffix(c.value, "-modified") {
+		for _, c := range run.files.Commits {
+			if c.Value == "unknown" || strings.HasSuffix(c.Value, "-modified") {
 				a.refuse("%s: %s was built from commit %q: want a known commit without changes",
-					run.Dir, c.file, c.value)
+					run.Dir, c.File, c.Value)
 			}
-			if !slices.Contains(all, c.value) {
-				all = append(all, c.value)
+			if !slices.Contains(all, c.Value) {
+				all = append(all, c.Value)
 			}
 		}
 	}
@@ -165,7 +165,7 @@ func (a *Agreement) checkSame() {
 	for _, v := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
 		var told, outcomes []string
 		for _, run := range a.Runs {
-			if run.files.variant != v || !run.judged {
+			if run.files.Variant != v || !run.judged {
 				continue
 			}
 			outcome := outcomeOf(run)

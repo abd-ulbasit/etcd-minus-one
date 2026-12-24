@@ -12,6 +12,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runfolder"
 )
 
 // add puts lines into the observation, before the line at index i.
@@ -105,7 +106,7 @@ func TestEveryPartOfTheOutcomeIsCompared(t *testing.T) {
 	t.Parallel()
 	base := func() Run {
 		yes := questions.Result{Verdict: questions.Yes}
-		return Run{judged: true, files: &files{variant: fired.Break},
+		return Run{judged: true, files: &files{Folder: &runfolder.Folder{Variant: fired.Break}},
 			answers: questions.Report{Confirmed: yes, Agreement: yes, InOrder: yes}}
 	}
 	edits := map[string]func(*Run){
@@ -119,7 +120,7 @@ func TestEveryPartOfTheOutcomeIsCompared(t *testing.T) {
 		for name, edit := range edits {
 			runs := []Run{base(), base(), base()}
 			for i := range runs {
-				runs[i].files.variant = variant
+				runs[i].files.Variant = variant
 			}
 			edit(&runs[2])
 			a := Agreement{Runs: runs}
@@ -237,7 +238,7 @@ func TestAgreeKeepsNoRecords(t *testing.T) {
 	t.Parallel()
 	for _, run := range Agree(nine(t, nil), "").Runs {
 		f := run.files
-		if f.logA.Lines != nil || f.logB.Lines != nil || f.observation.Lines != nil || f.metrics.Lines != nil {
+		if f.LogA.Lines != nil || f.LogB.Lines != nil || f.Observation.Lines != nil || f.Metrics.Lines != nil {
 			t.Fatal("the lines of a judged run are still held")
 		}
 	}
