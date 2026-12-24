@@ -164,6 +164,9 @@ source "$ROOT/lab/test-stop.sh" # lab/apiserver.sh stop
 # shellcheck source=lab/test-row1.sh
 source "$ROOT/lab/test-row1.sh" # lab/collect.sh and lab/row1.sh
 
+# shellcheck source=lab/test-etcd.sh
+source "$ROOT/lab/test-etcd.sh" # lab/etcd.sh
+
 # A whole run with a flag, restarts and all.
 SINCE=$(date -u +'%m%d %H:%M:%S')
 export SINCE
