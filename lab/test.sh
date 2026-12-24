@@ -99,6 +99,12 @@ if [ $# -gt 0 ]; then
     hold) # stay inside the run until the outer test has seen enough
       listens "$PORT_BASE" $((PORT_BASE + 1)) $((PORT_BASE + 2))
       run_line_is A
+      # A file, not the folder that mkdir made: test-lock.sh checks take_lock, and this that run.sh uses it.
+      [ -f "$LAB/$RUN_NAME.lock" ] || fail "the run does not hold a lock made by take_lock"
+      # A run that is refused for its ports, which are ours, must give its own lock back.
+      ! RUN_NAME=$RUN_NAME-late "$ROOT/lab/run.sh" etcd true >"$T/late.$$" 2>&1 || fail "a run on taken ports passed"
+      grep -q "is already in use" "$T/late.$$" || fail "a run on taken ports was refused for another reason"
+      [ ! -e "$LAB/$RUN_NAME-late.lock" ] || fail "a run that was refused for its ports left its lock"
       : >"$T/in.$$"
       while [ ! -e "$T/release" ]; do sleep 0.1; done ;;
   esac
@@ -283,7 +289,7 @@ together() {
   wait "$b" && passed=$((passed + 1))
   cat "$T/a" "$T/b" >"$T/out"
   [ "$passed" -eq "$want" ] || { cat "$T/out" >&2; fail "$passed of the runs $1:$2 and $3:$4 passed, want $want"; }
-  # The reason counts: two runs in one folder also end with one that passes, and one that never gets ready.
+  # The reason counts: without the lock one run fails too, but late, when its etcd never gets ready.
   [ -z "$refusal" ] || said "$refusal"
   free "$2"
   free "$4"

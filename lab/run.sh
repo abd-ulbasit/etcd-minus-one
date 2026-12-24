@@ -44,7 +44,7 @@ fi
 lock=$LAB/$RUN_NAME.lock
 mkdir -p "$LAB"
 if ! take_lock "$lock"; then
-  echo "another run is using .lab/$RUN_NAME: pick another RUN_NAME (if none is, remove .lab/$RUN_NAME.lock)" >&2
+  echo "another run is using .lab/$RUN_NAME, or .lab cannot be written: pick another RUN_NAME (if none is, remove .lab/$RUN_NAME.lock)" >&2
   exit 1
 fi
 trap 'rm "$lock"' EXIT
