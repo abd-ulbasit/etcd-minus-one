@@ -150,10 +150,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
         kill "$other"
       done ;;
     frozen) # a stopped process cannot act on SIGTERM. "sleep" moves the clock of etcd.sh on.
+      # Not after SIGKILL: a busy machine may take a while to end the process, and must get the time.
+      # shellcheck disable=SC2329 # etcd.sh calls them
+      kill() { [ "$1" != -9 ] || sigkilled=1; builtin kill "$@"; }
+      # shellcheck disable=SC2329
+      sleep() { command sleep "$@"; [ -n "${sigkilled:-}" ] || SECONDS=$((SECONDS + 5)); }
+      export -f kill sleep
       kill -STOP "$(server)"
-      # shellcheck disable=SC2329 # etcd.sh calls it
-      sleep() { command sleep "$@"; SECONDS=$((SECONDS + 5)); }
-      export -f sleep
       refused "did not stop on SIGTERM" "$etcd" stop
       [ ! -e "$RUN/etcd.pid" ] || fail "etcd.pid is left although etcd is gone" ;;
     taken) # another etcd takes the port while ours is down, and answers there
