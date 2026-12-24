@@ -131,8 +131,9 @@ func twinDelay(late *time.Duration) (time.Duration, error) {
 	case *late%time.Microsecond != 0:
 		// The log keeps microseconds: a twin of less than one would be logged as the break.
 		return 0, fmt.Errorf("-late %v: the delay must be in whole microseconds, as the log keeps it", *late)
-	case *late > minus.HoldLimit:
-		return 0, fmt.Errorf("-late %v: minus holds no message for more than %v", *late, minus.HoldLimit)
+	case *late >= minus.HoldLimit:
+		// internal/fired refuses a run with such a wait, so it could never be judged.
+		return 0, fmt.Errorf("-late %v: the delay of a twin must be below %v", *late, minus.HoldLimit)
 	}
 	return *late, nil
 }

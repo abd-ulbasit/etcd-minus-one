@@ -30,6 +30,18 @@ import (
 // wait, so a program that would go past it stops there instead.
 const HoldLimit = 3 * time.Second
 
+// longestHold is HoldLimit, unless a test sets another. A flag whose delay reaches it may hold that
+// much longer: cmd/minus refuses such a delay, so only a test gives one.
+func longestHold(set time.Duration, b *breaks.Break) time.Duration {
+	if set == 0 {
+		set = HoldLimit
+	}
+	if b != nil && b.Late() >= set {
+		set += b.Late()
+	}
+	return set
+}
+
 // rawCodec hands messages over as the bytes that came off the wire, so nothing is re-encoded.
 type rawCodec struct{}
 
@@ -44,6 +56,7 @@ type proxy struct {
 	etcd     *grpc.ClientConn
 	breaker  *breaks.Break // nil: no flag
 	messages messageLog
+	limit    time.Duration // see longestHold
 
 	mu       sync.Mutex
 	requests io.Writer
@@ -76,7 +89,8 @@ type Options struct {
 	Break    *breaks.Break  // the flag, or nil for none
 	Format2  bool           // Log is of format 2: its run line says so
 
-	dial []grpc.DialOption // for tests that need to see what is read from etcd
+	dial  []grpc.DialOption // for tests that need to see what is read from etcd
+	limit time.Duration     // for tests that must not meet the limit, or meet a short one. 0: HoldLimit
 }
 
 // New builds the proxy. If a log cannot be written, or the flag meets a response it cannot judge,
@@ -88,7 +102,8 @@ func New(o Options) (*grpc.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to etcd at %s: %w", o.Etcd, err)
 	}
-	p := &proxy{etcd: conn, breaker: o.Break, requests: o.Requests, messages: messageLog{out: o.Log, clock: record.NewClock(), format2: o.Format2}}
+	p := &proxy{etcd: conn, breaker: o.Break, requests: o.Requests, messages: messageLog{out: o.Log, clock: record.NewClock(), format2: o.Format2},
+		limit: longestHold(o.limit, o.Break)}
 	return grpc.NewServer(
 		grpc.ForceServerCodec(rawCodec{}),
 		grpc.UnknownServiceHandler(p.forward),

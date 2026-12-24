@@ -88,7 +88,8 @@ func TestSwapsDoublesHoldsAndOvertakes(t *testing.T) {
 	etcd := fakeetcd.Start(t)
 	var mu sync.Mutex
 	var in [][]byte
-	p, _ := start2(t, etcd.Addr(), watches(shuffle), listen(&mu, &in))
+	p, _ := startWith(t, Options{Etcd: etcd.Addr(), Break: watches(shuffle), limit: roomy,
+		dial: []grpc.DialOption{listen(&mu, &in)}})
 	create := marshal(t, &pb.WatchRequest{RequestUnion: &pb.WatchRequest_CreateRequest{
 		CreateRequest: &pb.WatchCreateRequest{Key: []byte("a"), RangeEnd: []byte("z")}}})
 	s := call(context.Background(), t, p.addr, rawWatch, create)
@@ -201,7 +202,7 @@ func keepAll() breaks.Step {
 func TestAnAnswerStillKeptAtTheEndIsLoggedAsNeverSent(t *testing.T) {
 	sent := [][]byte{response(t), response(t)}
 	// The log is of format 2, so each put needs the revision at which its key was made.
-	p, _ := start2(t, answers(t, nil, sent...), watches(keepAll))
+	p, _ := startWith(t, Options{Etcd: answers(t, nil, sent...), Break: watches(keepAll), limit: roomy})
 	got, end := receive(call(context.Background(), t, p.addr, rawWatch, nil))
 	if len(got) != 0 || end != io.EOF {
 		t.Fatalf("got %x and %v", got, end)
@@ -224,7 +225,7 @@ func TestAnAnswerStillKeptAtTheEndIsLoggedAsNeverSent(t *testing.T) {
 // A released answer that the flag says nothing about did wait, so its line says held.
 func TestAReleasedAnswerIsNeverLoggedAsUntouched(t *testing.T) {
 	sent := [][]byte{response(t), response(t, change(mvccpb.Event_DELETE, keep, 3))}
-	p, _ := start2(t, answers(t, nil, sent...), watches(func() breaks.Step {
+	p, _ := startWith(t, Options{Etcd: answers(t, nil, sent...), limit: roomy, Break: watches(func() breaks.Step {
 		pos := 0
 		return func(now time.Time, got []byte) ([]breaks.Out, error) {
 			if pos++; pos == 1 {
@@ -232,7 +233,7 @@ func TestAReleasedAnswerIsNeverLoggedAsUntouched(t *testing.T) {
 			}
 			return []breaks.Out{{At: now, Pos: 1}, {At: now}}, nil
 		}
-	}))
+	})})
 	got, end := receive(call(context.Background(), t, p.addr, rawWatch, nil))
 	if end != io.EOF || !slices.EqualFunc(got, sent, slices.Equal) {
 		t.Fatalf("got %x and %v", got, end)

@@ -30,6 +30,10 @@ func (s *stream) answersFromEtcd(queue chan<- message) {
 			return
 		}
 		for _, m := range s.decide(pos, response) {
+			// Late means this message and all behind it. Only a flag for watches says otherwise.
+			if s.watch == nil && heldUntil.After(m.at) {
+				m.at = heldUntil
+			}
 			if m.at.After(heldUntil) {
 				heldUntil = m.at
 			}
@@ -99,8 +103,8 @@ func (s *stream) judgeAnswer(m message) message {
 	if v.Bytes != nil || v.Instead != nil {
 		log.Fatalf("stream %d: the flag may not change an answer, only a request or a refusal", s.id)
 	}
-	s.askFirst(v.First)
-	s.mustBeShort(v.Until)
+	s.mustBeShort(m.arrived, v.Until)
+	s.askFirst(v.First, m.arrived)
 	if v.Until.After(m.arrived) {
 		m.at, m.did = v.Until, record.DidHeld
 	}
@@ -116,8 +120,8 @@ func (s *stream) judgeRefusal(queue chan<- message, answered bool) {
 	if v.Bytes != nil {
 		log.Fatalf("stream %d: the flag may not change a refusal into bytes", s.id)
 	}
-	s.askFirst(v.First)
-	s.mustBeShort(v.Until)
+	s.mustBeShort(s.endedAt, v.Until)
+	s.askFirst(v.First, s.endedAt)
 	if v.Until.After(s.endedAt) {
 		s.endAt, s.endDid = v.Until, record.DidHeld
 	}
@@ -127,7 +131,7 @@ func (s *stream) judgeRefusal(queue chan<- message, answered bool) {
 	if answered {
 		log.Fatalf("stream %d: cannot ask again, the client already has a part of the answer", s.id)
 	}
-	answers, refused := s.ask(*v.Instead)
+	answers, refused := s.ask(*v.Instead, s.endedAt)
 	s.ended, s.endDid = io.EOF, record.DidAnswered
 	if refused != nil {
 		s.ended = refused
@@ -135,7 +139,7 @@ func (s *stream) judgeRefusal(queue chan<- message, answered bool) {
 	for i, data := range answers {
 		m := s.messages.received(s.id, responseSide, i+1, time.Now(), data)
 		m.method = s.method
-		if s.endAt.After(m.at) {
+		if !s.endAt.IsZero() { // set only for a hold, which may be over by now
 			m.at, m.did = s.endAt, record.DidHeld
 		}
 		s.enqueue(queue, m, s.endAt)

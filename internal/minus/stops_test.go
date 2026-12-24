@@ -12,6 +12,8 @@ import (
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
 )
@@ -37,6 +39,7 @@ type stopCase struct {
 	end    error // how etcd ends the call, after answers
 	parts  int   // how many answers it gives
 	says   string
+	limit  time.Duration // 0: HoldLimit
 }
 
 func stopCases(t *testing.T) map[string]stopCase {
@@ -70,10 +73,17 @@ func stopCases(t *testing.T) map[string]stopCase {
 			return breaks.Verdict{Instead: ask}, nil
 		}), end: rpctypes.ErrGRPCCompacted, parts: 1, says: "already has a part"},
 		"a hold that is too long": {flag: onSent(breaks.Verdict{Until: time.Now().Add(time.Hour)}), says: "would hold"},
+		"an answer held too long": {flag: onBoth2(overLimit), parts: 1, says: "would hold"},
+		"a refusal held too long": {flag: onBoth2(overLimit), end: rpctypes.ErrGRPCCompacted, says: "would hold"},
+		"a watch answer held too long": watch(func(now time.Time) []breaks.Out {
+			return []breaks.Out{{At: now.Add(HoldLimit + time.Millisecond), Did: "held"}}
+		}, "would hold"),
+		"a released answer held too long": {flag: watches(releaseLate), method: rawWatch, parts: 2, says: "would hold"},
 		"a refusal of what is asked first": {flag: onSent(breaks.Verdict{First: []breaks.Ask{*ask}}),
-			says: "of etcd first"},
+			says: "of etcd first", limit: roomy},
 		"a check that fails": {flag: onSent(breaks.Verdict{First: []breaks.Ask{{Method: deleteMethod,
-			Request: ask.Request, Check: func([][]byte, error) error { return failing }}}}), says: "DeleteRange of etcd: no"},
+			Request: ask.Request, Check: func([][]byte, error) error { return failing }}}}), says: "DeleteRange of etcd: no",
+			limit: roomy},
 		"an error about a request": {flag: onRequest(func(time.Time, []byte) (breaks.Verdict, error) {
 			return breaks.Verdict{}, failing
 		}), says: "deciding about request"},
@@ -87,6 +97,27 @@ func stopCases(t *testing.T) map[string]stopCase {
 		cases[name] = c
 	}
 	return cases
+}
+
+// onBoth2 is onBoth for a verdict that depends on when the message came.
+func onBoth2(f func(time.Time) breaks.Verdict) *breaks.Break {
+	return onAnswer(func(now time.Time, _ []byte, _ error) (breaks.Verdict, error) { return f(now), nil })
+}
+
+// overLimit holds for just more than the limit, so that without the limit the call ends well.
+func overLimit(now time.Time) breaks.Verdict {
+	return breaks.Verdict{Until: now.Add(HoldLimit + time.Millisecond)}
+}
+
+// releaseLate keeps the first answer and releases it for a time that is too late for it.
+func releaseLate() breaks.Step {
+	pos := 0
+	return func(now time.Time, _ []byte) ([]breaks.Out, error) {
+		if pos++; pos == 1 {
+			return []breaks.Out{{Keep: true}}, nil
+		}
+		return []breaks.Out{{At: now}, {At: now.Add(HoldLimit + time.Millisecond), Pos: 1}}, nil
+	}
 }
 
 // runStopCase makes one call, which ends the program.
@@ -105,7 +136,7 @@ func runStopCase(t *testing.T, c stopCase, name string) {
 	}
 	etcd := &script{replies: map[string]func([]byte) ([][]byte, error){
 		method: always(c.end, parts...), deleteMethod: always(rpctypes.ErrGRPCEmptyKey)}}
-	p, _ := start2(t, etcd.start(t), c.flag)
+	p, _ := startWith(t, Options{Etcd: etcd.start(t), Break: c.flag, limit: c.limit})
 	sent := rangeRequest(t)
 	if name == "a request the log cannot read" {
 		sent = []byte{0xff}
@@ -163,4 +194,39 @@ func TestStopsWhenEtcdTakesTooLongToAnswerAnOwnCall(t *testing.T) {
 		return
 	}
 	wantStop(t, "MINUS_SLOW", "^TestStopsWhenEtcdTakesTooLongToAnswerAnOwnCall$", "took more than 3s")
+}
+
+// The limit counts from when the message arrived, not anew for each call made for it. Each of
+// these two calls takes less than the limit and both take more.
+func TestStopsWhenWhatIsAskedFirstTakesTooLongTogether(t *testing.T) {
+	const limit = time.Second
+	if os.Getenv("MINUS_TOGETHER") != "" {
+		etcd := &script{replies: map[string]func([]byte) ([][]byte, error){
+			rangeMethod: always(nil),
+			deleteMethod: func([]byte) ([][]byte, error) {
+				time.Sleep(limit * 6 / 10)
+				return nil, nil
+			}}}
+		ask := breaks.Ask{Method: deleteMethod, Request: marshal(t, &pb.DeleteRangeRequest{Key: []byte("k")})}
+		p, _ := startWith(t, Options{Etcd: etcd.start(t), limit: limit,
+			Break: onSent(breaks.Verdict{First: []breaks.Ask{ask, ask}})})
+		receive(call(context.Background(), t, p.addr, rangeMethod, rangeRequest(t)))
+		return
+	}
+	wantStop(t, "MINUS_TOGETHER", "^TestStopsWhenWhatIsAskedFirstTakesTooLongTogether$", "took more than 1s")
+}
+
+// etcd learns the deadline of an own call too, and may say that it is over before the clock here
+// has. That is still the limit, not a refusal of what was asked.
+func TestStopsForTheLimitWhenEtcdSaysFirstThatItIsOver(t *testing.T) {
+	if os.Getenv("MINUS_OVER") != "" {
+		etcd := &script{replies: map[string]func([]byte) ([][]byte, error){
+			deleteMethod: always(status.Error(codes.DeadlineExceeded, "over"))}}
+		p, _ := startWith(t, Options{Etcd: etcd.start(t), limit: roomy,
+			Break: onSent(breaks.Verdict{First: []breaks.Ask{{Method: deleteMethod,
+				Request: marshal(t, &pb.DeleteRangeRequest{Key: []byte("k")})}}})})
+		receive(call(context.Background(), t, p.addr, rangeMethod, rangeRequest(t)))
+		return
+	}
+	wantStop(t, "MINUS_OVER", "^TestStopsForTheLimitWhenEtcdSaysFirstThatItIsOver$", "took more than")
 }

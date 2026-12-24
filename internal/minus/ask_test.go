@@ -25,10 +25,11 @@ func TestAsksFirstOnAStreamOfItsOwn(t *testing.T) {
 	etcd := &script{replies: map[string]func([]byte) ([][]byte, error){
 		txnMethod: always(nil, accepted(t)), deleteMethod: always(nil, deleted)}}
 	var checked [][]byte
-	p, requestLog := start2(t, etcd.start(t), onAnswer(func(time.Time, []byte, error) (breaks.Verdict, error) {
-		return breaks.Verdict{First: []breaks.Ask{{Method: deleteMethod, Request: own,
-			Check: func(answers [][]byte, refused error) error { checked = answers; return refused }}}}, nil
-	}))
+	p, requestLog := startWith(t, Options{Etcd: etcd.start(t), limit: roomy,
+		Break: onAnswer(func(time.Time, []byte, error) (breaks.Verdict, error) {
+			return breaks.Verdict{First: []breaks.Ask{{Method: deleteMethod, Request: own,
+				Check: func(answers [][]byte, refused error) error { checked = answers; return refused }}}}, nil
+		})})
 	got, end := receive(call(context.Background(), t, p.addr, txnMethod, update(t, true)))
 	if end != io.EOF || len(got) != 1 {
 		t.Fatalf("got %x and %v", got, end)
@@ -72,10 +73,19 @@ func checkOwnStream(t *testing.T, log record.Log, method string, sent []byte, an
 		t.Fatalf("own stream: %+v %+v", messages, closed)
 	}
 	for i, a := range answers {
-		if m := messages[i+1]; m.HashIn != sum(a) || m.HashOut != sum(a) || m.Did != "" || m.Pos != i+1 {
+		if m := lineOf(messages, i+1); m.HashIn != sum(a) || m.HashOut != sum(a) || m.Did != "" || m.Pos != i+1 {
 			t.Errorf("own answer %d: %+v", i+1, m)
 		}
 	}
+}
+
+// lineOf is the line of answer pos. The request line may be written after the answers.
+func lineOf(messages []record.Message, pos int) record.Message {
+	i := slices.IndexFunc(messages, func(m record.Message) bool { return m.Dir == record.DirResponse && m.Pos == pos })
+	if i < 0 {
+		return record.Message{}
+	}
+	return messages[i]
 }
 
 // Row 8 in small, also with the answer of a RangeStream, which comes in parts.
@@ -94,16 +104,17 @@ func TestAsksInsteadOfARefusal(t *testing.T) {
 				}
 				return answers, nil
 			}}}
-		p, requestLog := start2(t, etcd.start(t), onAnswer(func(_ time.Time, _ []byte, refused error) (breaks.Verdict, error) {
+		flag := onAnswer(func(now time.Time, _ []byte, refused error) (breaks.Verdict, error) {
 			if refused == nil {
 				t.Error("an answer that minus asked for itself is not for the flag")
 			}
 			v := breaks.Verdict{Instead: &breaks.Ask{Method: method, Request: newest}}
 			if method == streamMethod { // held and answered: the answers wait too, and say so
-				v.Until = time.Now().Add(hold)
+				v.Until = now.Add(hold)
 			}
 			return v, nil
-		}))
+		})
+		p, requestLog := startWith(t, Options{Etcd: etcd.start(t), Break: flag, limit: roomy})
 		got, end := receive(call(context.Background(), t, p.addr, method, old))
 		if end != io.EOF || !slices.EqualFunc(got, answers, slices.Equal) {
 			t.Fatalf("%s: got %x and %v", method, got, end)
@@ -111,10 +122,10 @@ func TestAsksInsteadOfARefusal(t *testing.T) {
 		log := p.finished(t)
 		checkOwnStream(t, log, method, newest, answers...)
 		messages, closed := lines(log, 1)
-		if len(messages) != 1+len(answers) || messages[len(messages)-1].HashOut != sum(answers[len(answers)-1]) {
+		if len(messages) != 1+len(answers) || lineOf(messages, len(answers)).HashOut != sum(answers[len(answers)-1]) {
 			t.Errorf("%s: the client's stream: %+v", method, messages)
 		}
-		if m := messages[1]; method == streamMethod && (m.Did != record.DidHeld || m.TOut < closed.Ending.TIn+hold.Microseconds()) {
+		if m := lineOf(messages, 1); method == streamMethod && (m.Did != record.DidHeld || m.TOut < closed.Ending.TIn+hold.Microseconds()) {
 			t.Errorf("an answer that was held: %+v", m)
 		}
 		e := closed.Ending
@@ -133,10 +144,11 @@ func TestPassesOnARefusalOfWhatWasAskedInstead(t *testing.T) {
 		rangeMethod:  always(rpctypes.ErrGRPCCompacted),
 		deleteMethod: always(rpctypes.ErrGRPCEmptyKey),
 	}}
-	p, _ := start2(t, etcd.start(t), onAnswer(func(time.Time, []byte, error) (breaks.Verdict, error) {
-		return breaks.Verdict{Instead: &breaks.Ask{Method: deleteMethod,
-			Request: marshal(t, &pb.DeleteRangeRequest{Key: []byte("k")})}}, nil
-	}))
+	p, _ := startWith(t, Options{Etcd: etcd.start(t), limit: roomy,
+		Break: onAnswer(func(time.Time, []byte, error) (breaks.Verdict, error) {
+			return breaks.Verdict{Instead: &breaks.Ask{Method: deleteMethod,
+				Request: marshal(t, &pb.DeleteRangeRequest{Key: []byte("k")})}}, nil
+		})})
 	_, end := receive(call(context.Background(), t, p.addr, rangeMethod, rangeRequest(t)))
 	if status.Code(end) != codes.InvalidArgument {
 		t.Fatalf("got %v", end)

@@ -54,7 +54,8 @@ type Out struct {
 // nothing of it leaves.
 type Step func(now time.Time, response []byte) ([]Out, error)
 
-// Verdict is what becomes of one message of a call. The zero Verdict passes it on as it came.
+// Verdict is what becomes of one message of a call. The zero Verdict passes it on as it came. An
+// answer never leaves ahead of one that came before it.
 type Verdict struct {
 	Bytes []byte // sent to etcd in place of the request. Never for an answer.
 	// Until is when the request, the answer or the refusal may be passed on, at the earliest.
@@ -107,6 +108,9 @@ func New(f Flag) *Break {
 	b.Watch = func() Step { return b.NewStream().Step }
 	return b
 }
+
+// Late is the delay of the flag, 0 if it is not a twin.
+func (b *Break) Late() time.Duration { return b.flag.Late }
 
 // Stream is the state of one Watch call.
 type Stream struct {

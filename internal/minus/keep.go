@@ -43,8 +43,10 @@ func (s *stream) arrange(pos int, m message, outs []breaks.Out) (leaving []messa
 	return leaving
 }
 
-// check stops a verdict that would make the log say something else than what happens.
+// check stops a verdict that would make the log say something else than what happens, or that
+// holds an answer too long.
 func (s *stream) check(m message, o breaks.Out) {
+	s.mustBeShort(m.arrived, o.At)
 	switch {
 	case o.Did == record.DidNothing && o.Bytes != nil && !bytes.Equal(o.Bytes, m.in):
 		log.Fatalf("stream %d, answer %d: the flag changed the bytes and did not say so", s.id, m.line.Pos)
@@ -57,9 +59,9 @@ func (s *stream) keep(pos int, m message) {
 	if s.kept == nil {
 		s.kept = map[int]kept{}
 	}
-	id := s.id
-	s.kept[pos] = kept{m: m, timer: time.AfterFunc(time.Until(m.arrived.Add(HoldLimit)), func() {
-		log.Fatalf("stream %d: answer %d was kept back for more than %v", id, pos, HoldLimit)
+	id, limit := s.id, s.limit
+	s.kept[pos] = kept{m: m, timer: time.AfterFunc(time.Until(m.arrived.Add(limit)), func() {
+		log.Fatalf("stream %d: answer %d was kept back for more than %v", id, pos, limit)
 	})}
 }
 

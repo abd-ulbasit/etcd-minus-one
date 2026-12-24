@@ -8,6 +8,9 @@ import (
 	"log"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
@@ -25,17 +28,21 @@ func (s *stream) judgeRequest(m message) (message, error) {
 	if v.Instead != nil {
 		log.Fatalf("stream %d: the flag may ask instead only for a refusal", s.id)
 	}
-	s.askFirst(v.First)
-	s.mustBeShort(v.Until)
+	s.mustBeShort(m.arrived, v.Until)
+	s.askFirst(v.First, m.arrived)
 	if v.Bytes != nil && !bytes.Equal(v.Bytes, m.in) {
 		m.out, m.did = v.Bytes, record.DidAltered
 	}
-	wait := time.Until(v.Until)
-	if !v.Until.After(m.arrived) || wait <= 0 {
+	if !v.Until.After(m.arrived) {
 		return m, nil
 	}
+	// The log follows the verdict, also when the wait is over by the time minus gets to it.
 	if m.did == record.DidNothing {
 		m.did = record.DidHeld
+	}
+	wait := time.Until(v.Until)
+	if wait <= 0 {
+		return m, nil
 	}
 	select {
 	case <-time.After(wait):
@@ -46,16 +53,17 @@ func (s *stream) judgeRequest(m message) (message, error) {
 	}
 }
 
-func (s *stream) mustBeShort(until time.Time) {
-	if wait := time.Until(until); wait > HoldLimit {
-		log.Fatalf("stream %d: the flag would hold a message for %v, more than %v", s.id, wait, HoldLimit)
+// mustBeShort stops a hold that is too long, counted from when the message arrived.
+func (s *stream) mustBeShort(arrived, until time.Time) {
+	if wait := until.Sub(arrived); wait > s.limit {
+		log.Fatalf("stream %d: the flag would hold a message for %v, more than %v", s.id, wait, s.limit)
 	}
 }
 
 // askFirst asks etcd what the flag wants asked before a message is passed on.
-func (s *stream) askFirst(asks []breaks.Ask) {
+func (s *stream) askFirst(asks []breaks.Ask, arrived time.Time) {
 	for _, a := range asks {
-		if _, refused := s.ask(a); refused != nil && a.Check == nil {
+		if _, refused := s.ask(a, arrived); refused != nil && a.Check == nil {
 			log.Fatalf("stream %d: asking %s of etcd first: %v", s.id, a.Method, refused)
 		}
 	}
@@ -63,14 +71,17 @@ func (s *stream) askFirst(asks []breaks.Ask) {
 
 // ask makes a call of minus's own. It is logged as a stream of its own that says which stream of
 // the client it was made for, and never in the request log, which lists what the client asked.
-func (s *stream) ask(a breaks.Ask) (answers [][]byte, refused error) {
+// The client's message waits for it, so it must be over within the limit from that one's arrival.
+func (s *stream) ask(a breaks.Ask, arrived time.Time) (answers [][]byte, refused error) {
 	id := s.messages.open(a.Method, s.id)
 	// A client that leaves now must not leave etcd with half of what the flag does.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), HoldLimit)
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(s.ctx), arrived.Add(s.limit))
 	defer cancel()
 	refused = s.exchange(ctx, id, a, &answers)
-	if ctx.Err() != nil {
-		log.Fatalf("stream %d: asking %s of etcd took more than %v: %v", s.id, a.Method, HoldLimit, refused)
+	// etcd knows the deadline too, and its word that it is over may be here before ctx says so.
+	if ctx.Err() != nil || status.Code(refused) == codes.DeadlineExceeded {
+		log.Fatalf("stream %d: asking %s of etcd took more than %v from the arrival of the client's message: %v",
+			s.id, a.Method, s.limit, refused)
 	}
 	s.messages.close(id, refused, &record.Ending{TIn: s.messages.clock.Now(), StatusIn: code(refused),
 		Compacted: breaks.Compacted(refused)})

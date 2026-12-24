@@ -9,6 +9,7 @@ import (
 	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"google.golang.org/grpc"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -67,7 +68,8 @@ func TestRandomVerdictsAreLoggedAsTheyWere(t *testing.T) {
 	for round := range uint64(30) {
 		var mu sync.Mutex
 		var in [][]byte
-		p, _ := start2(t, etcd, watches(randomFlag(seed+round)), listen(&mu, &in))
+		p, _ := startWith(t, Options{Etcd: etcd, Break: watches(randomFlag(seed + round)), limit: roomy,
+			dial: []grpc.DialOption{listen(&mu, &in)}})
 		out, end := receive(call(context.Background(), t, p.addr, rawWatch, nil))
 		if end != io.EOF {
 			t.Fatalf("round %d: %v", round, end)

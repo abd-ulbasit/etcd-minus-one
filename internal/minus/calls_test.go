@@ -31,6 +31,16 @@ const (
 // start2 builds a proxy with a break made up by the test and a log of format 2.
 func start2(t *testing.T, etcd string, b *breaks.Break, dial ...grpc.DialOption) (*logged, *syncBuffer) {
 	t.Helper()
+	return startWith(t, Options{Etcd: etcd, Break: b, dial: dial})
+}
+
+// roomy is a limit no test meets, for those in which a machine that pauses for HoldLimit must
+// not end the program.
+const roomy = 2 * time.Hour
+
+// startWith is start2 for a test that sets more of the options.
+func startWith(t *testing.T, o Options) (*logged, *syncBuffer) {
+	t.Helper()
 	p := &logged{path: filepath.Join(t.TempDir(), "minus.jsonl")}
 	file, err := os.Create(p.path)
 	if err != nil {
@@ -42,7 +52,8 @@ func start2(t *testing.T, etcd string, b *breaks.Break, dial ...grpc.DialOption)
 		t.Fatal(err)
 	}
 	requests := &syncBuffer{}
-	p.server, err = New(Options{Etcd: etcd, Requests: requests, Log: p.writer, Break: b, Format2: true, dial: dial})
+	o.Requests, o.Log, o.Format2 = requests, p.writer, true
+	p.server, err = New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,20 +256,20 @@ func TestAClientThatLeavesWhileItsCallIsHeld(t *testing.T) {
 		"a request": {func(decided chan<- struct{}) *breaks.Break {
 			return onRequest(func(now time.Time, _ []byte) (breaks.Verdict, error) {
 				close(decided)
-				return breaks.Verdict{Until: now.Add(HoldLimit)}, nil
+				return breaks.Verdict{Until: now.Add(time.Hour)}, nil
 			})
 		}, nil, 0},
 		"a refusal": {func(decided chan<- struct{}) *breaks.Break {
 			return onAnswer(func(now time.Time, _ []byte, _ error) (breaks.Verdict, error) {
 				close(decided)
-				return breaks.Verdict{Until: now.Add(HoldLimit)}, nil
+				return breaks.Verdict{Until: now.Add(time.Hour)}, nil
 			})
 		}, rpctypes.ErrGRPCCompacted, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			etcd := &script{replies: map[string]func([]byte) ([][]byte, error){rangeMethod: always(c.end)}}
 			decided := make(chan struct{})
-			p, _ := start2(t, etcd.start(t), c.side(decided))
+			p, _ := startWith(t, Options{Etcd: etcd.start(t), Break: c.side(decided), limit: roomy})
 			ctx, leave := context.WithCancel(context.Background())
 			defer leave()
 			call(ctx, t, p.addr, rangeMethod, rangeRequest(t))
@@ -268,9 +279,6 @@ func TestAClientThatLeavesWhileItsCallIsHeld(t *testing.T) {
 			messages, closed := lines(p.finished(t), 1)
 			if len(etcd.requests()) != c.asks || closed.Status != "Canceled" {
 				t.Errorf("etcd got %d requests, close %+v", len(etcd.requests()), closed)
-			}
-			if m := requestLine(messages); c.asks == 0 && m.TOut-m.TIn >= HoldLimit.Microseconds() {
-				t.Skip("not tested: the machine paused, and the request had left before the client did")
 			}
 			if m := requestLine(messages); c.asks == 0 && (m.TOut != 0 || m.Did != record.DidHeld || m.CallOut != nil) {
 				t.Errorf("the line of a request that never left: %+v", m)
