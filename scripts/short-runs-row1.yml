@@ -1,0 +1,115 @@
+name: row1
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/row1.yml
+      - lab/apiserver.sh
+      - lab/certs.sh
+      - lab/collect.sh
+      - lab/env.sh
+      - lab/fetch.sh
+      - lab/row1.sh
+      - lab/run.sh
+      - scripts/short-runs.sh
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  ref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: '[ "$EVENT" != workflow_dispatch ] || [ "$REF" = refs/heads/main ] || { echo "evidence runs are made on main only, not on $REF" >&2; exit 1; }'
+  run:
+    needs: ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 5 }}
+      matrix:
+        variant: [break, twin, clean]
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@PINNED
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@PINNED
+        with:
+          go-version-file: go.mod
+      - id: row1
+        timeout-minutes: 35
+        env:
+          VARIANT: ${{ matrix.variant }}
+          ROW1_MINUTES: ${{ github.event_name == 'pull_request' && '2' || '20' }}
+        run: lab/row1.sh "$VARIANT"
+      - uses: actions/upload-artifact@PINNED
+        if: success()
+        with:
+          name: row1-run-${{ matrix.variant }}-${{ matrix.n }}
+          path: .lab/row1/
+          include-hidden-files: true # .lab starts with a dot
+          if-no-files-found: error
+      - uses: actions/upload-artifact@PINNED
+        if: failure()
+        with:
+          name: row1-refused-${{ matrix.variant }}-${{ matrix.n }}
+          path: .lab/row1/
+          include-hidden-files: true
+      - id: scrub
+        if: failure()
+        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+      - uses: actions/upload-artifact@PINNED
+        if: failure() && steps.scrub.outcome == 'success'
+        with:
+          name: row1-raw-${{ matrix.variant }}-${{ matrix.n }}
+          path: |
+            .lab/row1-raw/
+            .lab/row1-*/*.log
+          include-hidden-files: true
+  agree:
+    needs: run
+    if: ${{ !cancelled() && needs.run.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env:
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: '[ "$EVENT" = pull_request ] || [ "$ATTEMPT" = 1 ] || { echo "attempt $ATTEMPT of this run: evidence is a first attempt only, start a new run" >&2; exit 1; }'
+      - uses: actions/checkout@PINNED
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@PINNED
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@PINNED
+        with:
+          pattern: row1-{run,refused}-*
+          path: .lab/nine/runs
+          merge-multiple: true
+      - env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          lab/fetch.sh rules
+          mkdir -p .lab/nine # there is nothing in it when no run left a folder
+          go build -o .lab/bin/ ./cmd/verdict
+          status=0
+          .lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* .lab/nine/runs/* >.lab/nine/table.txt 2>.lab/nine/stderr.log || status=$?
+          cat .lab/nine/table.txt
+          if [ "$EVENT" != pull_request ]; then exit "$status"; fi
+          [ "$status" -eq 1 ] || { echo "verdict agree ended with $status, not with a refusal" >&2; exit 1; }
+          scripts/short-runs.sh .lab/nine/runs/* <.lab/nine/table.txt
+      - uses: actions/upload-artifact@PINNED
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ github.event_name == 'pull_request' && 'row1-short-not-evidence' || 'row1-nine-runs' }}
+          path: .lab/nine/
+          include-hidden-files: true
+          retention-days: 90
