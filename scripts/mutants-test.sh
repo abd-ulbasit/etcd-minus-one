@@ -15,7 +15,7 @@ export MUTANTS_COEFFICIENT=200
 
 dir=$tmp/module
 mkdir -p "$dir/scripts" "$dir/internal/p" "$tmp/bin"
-cp "$script" "${script%.sh}-try.sh" "$dir/scripts/"
+cp "$script" "${script%.sh}-try.sh" "${script%.sh}-scope.sh" "$dir/scripts/"
 printf 'module tmp\n\ngo 1.22\n' >"$dir/go.mod"
 
 # The mutant "a >= b" changes nothing anybody can see: it is the known equivalent one.
@@ -250,41 +250,14 @@ printf '#!/bin/sh\necho " $* " >"%s"\nexit 3\n' "$tmp/args" >"$tmp/bin/gremlins"
 expect fail 'gremlins failed'
 grep -q ' --workers 1 ' "$tmp/args" || { echo "mutants-test.sh: gremlins was not given one worker" >&2 && failed=1; }
 
-# The parts of the CI job: together they run every package of the judge, and each kind of mutant on it once.
-judge=(agree breaks fired follow noticed questions record storejudge)
-for name in "${judge[@]}"; do
-  mkdir -p "$dir/internal/$name"
-  sed "s/^package p/package $name/" "$dir/internal/p/p.go" >"$dir/internal/$name/p.go"
-done
-every=$(printf -- '--%s=true\n' arithmetic-base conditionals-boundary conditionals-negation increment-decrement \
-  invert-assignments invert-bitwise invert-bwassign invert-logical invert-loopctrl invert-negatives \
-  remove-self-assignments)
-report KILLED
-fake "$(tail -n +3 "$tmp/bin/gremlins"); echo \"\$args\" >>\"$tmp/flags\""
-for parts in 2 3; do
-  : >"$tmp/ran" && : >"$tmp/flags"
-  for ((i = 1; i <= parts; i++)); do
-    expect pass 'mutants, ' part "$i" "$parts"
-    sed -n 's/^\([a-z]*\)[:a-z]*: [0-9]* mutants, .*/\1/p' "$tmp/out" >>"$tmp/ran"
-  done
-  ran=$(LC_ALL=C sort -u "$tmp/ran" | tr '\n' ' ')
-  [ "$ran" = "${judge[*]} " ] || { echo "mutants-test.sh: $parts parts ran: $ran" >&2 && failed=1; }
-  for name in "${judge[@]}"; do
-    got=$(grep "/internal/$name\$" "$tmp/flags" | tr ' ' '\n' | grep '=true$' | LC_ALL=C sort) || got=''
-    [ "$got" = "$every" ] ||
-      { echo "mutants-test.sh: $parts parts, $name: not every kind of mutant once: $got" >&2 && failed=1; }
-  done
-done
-expect fail 'usage' part 3 2
-expect fail 'usage' part 0 2
-unset MUTANTS_GREMLINS
-
 # Fuzzing. A count instead of a time, so that no case depends on how busy the machine is.
 # fuzz_test NAME BODY: the fuzz test of a package.
 fuzz_test() {
   printf 'package %s\n\nimport "testing"\n\nfunc FuzzIt(f *testing.F) {\n\tf.Add([]byte("a"))\n\tf.Fuzz(func(t *testing.T, b []byte) { %s })\n}\n' \
     "$1" "$2" >"$dir/internal/$1/fuzz_test.go"
 }
+mkdir -p "$dir/internal/record" "$dir/internal/breaks"
+echo "package record" >"$dir/internal/record/r.go" && echo "package breaks" >"$dir/internal/breaks/b.go"
 export MUTANTS_FUZZTIME=20000x
 expect fail 'record: no fuzz test' fuzz
 fuzz_test record '' && fuzz_test breaks ''
@@ -292,6 +265,10 @@ expect pass 'ok[[:space:]]+tmp/internal/breaks' fuzz
 MUTANTS_FUZZTIME=100x expect fail 'FuzzIt tried [0-9]+ inputs, want at least' fuzz
 fuzz_test breaks 't.Error("planted")'
 expect fail 'breaks: FuzzIt failed' fuzz
+
+# Which packages are mutated, the parts of the CI job, and what a change can reach.
+unset MUTANTS_GREMLINS MUTANTS_FUZZTIME
+"${script%.sh}-scope-test.sh" || failed=1
 
 [ "$failed" -ne 0 ] || echo 'mutants-test.sh: passed'
 
