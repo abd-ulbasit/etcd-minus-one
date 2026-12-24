@@ -88,6 +88,7 @@ one() {
   # Written before anything starts: it says what the run was meant to be, not how it came out.
   printf '{"row": 1, "variant": "%s", "run": "%s"}\n' "$variant" "$id" >"$raw/want.json"
   step "$variant" "run A" run_a "$variant" "$2" "$flags" "$expect"
+  [ "$variant" != break ] || flags="" # planted: run B of the break loses its flag
   step "$variant" "run B" run_b "$variant" "$2" "$flags"
   step "$variant" "collecting" "$ROOT/lab/collect.sh" "$raw" "$dest"
   rm -rf "$raw"
