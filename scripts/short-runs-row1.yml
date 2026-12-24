@@ -8,6 +8,7 @@ on:
       - lab/certs.sh
       - lab/collect.sh
       - lab/env.sh
+      - lab/etcd.sh
       - lab/fetch.sh
       - lab/row1.sh
       - lab/run.sh
