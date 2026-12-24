@@ -16,9 +16,18 @@ type edit struct {
 
 // Each new field and value put into a good file of format 1.
 var newInFormat1 = []edit{
-	{"flag", MinusFile, 1, `"skip-change"`, `"swap-change"`, `flag "swap-change"`},
+	{"flag swap-change", MinusFile, 1, `"skip-change"`, `"swap-change"`, `flag "swap-change"`},
+	{"flag double-change", MinusFile, 1, `"skip-change"`, `"double-change"`, `flag "double-change"`},
+	{"flag early-progress", MinusFile, 1, `"skip-change"`, `"early-progress"`, `flag "early-progress"`},
+	{"flag drop-condition", MinusFile, 1, `"skip-change"`, `"drop-condition"`, `flag "drop-condition"`},
+	{"flag lose-write", MinusFile, 1, `"skip-change"`, `"lose-write"`, `flag "lose-write"`},
+	{"flag answer-compacted", MinusFile, 1, `"skip-change"`, `"answer-compacted"`, `flag "answer-compacted"`},
+	{"flag stale-read", MinusFile, 1, `"skip-change"`, `"stale-read"`, `flag "stale-read"`},
 	{"for", MinusFile, 2, `"t":5`, `"t":5,"for":1`, `format 2`},
-	{"did of a message", MinusFile, 4, `"did":"hid"`, `"did":"swapped"`, `did "swapped"`},
+	{"did swapped", MinusFile, 4, `"did":"hid"`, `"did":"swapped"`, `did "swapped"`},
+	{"did doubled", MinusFile, 4, `"did":"hid"`, `"did":"doubled"`, `did "doubled"`},
+	{"did overtook", MinusFile, 4, `"did":"hid"`, `"did":"overtook"`, `did "overtook"`},
+	{"did altered", MinusFile, 4, `"did":"hid"`, `"did":"altered"`, `did "altered"`},
 	{"call_in", MinusFile, 3, `"did":""`, `"did":"","call_in":{"revision":1,"count":0,"newest":0,"accepted":true}`, `format 2`},
 	{"call_out", MinusFile, 3, `"did":""`, `"did":"","call_out":{"revision":1,"count":0,"newest":0,"accepted":true}`, `format 2`},
 	{"created", MinusFile, 4, `"revision":4}]`, `"revision":4,"created":0}]`, `format 2`},
@@ -113,6 +122,7 @@ var brokenIn2 = []edit{
 	{"delete with a mark", ObservationFile, 3, `"error":""`, `"error":"","mark":"w1"`, `mark`},
 	{"delete with an empty mark", ObservationFile, 3, `"error":""`, `"error":"","mark":""`, `mark is empty`},
 	{"no marks in an answer", ObservationFile, 5, `,"marks":[]`, ``, `marks`},
+	{"no marks on a page", ObservationFile, 6, `,"marks":["w1"]`, ``, `marks`},
 	{"no marks in an OPEN", ObservationFile, 8, `,"marks":["w1"]`, ``, `marks`},
 	{"marks not sorted", ObservationFile, 4, `["w1","w2"]`, `["w2","w1"]`, `sorted`},
 	{"a mark twice", ObservationFile, 4, `["w1","w2"]`, `["w1","w1"]`, `sorted`},

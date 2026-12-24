@@ -29,7 +29,7 @@ const (
 	obsDelete2  = `{"kind":"write","start":1,"end":2,"op":"delete","name":"ghost","ok":true,"version":"","error":""}`
 	obsGet2     = `{"kind":"answer","start":3,"end":4,"round":1,"how":"get","name":"keep","ok":true,"objects":[{"name":"keep","version":"10","marks":["w1","w2"]}],"error":""}`
 	obsList2    = `{"kind":"answer","start":3,"end":4,"round":1,"how":"list","ok":true,"objects":[{"name":"keep","version":"10","marks":[]}],"error":""}`
-	obsPage     = `{"kind":"answer","start":3,"end":4,"round":1,"how":"page","page":1,"ok":true,"objects":[],"version":"12","expired":false,"error":""}`
+	obsPage     = `{"kind":"answer","start":3,"end":4,"round":1,"how":"page","page":1,"ok":true,"objects":[{"name":"keep","version":"10","marks":["w1"]}],"version":"12","expired":false,"error":""}`
 	obsFailed   = `{"kind":"answer","start":3,"end":4,"round":3,"how":"page","page":2,"ok":false,"objects":[],"expired":false,"error":"refused"}`
 	obsExpired  = `{"kind":"answer","start":3,"end":4,"round":2,"how":"page","page":2,"ok":false,"objects":[],"expired":true,"error":"too old"}`
 	obsOpen2    = `{"kind":"watch","t":5,"watch":1,"type":"OPEN","name":"","version":"10","objects":[{"name":"keep","version":"10","marks":["w1"]}]}`
@@ -101,7 +101,8 @@ func TestFormat2SamplesAreReadAsTheseValues(t *testing.T) {
 	no := false
 	want = []Line{
 		Write{Start: 1, End: 2, Op: OpCreate, Name: "keep", OK: true, Version: "10", Mark: "w1"},
-		Answer{Start: 3, End: 4, Round: 1, How: HowPage, Page: 1, OK: true, Objects: Objects{}, Version: "12", Expired: &no},
+		Answer{Start: 3, End: 4, Round: 1, How: HowPage, Page: 1, OK: true, Version: "12", Expired: &no,
+			Objects: Objects{{Name: "keep", Version: "10", Marks: []string{"w1"}}}},
 		Outage{What: WhatPutBackOld, Start: 7, Ready: 8, Failed: 2},
 		// A page that failed for another reason: not expired, and there is no list version to give.
 		Answer{Start: 3, End: 4, Round: 3, How: HowPage, Page: 2, Objects: Objects{}, Expired: &no, Error: "refused"},
