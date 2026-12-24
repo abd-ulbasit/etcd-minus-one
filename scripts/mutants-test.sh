@@ -104,6 +104,21 @@ expect fail $'INVERT_LOOPCTRL\tlived\t4\tif a < b \{ continue'
 expect fail 'internal/p/p.go:6:4 INVERT_LOOPCTRL lived'
 source_file && tests '1 2 2' '2 1 2'
 
+# A package can be run in two halves, to fit in the parts of CI: the negated conditions, and every other
+# kind. Each half looks only at its own allowed lines, and one of them at the changes by hand.
+printf 'package p\n\nfunc Max(a, b int) int {\n\tif a > b {\n\t\treturn a\n\t}\n\treturn b + 1\n}\n' >"$dir/internal/p/p.go"
+tests '1 2 3' '2 1 2' && allow "$equivalent" && hand "$(change 'return a' 'return b')"
+expect pass 'p:negation: 1 mutants, 1 killed, 0 allowed' p:negation
+expect pass 'p:rest: 3 mutants, 2 killed, 1 allowed' p:rest
+expect fail 'no mutants' p:other
+hand && source_file && tests '1 2 2' '2 1 2'
+
+# A TMPDIR that ends in a slash, as on a Mac, must not leave "//" in the paths that tests are given.
+printf 'package p\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\nfunc TestTemp(t *testing.T) {\n\tif strings.Contains(os.TempDir(), "//") || Max(1, 2) != 2 || Max(2, 1) != 2 {\n\t\tt.Error(os.TempDir())\n\t}\n}\n' \
+  >"$dir/internal/p/p_test.go"
+TMPDIR=$(cd "$tmp" && pwd)/ expect pass 'p: 2 mutants, 1 killed, 1 allowed'
+tests '1 2 2' '2 1 2' && allow
+
 # Nothing that was not run may look like nothing that survived.
 echo 'package p' >"$dir/internal/p/p_test.go"
 expect fail 'no mutant was killed'
@@ -175,7 +190,7 @@ hand && allow
 
 # Stand-ins for gremlins. fake BODY: BODY runs with $out set to the report it was asked for.
 fake() {
-  printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done\n%s\n' "$1" >"$tmp/bin/gremlins"
+  printf '#!/bin/sh\nargs=$*; while [ $# -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done\n%s\n' "$1" >"$tmp/bin/gremlins"
   chmod +x "$tmp/bin/gremlins"
 }
 export MUTANTS_GREMLINS=$tmp/bin/gremlins
@@ -235,21 +250,30 @@ printf '#!/bin/sh\necho " $* " >"%s"\nexit 3\n' "$tmp/args" >"$tmp/bin/gremlins"
 expect fail 'gremlins failed'
 grep -q ' --workers 1 ' "$tmp/args" || { echo "mutants-test.sh: gremlins was not given one worker" >&2 && failed=1; }
 
-# The parts of the CI job: together they run every package of the judge, each one once.
+# The parts of the CI job: together they run every package of the judge, and each kind of mutant on it once.
 judge=(agree breaks fired follow noticed questions record storejudge)
 for name in "${judge[@]}"; do
   mkdir -p "$dir/internal/$name"
   sed "s/^package p/package $name/" "$dir/internal/p/p.go" >"$dir/internal/$name/p.go"
 done
+every=$(printf -- '--%s=true\n' arithmetic-base conditionals-boundary conditionals-negation increment-decrement \
+  invert-assignments invert-bitwise invert-bwassign invert-logical invert-loopctrl invert-negatives \
+  remove-self-assignments)
 report KILLED
+fake "$(tail -n +3 "$tmp/bin/gremlins"); echo \"\$args\" >>\"$tmp/flags\""
 for parts in 2 3; do
-  : >"$tmp/ran"
+  : >"$tmp/ran" && : >"$tmp/flags"
   for ((i = 1; i <= parts; i++)); do
     expect pass 'mutants, ' part "$i" "$parts"
-    sed -n 's/^\([a-z]*\): [0-9]* mutants, .*/\1/p' "$tmp/out" >>"$tmp/ran"
+    sed -n 's/^\([a-z]*\)[:a-z]*: [0-9]* mutants, .*/\1/p' "$tmp/out" >>"$tmp/ran"
   done
-  ran=$(LC_ALL=C sort "$tmp/ran" | tr '\n' ' ')
+  ran=$(LC_ALL=C sort -u "$tmp/ran" | tr '\n' ' ')
   [ "$ran" = "${judge[*]} " ] || { echo "mutants-test.sh: $parts parts ran: $ran" >&2 && failed=1; }
+  for name in "${judge[@]}"; do
+    got=$(grep "/internal/$name\$" "$tmp/flags" | tr ' ' '\n' | grep '=true$' | LC_ALL=C sort) || got=''
+    [ "$got" = "$every" ] ||
+      { echo "mutants-test.sh: $parts parts, $name: not every kind of mutant once: $got" >&2 && failed=1; }
+  done
 done
 expect fail 'usage' part 3 2
 expect fail 'usage' part 0 2

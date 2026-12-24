@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Change the code that decides a verdict one line at a time. A test must fail each time.
 # Usage: scripts/mutants.sh [all | part I N | fuzz | NAME...]
-# NAME is a folder under internal/. "part I N" runs every Nth package, starting at the Ith, so that CI
+# NAME is a folder under internal/, or half of it: NAME:negation is its negated conditions and NAME:rest
+# every other kind of mutant. "part I N" runs every Nth package, starting at the Ith, so that CI
 # can share the work and the package list stays here.
 #
 # A mutant that no test kills needs a line in scripts/mutants-allowed.txt. gremlins changes only
@@ -9,9 +10,9 @@
 # from being trusted fails too: it must never look like "no survivors".
 set -euo pipefail
 
-# The order decides which part of the CI job a package is in. agree takes much longer than the others, and
-# stands where its part has the three quick ones.
-packages=(record breaks storejudge follow fired noticed questions agree)
+# The order decides which part of the CI job a package is in. agree takes about as long as all the others
+# together, so it is in two halves, which fall in two parts.
+packages=(record breaks storejudge fired follow noticed questions agree:negation agree:rest)
 fuzzed=(record breaks)
 
 gremlins_version=v0.6.0
@@ -31,7 +32,9 @@ mutators=(arithmetic-base conditionals-boundary conditionals-negation increment-
 root=$(cd "$(dirname "$0")/.." && pwd)
 allowed=$root/scripts/mutants-allowed.txt
 hand=$root/scripts/mutants-by-hand.txt
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutants.XXXXXX")
+# Without the slash that TMPDIR ends in on a Mac: tests compare paths under it, and "//" is not "/".
+base=${TMPDIR:-/tmp}
+tmp=$(mktemp -d "${base%/}/mutants.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 # Its own build cache: every mutant adds to it, and it goes away with the run. mutants-test.sh shares
 # one between its many runs.
@@ -63,13 +66,13 @@ check_allowed() {
     NF != 3 || $2 == "" || $3 == "" { print "line " NR ": want three fields with tabs between them"; bad = 1 }
     END { exit bad }
   ' "$hand" >&2 || die "bad $hand"
-  local file folder
+  local file folder known=" ${packages[*]} $* "
   while IFS=$'\t' read -r file _; do
     case $file in '' | '#'*) continue ;; esac
     [ -f "$root/$file" ] || die "a list of mutants names $file: no such file"
     folder=${file%/*}
     # A line for a package that is never mutated would sit there unchecked.
-    case " ${packages[*]} $* " in
+    case ${known//:/ :} in # "agree:rest" also knows agree
       *" ${folder#internal/} "*) ;;
       *) die "a list of mutants names $file: its package is not mutated" ;;
     esac
@@ -83,10 +86,24 @@ copy_tree() {
   tar -C "$root" --exclude=./.git --exclude=./.lab --exclude=node_modules -cf - . | tar -C "$tmp/tree" -xf -
 }
 
-# run_gremlins NAME: leave the report in $tmp/NAME.json.
+# wanted HALF MUTATOR: whether that half of a package tries it. No half is the whole package.
+wanted() {
+  case $1 in
+    '') true ;;
+    negation) [ "$2" = conditionals-negation ] ;;
+    rest) [ "$2" != conditionals-negation ] ;;
+    *) false ;; # no mutator: the run fails with "no mutants"
+  esac
+}
+
+# run_gremlins NAME HALF: leave the report in $tmp/NAME.json.
 run_gremlins() {
-  local name=$1 m flags=()
-  for m in "${mutators[@]}"; do flags+=("--$m=true"); done
+  local name=$1 m on flags=()
+  for m in "${mutators[@]}"; do
+    on=false
+    ! wanted "$2" "$m" || on=true
+    flags+=("--$m=$on")
+  done
   # One worker, always. gremlins reads one shared syntax tree to list the mutants while workers change it.
   # Commit b650552 says more workers reported living mutants as killed. That was not seen again: four
   # gave the same counts as one on record, breaks, storejudge, noticed, fired and questions.
@@ -148,16 +165,17 @@ code_at() {
   ' "$1"
 }
 
-# compare NAME: the survivors and the allowed lines of the package must be the same, one for one.
+# compare NAME HALF: the survivors and the allowed lines of the package must be the same, one for one.
 compare() {
-  local name=$1 total killed ok=0
+  local name=$1 half=$2 unit=$1${2:+:$2} total killed ok=0
   survivors "$name" >"$tmp/$name.found"
-  by_hand "$name" # after the line above: it adds to the results, and they are not for the allowed list
+  # After the line above: it adds to the results, and they are not for the allowed list. One half does it.
+  [ "$half" = negation ] || by_hand "$name"
   ! grep -q $'\tBY_HAND\t[^k]' "$tmp/$name.results" || ok=1 # one that was not killed; it said which
-  awk -F'\t' -v dir="internal/$name" '
+  awk -F'\t' -v dir="internal/$name" -v half="$half" '
     /^#/ || /^$/ { next }
     { folder = $1; sub(/\/[^\/]*$/, "", folder) }
-    folder == dir { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 }
+    folder == dir && (half == "" || ($2 == "CONDITIONALS_NEGATION") == (half == "negation")) { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 }
   ' "$allowed" | LC_ALL=C sort >"$tmp/$name.allowed"
   LC_ALL=C comm -23 "$tmp/$name.found" "$tmp/$name.allowed" >"$tmp/$name.new"
   LC_ALL=C comm -13 "$tmp/$name.found" "$tmp/$name.allowed" >"$tmp/$name.stale"
@@ -186,7 +204,7 @@ compare() {
   # When all is well, what was not killed is what is allowed. A change by hand never is.
   local left=allowed
   [ "$ok" -eq 0 ] || left="not killed, see above"
-  echo "$name: $((total)) mutants, $((killed)) killed, $((total - killed)) $left"
+  echo "$unit: $((total)) mutants, $((killed)) killed, $((total - killed)) $left"
   [ "$ok" -eq 0 ] || failed=1
 }
 
@@ -199,11 +217,11 @@ unchanged() {
 }
 
 mutate() {
-  local name
+  local unit name half
   failed=0
   command -v jq >/dev/null || die "jq is needed to read the report"
-  for name in "$@"; do
-    [ -d "$root/internal/$name" ] || die "no such package: internal/$name"
+  for unit in "$@"; do
+    [ -d "$root/internal/${unit%:*}" ] || die "no such package: internal/${unit%:*}"
   done
   check_allowed "$@"
   gremlins=${MUTANTS_GREMLINS:-} # set only by scripts/mutants-test.sh
@@ -213,11 +231,14 @@ mutate() {
     gremlins=$GOBIN/gremlins
   fi
   copy_tree
-  for name in "$@"; do
+  for unit in "$@"; do
+    name=${unit%:*}
+    half=${unit#"$name"}
+    half=${half#:}
     unchanged "$name" before
-    run_gremlins "$name"
+    run_gremlins "$name" "$half"
     # compare sets failed. "compare || ..." would switch set -e off inside it.
-    compare "$name"
+    compare "$name" "$half"
     unchanged "$name" after
   done
   return "$failed"
