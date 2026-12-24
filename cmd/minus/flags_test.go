@@ -9,6 +9,7 @@ import (
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
 const skip = "DELETE:/registry/configmaps/default/ghost"
@@ -48,6 +49,13 @@ func TestReadsTheFlags(t *testing.T) {
 		{"-run r1", "need -log"},
 		{"-part A", "need -log"},
 		{"stray -etcd 127.0.0.1:1", "stray -etcd 127.0.0.1:1"},
+		{"-swap-change UPDATE:/k", ""},
+		{"-double-change CREATE:/k -late 2s", ""},
+		{"-early-progress CREATE:/k", ""},
+		{"-swap-change CREATE:/k", "want UPDATE:key"},
+		{"-double-change PUT:/k", "want CREATE:key"},
+		{"-early-progress UPDATE:/k", "want CREATE:key"},
+		{"-swap-change UPDATE:/k -double-change CREATE:/k", "only one promise flag"},
 	}
 	for _, c := range cases {
 		_, err := parse(strings.Fields(c.args))
@@ -78,6 +86,24 @@ func TestKeepsWhatTheFlagsSay(t *testing.T) {
 	}
 }
 
+// The log names the flag, and the judge looks for the name of the row.
+func TestEveryFlagNamesItselfInTheRunLine(t *testing.T) {
+	for _, row := range rows.All() {
+		if !slices.ContainsFunc(promises, func(p promise) bool { return p.name == row.Flag }) {
+			continue // a row whose flag is not built yet, or has none
+		}
+		o, err := parse([]string{"-" + row.Flag, row.Target})
+		if line := o.runLine("c"); err != nil || line.Flag != row.Flag || line.Target != row.Target {
+			t.Errorf("row %d: %v %+v", row.Number, err, line.Setting)
+		}
+	}
+	for i := range 4 {
+		if want := rows.All()[i].Flag; promises[i].name != want {
+			t.Errorf("flag %d is %q, want %q", i+1, promises[i].name, want)
+		}
+	}
+}
+
 func TestSaysWhichCommitItWasBuiltFrom(t *testing.T) {
 	revision := debug.BuildSetting{Key: "vcs.revision", Value: "abc"}
 	modified := debug.BuildSetting{Key: "vcs.modified", Value: "true"}
@@ -90,20 +116,20 @@ func TestSaysWhichCommitItWasBuiltFrom(t *testing.T) {
 	}
 }
 
-// The table holds one flag today. With a second one made up here, two flags and two flags in one
-// value are both refused.
+// With a flag made up here beside those of the table, two flags and two flags in one value are
+// both refused.
 func TestOnlyOnePromiseFlag(t *testing.T) {
-	table := append(slices.Clone(promises), promise{"swap-change", "made up", breaks.Parse})
+	table := append(slices.Clone(promises), promise{"made-up", "made up", breaks.Parse})
 	for name, c := range map[string]struct {
 		args   []string
 		refuse string
 	}{
-		"the second alone":     {[]string{"-swap-change", "PUT:/k"}, ""},
-		"two flags":            {[]string{"-skip-change", skip, "-swap-change", "PUT:/k"}, "only one promise flag"},
-		"two, and a delay":     {[]string{"-swap-change", "PUT:/k", "-skip-change", skip, "-late", "2s"}, "only one"},
-		"two in one value":     {[]string{"-skip-change", skip + " -swap-change PUT:/k"}, "without spaces or commas"},
-		"two targets, a comma": {[]string{"-swap-change", "PUT:/k,DELETE:/j"}, "without spaces or commas"},
-		"two on two lines":     {[]string{"-swap-change", "PUT:/k\nDELETE:/j"}, "without spaces or commas"},
+		"the second alone":     {[]string{"-made-up", "PUT:/k"}, ""},
+		"two flags":            {[]string{"-skip-change", skip, "-made-up", "PUT:/k"}, "only one promise flag"},
+		"two, and a delay":     {[]string{"-made-up", "PUT:/k", "-skip-change", skip, "-late", "2s"}, "only one"},
+		"two in one value":     {[]string{"-skip-change", skip + " -made-up PUT:/k"}, "without spaces or commas"},
+		"two targets, a comma": {[]string{"-made-up", "PUT:/k,DELETE:/j"}, "without spaces or commas"},
+		"two on two lines":     {[]string{"-made-up", "PUT:/k\nDELETE:/j"}, "without spaces or commas"},
 	} {
 		_, err := parseWith(c.args, table)
 		if c.refuse == "" && err != nil || c.refuse != "" && (err == nil || !strings.Contains(err.Error(), c.refuse)) {

@@ -1,29 +1,43 @@
 package breaks
 
-import "google.golang.org/protobuf/encoding/protowire"
+import (
+	"slices"
+
+	"google.golang.org/protobuf/encoding/protowire"
+)
 
 // eventsField is the number of the events field in etcd's WatchResponse.
 const eventsField protowire.Number = 11
 
-// cut returns response without the events marked in drop, counted from 0 in the order they
-// appear. It copies every other byte as it is. Encoding the decoded message again could move
-// or rewrite fields, and then minus would change more than its flag says.
-func cut(response []byte, drop []bool) ([]byte, error) {
-	out := make([]byte, 0, len(response))
-	event := 0
+// split returns the fields of response as they are on the wire, and which of them are events, in
+// the order they appear. Encoding the decoded message again could move or rewrite fields, and
+// then minus would change more than its flag says. So the flags move these pieces around.
+func split(response []byte) (fields [][]byte, events []int, err error) {
 	for len(response) > 0 {
 		number, typ, size := protowire.ConsumeField(response)
 		if size < 0 {
-			return nil, protowire.ParseError(size)
+			return nil, nil, protowire.ParseError(size)
 		}
-		isEvent := number == eventsField && typ == protowire.BytesType
-		if !isEvent || !drop[event] {
-			out = append(out, response[:size]...)
+		if number == eventsField && typ == protowire.BytesType {
+			events = append(events, len(fields))
 		}
-		if isEvent {
-			event++
-		}
+		fields = append(fields, response[:size])
 		response = response[size:]
 	}
-	return out, nil
+	return fields, events, nil
+}
+
+// cut returns response without the events marked in drop, counted from 0. It copies every other
+// byte as it is.
+func cut(response []byte, drop []bool) ([]byte, error) {
+	fields, events, err := split(response)
+	if err != nil {
+		return nil, err
+	}
+	for event, field := range events {
+		if drop[event] {
+			fields[field] = nil
+		}
+	}
+	return slices.Concat(fields...), nil
 }
