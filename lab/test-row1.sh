@@ -137,7 +137,7 @@ ran_as() { # VARIANT NAME FLAG
   local dir part
   dir=$(echo "$results/$1"-*)
   for part in a b; do
-    [[ $(gzip -dc "$dir/$part/minus.jsonl.gz" | head -n 1) == *$3* ]] || fail "$1: run $part did not run with $3"
+    [[ $(gzip -dc "$dir/$part/minus.jsonl.gz" | sed -n 1p) == *$3* ]] || fail "$1: run $part did not run with $3"
   done
   [ "$(gzip -dc "$dir/a/saved/result.json.gz")" = "expects $2" ] || fail "$1: etcd's checker is not expected to say $2"
   [ "$(gzip -dc "$dir/b/observation.jsonl.gz")" = "minutes 1" ] || fail "$1: the client of run B did not get the minutes"

@@ -201,7 +201,7 @@ cat >"$T/bin/go" <<'EOF'
 "$SQUATTER" --data-dir="$T/squatter" --listen-client-urls="http://127.0.0.1:$TAKE" \
   --advertise-client-urls="http://127.0.0.1:$TAKE" --listen-peer-urls="http://127.0.0.1:$PEER" >"$T/squatter.log" 2>&1 &
 echo $! >"$T/squatter.pid"
-for _ in $(seq 300); do curl -fsS "http://127.0.0.1:$TAKE/health" >/dev/null 2>&1 && break; sleep 0.2; done
+for _ in $(seq 300); do curl -fsS --max-time 5 "http://127.0.0.1:$TAKE/health" >/dev/null 2>&1 && break; sleep 0.2; done
 exec "$REAL_GO" "$@"
 EOF
 chmod +x "$T/bin/go"
@@ -218,6 +218,32 @@ taken() { # PORT NAME: the server NAME, whose port is taken, must not count as r
 }
 taken "$ports" etcd
 taken $((ports + 1)) minus
+
+# A request to etcd that gets no answer must not hold up the run for ever, as happened once on GitHub.
+# For the first one, etcd is frozen: the system takes the connection and nothing answers.
+cat >"$T/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+[ ! -e "$T/froze" ] || exec "$REAL_CURL" "$@"
+: >"$T/froze"
+pid=$(pgrep -f "etcd --data-dir=etcd-data --listen-client-urls=http://127.0.0.1:$ASKED ")
+kill -STOP "$pid"
+"$REAL_CURL" "$@" &
+asked=$!
+(sleep 60; kill "$asked" && : >"$T/hung") >/dev/null 2>&1 &
+guard=$!
+status=0
+wait "$asked" || status=$?
+pkill -P "$guard"
+kill -CONT "$pid"
+exit "$status"
+EOF
+chmod +x "$T/bin/curl"
+rm "$T/bin/go" # the squatter is done with
+env REAL_CURL="$(command -v curl)" ASKED="$ports" PATH="$T/bin:$PATH" RUN_NAME=test-exit PORT_BASE="$ports" \
+  "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1 || { cat "$T/out" >&2; fail "the run failed after a request without an answer"; }
+[ -e "$T/froze" ] || fail "run.sh did not ask etcd with curl"
+[ ! -e "$T/hung" ] || fail "run.sh waits without a limit for an answer of etcd"
+free "$ports"
 
 # together WANT NAME BASE NAME BASE: two runs started at once. WANT of them get as far as their
 # command: both when they share nothing, one when they share a folder or ports.
