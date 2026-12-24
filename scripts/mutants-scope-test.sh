@@ -46,6 +46,9 @@ expect pass 'every package under internal/ is mutated or has a reason' check
 package rows
 expect fail 'rows: in no part and not in the list of packages that are not mutated' check
 expect fail 'rows: in no part' part 1 4
+expect fail 'rows: in no part' list HEAD HEAD
+expect fail 'rows: in no part' affected HEAD HEAD
+expect fail 'rows: in no part'
 rm -r "$dir/internal/rows"
 mv "$dir/internal/shape" "$tmp/shape"
 expect fail 'shape: listed, but there is no such package' check
@@ -64,6 +67,10 @@ scope 's/"fakeetcd: /"record: /'
 expect fail 'record: mutated and in the list of packages that are not' check
 scope 's/"fakeetcd: .*"/"fakeetcd"/'
 expect fail 'fakeetcd: no reason' check
+mkdir "$dir/internal/shape/wire" && echo 'package wire' >"$dir/internal/shape/wire/w.go"
+scope 's|"fakeetcd: |"shape/wire: a reason" &|'
+expect fail 'shape/wire: deeper than internal/NAME' check
+rm -r "$dir/internal/shape/wire"
 scope ''
 
 # The parts of the CI job: together they run every package of the judge, and each kind of mutant once.
@@ -118,13 +125,18 @@ change() {
   for path in "$@"; do mkdir -p "$(dirname "$dir/$path")" && echo >>"$dir/$path"; done
   head=$(commit change)
 }
+# tried 'NAME...' WHAT: what is tried for the change from base to head.
+tried() {
+  local want=$1 got
+  got=$(cd "$tmp" && "$dir/scripts/mutants.sh" list "$base" "$head" 2>&1 | LC_ALL=C sort | tr '\n' ' ') || got="failed: $got"
+  [ "$got" = "${want:+$want }" ] || fail "${*:2}: want '$want', got '$got'"
+}
 # reaches 'NAME...' PATH...: what is tried when these files change.
 reaches() {
-  local want=$1 got
+  local want=$1
   shift
   change "$@"
-  got=$(cd "$tmp" && "$dir/scripts/mutants.sh" list "$base" "$head" 2>&1 | LC_ALL=C sort | tr '\n' ' ') || got="failed: $got"
-  [ "$got" = "${want:+$want }" ] || fail "line ${BASH_LINENO[0]}: $*: want '$want', got '$got'"
+  tried "$want" "$*"
 }
 all='agree:negation agree:rest breaks fired follow noticed questions record runfolder storejudge'
 reaches 'agree:negation agree:rest fired follow noticed questions record' internal/record/p.go
@@ -144,6 +156,20 @@ done
 g checkout -q --detach "$base"
 g commit -q --allow-empty -m empty
 expect pass '^storejudge$' list "$base" HEAD
+
+# A moved file counts where it was and where it is. A test that leaves a package weakens it.
+g checkout -q --detach "$base"
+mkdir -p "$dir/docs" && g mv internal/breaks/p_test.go docs/p_test.go.txt
+head=$(commit moved)
+tried 'breaks' 'a test moved out of breaks'
+
+# What main got after the branch left it is not part of the change.
+change internal/follow/p.go
+main=$head
+change internal/breaks/p.go
+fork=$base base=$main
+tried 'breaks' 'main went on'
+base=$fork
 
 # A failure of git or of go list is a failure, never "nothing is affected".
 expect fail 'cannot compare' list no-such-commit HEAD

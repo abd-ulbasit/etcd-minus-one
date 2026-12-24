@@ -58,6 +58,8 @@ check_scope() {
   listed+=("${mutated[@]}")
   for name in $found; do
     name=${name#"$prefix"}
+    # changed() knows a file by the first folder under internal/ only.
+    [[ $name != */* ]] || { say "$name: deeper than internal/NAME, so a change to it is not followed" && bad=1; }
     [[ " ${listed[*]} " == *" $name "* ]] ||
       { say "$name: in no part and not in the list of packages that are not mutated" && bad=1; }
   done

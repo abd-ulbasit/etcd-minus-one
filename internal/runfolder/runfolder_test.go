@@ -231,6 +231,14 @@ func TestProblems(t *testing.T) {
 		}, []string{"b/apiserver-1.log: ", "b/apiserver-2.log: the first line is not"}},
 		"another ID": {text("b/apiserver-2.log", "run id2\n"),
 			[]string{`run IDs differ: want.json has "id1", b/apiserver-2.log has "id2"`}},
+		"another ID in a file of package record": {func(t *testing.T, dir string) {
+			lines(t, filepath.Join(dir, "b/metrics.jsonl"), record.MetricsFile,
+				record.Run{ID: "id2", Part: "B", Commit: "c4"})
+		}, []string{`run IDs differ: want.json has "id1", b/metrics.jsonl has "id2"`}},
+		"another ID in the saved run": {func(t *testing.T, dir string) {
+			remove("a/saved")(t, dir)
+			saved(t, filepath.Join(dir, "a", "saved"), "id2")
+		}, []string{`run IDs differ: want.json has "id1", a/saved has "id2"`}},
 		// Without an ID in want.json there is nothing to compare the files with.
 		"no ID to compare": {text("want.json", `{"row":1,"variant":"twin","run":""}`),
 			[]string{"no run ID"}},
