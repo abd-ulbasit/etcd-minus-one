@@ -232,7 +232,7 @@ taken "$ports" etcd
 taken $((ports + 1)) minus
 
 # A request to etcd that gets no answer must not hold up the run, as it once did for 17 minutes: see
-# etcd_up in run.sh.
+# ready in etcd.sh.
 # For the first request etcd is frozen: the system takes the connection and nothing answers, so curl
 # must give up by itself (status 28). Without a short limit it is not even sent: it might never end.
 cat >"$T/bin/curl" <<'EOF'

@@ -14,9 +14,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   etcd=$ROOT/lab/etcd.sh
   server() { cat "$RUN/etcd.pid"; }
   # etcd's JSON API: keys and values are base64.
-  kv() { curl -fsS --max-time 5 "http://127.0.0.1:$ETCD_PORT/v3/kv/$1" -d "$2"; }
+  # The limit only ends a hang: a busy machine may take long.
+  kv() { curl -fsS --max-time 60 "http://127.0.0.1:$ETCD_PORT/v3/kv/$1" -d "$2"; }
   put() { kv put "{\"key\":\"$1\",\"value\":\"dg==\"}" >/dev/null || fail "writing key $1 failed"; }
-  has() { [[ $(kv range "{\"key\":\"$1\"}") == *'"count":"1"'* ]]; }
+  # No answer is not the same as no key: "! has" must not pass because etcd is silent.
+  has() {
+    local out
+    out=$(kv range "{\"key\":\"$1\"}") || fail "reading key $1 failed"
+    [[ $out == *'"count":"1"'* ]]
+  }
+  # shellcheck disable=SC2329 # "refused" calls it
+  absent() (! has "$1") # in a subshell, so that "refused" can catch the failure of "has"
+  revision() { kv range '{"key":"YQ=="}' | grep -o '"revision":"[0-9]*"'; }
   # stub NAME SCRIPT: a "cp" that does SCRIPT first, in $T/NAME. etcd.sh copies while etcd is down.
   stub() {
     mkdir -p "$T/$1"
@@ -82,6 +91,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       [ ! -e "$RUN/etcd-copy" ] || fail "a copy that failed half way looks whole"
       "$etcd" start
       "$etcd" copy
+      # What the failed copy left behind must not be part of this one.
+      rev=$(revision)
+      put b2xk
+      "$etcd" put-back old
+      has YmVmb3Jl || fail "the copy after a failed one does not hold what was written before it"
+      ! has b2xk || fail "the copy after a failed one holds what was written after it"
+      [ "$(revision)" = "$rev" ] || fail "put-back old is at another revision than the copy"
       put bmV3
       refused "copying etcd-data to etcd-copy failed" env PATH="$T/half:$PATH" "$etcd" put-back now
       "$etcd" start
@@ -92,13 +108,47 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       refused "etcd-data is gone" "$etcd" start
       mv "$RUN/away" "$RUN/etcd-data"
       "$etcd" start ;;
-    stopped) "$etcd" stop ;;
+    stopped)
+      "$etcd" stop
+      refused "reading key b2xk failed" absent b2xk ;;
     killed)
       old=$(server)
       kill -9 "$old"
       while kill -0 "$old" 2>/dev/null; do sleep 0.1; done
       refused "etcd ended before the run did" "$etcd" copy
       refused "etcd ended before the run did" "$etcd" start ;;
+    stale) # etcd is gone, and its number in etcd.pid now belongs to another process
+      old=$(server)
+      kill -9 "$old"
+      while kill -0 "$old" 2>/dev/null; do sleep 0.1; done
+      # stand_in CLIENT_PORT PEER_PORT: a "sleep" that looks like the etcd on these ports. $other is it.
+      stand_in() {
+        local line="/x/etcd --data-dir=etcd-data --listen-client-urls=http://127.0.0.1:$1 --x"
+        line+=" --listen-peer-urls=http://127.0.0.1:$2 --y"
+        set -m # as etcd, the head of its own process group
+        bash -c "exec -a '$line' sleep 300" >/dev/null 2>&1 &
+        other=$!
+        set +m
+        disown "$other"
+        until [[ $(ps -ww -p "$other" -o command=) == "$line "* ]]; do
+          kill -0 "$other" 2>/dev/null || fail "a stand-in for etcd did not start"
+          sleep 0.1
+        done
+        echo "$other" >"$RUN/etcd.pid"
+      }
+      # With both ports right it passes for this run's etcd, so below only the port can tell.
+      stand_in "$ETCD_PORT" "$ETCD_PEER_PORT"
+      "$etcd" stop
+      ! kill -0 "$other" 2>/dev/null || fail "stop did not end a stand-in on both ports of the run"
+      for both in "$ETCD_PORT 1" "1 $ETCD_PEER_PORT" "1 2"; do
+        read -r client peer <<<"$both"
+        stand_in "$client" "$peer"
+        for verb in copy stop; do
+          refused "etcd ended before the run did" "$etcd" "$verb"
+          kill -0 "$other" 2>/dev/null || fail "$verb killed a process that is not this run's etcd ($both)"
+        done
+        kill "$other"
+      done ;;
     frozen) # a stopped process cannot act on SIGTERM. "sleep" moves the clock of etcd.sh on.
       kill -STOP "$(server)"
       # shellcheck disable=SC2329 # etcd.sh calls it
@@ -121,6 +171,16 @@ exec \"\$REAL_CP\" \"\$@\""
       stub run "trap '' TERM; kill -TERM $PPID; while [ ! -e '$RUN/stopping' ]; do sleep 0.1; done
 exec \"\$REAL_CP\" \"\$@\""
       PATH="$T/run:$PATH" "$etcd" copy ;;
+    signal-start) # to etcd.sh, while its new etcd is starting
+      # The first "curl" that asks whether it is ready signals and fails. Later ones succeed, so a
+      # start that went on waiting would end well.
+      mkdir "$T/early"
+      # shellcheck disable=SC2016 # the stand-in expands it, not this script
+      printf '#!/bin/sh\n[ -e "%s" ] && exit 0\n: >"%s"\nkill -TERM $PPID\nexit 1\n' \
+        "$T/signalled" "$T/signalled" >"$T/early/curl"
+      chmod +x "$T/early/curl"
+      refused "stopped etcd before it was ready" env PATH="$T/early:$PATH" "$etcd" copy
+      [ ! -e "$RUN/etcd.pid" ] || fail "an interrupted start left its etcd running" ;;
     late) # a call by hand, outside the command's process group, that outlives the command
       stub late "trap '' TERM HUP; : >'$T/in-late'; while [ ! -e '$RUN/stopping' ]; do sleep 0.1; done
 sleep 3; exec \"\$REAL_CP\" \"\$@\""
@@ -154,11 +214,14 @@ etcd_case half-copy 0
 etcd_case stopped 1 "etcd was stopped and not started again"
 etcd_case killed 1 "etcd ended before the run did"
 no_restart killed
+etcd_case stale 1 "etcd ended before the run did"
+no_restart stale
 etcd_case frozen 1 "etcd was stopped and not started again"
 etcd_case taken 1 "etcd was stopped and not started again"
 rm -rf "${T:?}/squatter" # it was in the command's process group, which the run has stopped
 etcd_case signal-self 1 "etcd was stopped and not started again"
 no_restart signal-self
+etcd_case signal-start 1 "etcd was stopped and not started again"
 etcd_case signal-run 143
 no_restart signal-run
 etcd_case late 1 "etcd was stopped and not started again"
