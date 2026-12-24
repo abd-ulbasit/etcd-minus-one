@@ -7,6 +7,7 @@ import (
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runfolder"
 )
 
 // whoNoticed compares the signals of three breaks with those of the six other runs. A run whose
@@ -28,7 +29,7 @@ func (a *Agreement) whoNoticed(rulesDir string) {
 		if run.blind != nil {
 			a.refuse("%s: who noticed: %v", run.Dir, run.blind)
 		}
-		if run.files.variant == fired.Break {
+		if run.files.Variant == fired.Break {
 			breaks = append(breaks, signals)
 		} else {
 			others = append(others, signals)
@@ -46,12 +47,12 @@ func (a *Agreement) whoNoticed(rulesDir string) {
 }
 
 func signalsOf(run Run) (noticed.Set, error) {
-	log, err := openPlainOrZipped(filepath.Join(run.Dir, "b", "apiserver-1.log"))
+	log, err := runfolder.Open(filepath.Join(run.Dir, "b", "apiserver-1.log"))
 	if err != nil {
 		return nil, fmt.Errorf("b/apiserver-1.log: %w", err)
 	}
 	defer log.Close()
-	return noticed.Signals(run.files.observation, run.files.metrics, log)
+	return noticed.Signals(run.files.Observation, run.files.Metrics, log)
 }
 
 func tell(rows []noticed.Row, rulesDir string, rules noticed.Rules) []string {

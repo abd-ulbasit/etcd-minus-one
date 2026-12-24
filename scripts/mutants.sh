@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Change the code that decides a verdict one line at a time. A test must fail each time.
-# Usage: scripts/mutants.sh [all | part I N | fuzz | NAME...]
+# Usage: scripts/mutants.sh [all | part I N [affected BASE HEAD] | affected BASE HEAD | list BASE HEAD |
+#                            check | fuzz | NAME...]
 # NAME is a folder under internal/, or half of it: NAME:negation is its negated conditions and NAME:rest
-# every other kind of mutant. "part I N" runs every Nth package, starting at the Ith, so that CI
-# can share the work and the package list stays here.
+# every other kind of mutant. "part I N" runs one of the N parts of scripts/mutants-scope.sh, so that CI
+# can share the work. "affected" tries only what the change from BASE to HEAD can reach, "list" prints
+# what that is, and "check" compares the lists of packages with the folders.
 #
 # A mutant that no test kills needs a line in scripts/mutants-allowed.txt. gremlins changes only
 # operators; where that says next to nothing, scripts/mutants-by-hand.txt has more changes. Anything that keeps the run
 # from being trusted fails too: it must never look like "no survivors".
 set -euo pipefail
 
-# The order decides which part of the CI job a package is in. agree takes about as long as all the others
-# together, so it is in two halves, which fall in two parts.
-packages=(record breaks storejudge fired follow noticed questions agree:negation agree:rest)
 fuzzed=(record breaks)
 
 gremlins_version=v0.6.0
@@ -45,6 +44,8 @@ export GOFLAGS="${GOFLAGS:-} -count=1 -vet=off"
 
 # shellcheck source=scripts/mutants-try.sh
 source "$root/scripts/mutants-try.sh"
+# shellcheck source=scripts/mutants-scope.sh
+source "$root/scripts/mutants-scope.sh"
 
 say() { echo "mutants.sh: $*" >&2; }
 die() { say "$@"; exit 1; }
@@ -259,17 +260,43 @@ fuzz() {
   done
 }
 
+usage() { die "usage: mutants.sh part I N [affected BASE HEAD], or affected BASE HEAD, or list BASE HEAD"; }
+
 case ${1:-all} in
   all)
+    check_scope
     mutate "${packages[@]}"
     fuzz
     ;;
-  fuzz) fuzz ;;
+  fuzz)
+    [ $# -eq 1 ] || usage
+    fuzz
+    ;;
+  check)
+    check_scope
+    echo 'mutants.sh: every package under internal/ is mutated or has a reason'
+    ;;
+  list)
+    [ $# -eq 3 ] || usage
+    check_scope
+    affected_units "$2" "$3" "${packages[@]}"
+    ;;
+  affected)
+    [ $# -eq 3 ] || usage
+    check_scope
+    affected '' "$2" "$3" "${packages[@]}"
+    ;;
   part)
-    [ "${2:-0}" -ge 1 ] && [ "$2" -le "${3:-0}" ] || die "usage: mutants.sh part I N"
-    chosen=()
-    for ((i = $2 - 1; i < ${#packages[@]}; i += $3)); do chosen+=("${packages[i]}"); done
-    mutate "${chosen[@]}"
+    [ "${3:-0}" -eq ${#parts[@]} ] || die "there are ${#parts[@]} parts, not ${3:-0}"
+    [ "${2:-0}" -ge 1 ] && [ "$2" -le "$3" ] || usage
+    read -ra chosen <<<"${parts[$2 - 1]}"
+    check_scope
+    if [ $# -eq 3 ]; then
+      mutate "${chosen[@]}"
+    else
+      [ $# -eq 6 ] && [ "$4" = affected ] || usage
+      affected " of part $2 of $3" "$5" "$6" "${chosen[@]}"
+    fi
     ;;
   *) mutate "$@" ;;
 esac
