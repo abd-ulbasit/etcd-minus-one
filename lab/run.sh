@@ -39,15 +39,15 @@ if [ -n "${MINUS_FLAGS+set}" ]; then
   minus_args+=("${flags[@]}")
 fi
 
-# Two runs in one folder would delete each other's files, even on different ports. The lock is taken
-# in one step and lies outside the folder, which is deleted below.
+# Two runs in one folder would delete each other's files, even on different ports. The lock lies outside
+# the folder, which is deleted below.
 lock=$LAB/$RUN_NAME.lock
 mkdir -p "$LAB"
-if ! mkdir "$lock" 2>/dev/null; then
-  echo "another run is using .lab/$RUN_NAME: pick another RUN_NAME (if none is, remove .lab/$RUN_NAME.lock)" >&2
+if ! take_lock "$lock"; then
+  echo "another run is using .lab/$RUN_NAME, or .lab cannot be written: pick another RUN_NAME (if none is, remove .lab/$RUN_NAME.lock)" >&2
   exit 1
 fi
-trap 'rmdir "$lock"' EXIT
+trap 'rm "$lock"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -116,7 +116,7 @@ cleanup() {
       [ "$status" -ne 0 ] || status=1
     fi
   done
-  rmdir "$lock"
+  rm "$lock"
   [ "$status" -eq 0 ] || echo "failed: logs are in .lab/$RUN_NAME" >&2
   exit "$status"
 }
@@ -126,9 +126,9 @@ trap cleanup EXIT
 
 # Ready means that our own server says in its own log that it listens. An answer on the port alone
 # may come from another run's server, started at the same moment, while ours fails to bind.
-# The limit on curl: a run on GitHub hung with this curl still running, and was
-# cancelled after 18 minutes: https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51473102197
-# With the limit, a request without an answer ends and wait_for asks again.
+# The limit on curl: an etcd that waits for its data folder, because another one has it open, takes a
+# request and never answers. A run on GitHub hung like that and was cancelled after 17 minutes:
+# https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51473102197
 etcd_up() { grep -q '"ready to serve client requests"' etcd.log && curl -fsS --max-time 5 "http://127.0.0.1:$ETCD_PORT/health"; }
 # The whole line: when minus cannot bind, its error says "listening on ..." too.
 minus_up() { grep -qE 'listening on [0-9.]+:[0-9]+$' minus.log; }

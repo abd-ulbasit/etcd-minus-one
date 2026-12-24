@@ -57,10 +57,13 @@ Our searches found no published table of promise against cluster symptom. That i
 
 Each break has a **legal twin**: the same disturbance without breaking the promise. A slow message is allowed, a
 missing one is not. If the twin looks as bad as the break, the row shows slowness, not a broken promise.
+The twin must meet the same situation as its break. In row 5, for example, the object really was changed first. A twin that
+never met it proves nothing and is refused.
 **Late** always means the same thing: `minus` holds that message *and everything behind it*, then lets all of it go in order.
-In row 1 it is held for 2 seconds and must arrive in under 3, because after 3 seconds the API server
+In every row but 7 it is held for 2 seconds and must arrive in under 3, because after 3 seconds the API server
 [stops waiting](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/watch_cache.go#L49)
 for its own copy and [asks etcd](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/delegator.go#L161-L171).
+A single request, answer or refusal has nothing behind it. Then only that one is held, with the same limits, so that late means one thing.
 
 | | etcd promises | We break it by | Legal twin | What sets it off |
 |---|---|---|---|---|
@@ -70,13 +73,12 @@ for its own copy and [asks etcd](https://github.com/kubernetes/kubernetes/blob/v
 | 4 | "You are up to date" is true when it is said | saying it while a change is still held back | both are late | creating one, then listing |
 | 5 | A conditional write fails if the object changed first | removing the condition | the write is late, condition kept | two people patching different fields at once |
 | 6 | A confirmed write is stored | confirming a create, then deleting it in etcd and hiding both changes | the confirmation is late | creating one |
-| 7 | The revision number never goes back | putting back an older copy of etcd's data | a plain restart | creating one after the copy was made |
+| 7 | The revision number never goes back | putting back an older copy of etcd's data | the same steps, but the copy that is put back is made after etcd has stopped for the second time, so nothing is lost | creating one after the copy was made |
 | 8 | A read from cleaned-up history is refused | answering it with current data | the refusal is late | asking for page two of a list begun before the clean-up |
 | 9 | A read shows the latest confirmed write | answering from an older revision | the answer is late | reading right after an update |
 
-Number 7 is done to etcd's files, all others by `minus`. Rows 1 to 5 and 7 were tried in the spike and can be broken
-this way. The results are kept out of this document on purpose, so you can predict first. Rows 6, 8 and 9 are untried. If
-one turns out to be impossible for a small proxy, it is dropped and the table says so.
+Number 7 is done to etcd's files, all others by `minus`. All nine were tried and can be broken this way: rows 1 to 5 and 7
+in the spike, rows 6, 8 and 9 on 2026-12-24. The results are kept out of this document on purpose, so you can predict first.
 
 **Left out on purpose:** time limits, because etcd only promises to *choose* a limit and tell you, and its checker
 has no rule for a key that runs out normally (spike). Changing several keys as one unit, because Kubernetes writes one object at a time.
@@ -97,23 +99,33 @@ Every row is run in two ways, with the same flag:
 ```
 A. Is the promise really broken?     etcd's own test client -> minus -> etcd       judged by etcd's checker
 B. What does Kubernetes do then?     one small client with a watch -> kube-apiserver -> minus -> etcd
-                                                                                   judged by three questions
+                                                                                   judged by the questions below
 ```
 
 `minus` is a plain Go program that passes every message on unchanged unless its one flag matches. It logs what it
 received, what it sent on, and each time the flag did something. Everything runs directly on a laptop: no cluster and no
 container until milestone 3. kube-apiserver and etcd are the real, unmodified programs.
 
-**The three questions about Kubernetes**, asked about the objects our small test workload uses:
+In every row, each create and update adds its own mark to the object, so that an answer shows which writes it includes.
+Writes that overlap in time may end in either order.
+A second client, alike in every row, lists once after the row's steps and watches from that list.
+
+**The questions about Kubernetes**, asked about the objects our small test workload uses:
 1. Does every answer include all writes that were confirmed before it was asked for?
-2. Once the workload has been quiet for 30 seconds, do `get`, `list` and a watch opened before the break agree on which objects exist, and in which version?
-3. Did that watch see each object's changes in order, each one exactly once, with none missing?
+2. Once the workload has been quiet for 30 seconds, do `get`, `list`, a watch opened before the break and the watch of the second client agree on which objects exist, and in which version?
+3. Did the watch opened before the break see each object's changes in order, each one exactly once, with none missing?
+4. Row 8 only, for page two, in place of questions 1 and 2: does page two show the rest of the list as it was at page one, or is it refused as expired? Page one is judged by question 1, for the objects it shows.
+
+The marks, the second client and question 4 come with milestone 2. Runs of row 1 made before that are judged without them,
+until new runs replace them.
 
 They answer yes, no or "cannot judge", for example when a recording has a hole or the watch stalled. "Cannot judge" is never a yes
 and never counts as a broken promise. The questions do not say which promise was broken; that is what run A is for.
-The API server restart ends the watch opened before the break, so question 3 stops there. Questions 1 and 2 go on after it with a
-new watch, and clean runs and twins must be right there too. All three must be yes on every
-clean run and every legal twin. A break only counts if the log shows that the flag did its work. Row 8 may need a question of its own.
+The API server restart ends both watches, so question 3 stops there. Questions 1 and 2 go on after it with a
+new watch, and clean runs and twins must be right there too. In the break and the twin of row 7 etcd is stopped
+twice. After each stop the client only tries a get and a list, until both succeed, for at most 60 seconds. A failed try is not an
+answer. The pair that succeeds is judged like any other. The time is written down. All questions must be yes on every
+clean run and every legal twin. A break only counts if the log shows that the flag did its work.
 
 ## Milestones
 
@@ -122,7 +134,7 @@ Weeks assume 20 to 30 hours a week on this project alone, and are a guess.
 | | You can see | Done when | About |
 |---|---|---|---|
 | **0. Baseline** (setup, now) | `make baseline`: a real API server on a real etcd through a proxy that changes nothing, and the list of requests Kubernetes makes | The kinds of requests match the committed list. etcd's checker passes. The model in [specs/](../specs/README.md) passes and catches its three planted breaks | now |
-| **1. One promise, end to end** | Row 1, with its twin and a 20 minute timeline | Run A: etcd's checker names the broken promise, and passes the twin. Run B: at least one of the three questions is answered no, and all are yes for the twin. Three runs agree | week 1 |
+| **1. One promise, end to end** | Row 1, with its twin and a 20 minute timeline | Run A: etcd's checker names the broken promise, and passes the twin. Run B: at least one of the first three questions is answered no, and all are yes for the twin. Three runs agree | week 1 |
 | **2. All nine, one API server** | The first public table | Every row has three agreeing runs in which the flag did its work, and a twin, or says why not | weeks 2 to 3 |
 | **3. A whole cluster** | Rows 1, 4, 5 and 7 again, with real controllers and nodes: does a deleted Pod keep running, does a rollout stall? | Each effect is seen in the cluster's own objects, not only in our log | weeks 4 to 5 |
 | **4. Other stores** | The verdict on kine with SQLite and Postgres | The lost create of kine #861 on Postgres is caught in v0.17.7 and not in v0.17.8, using the forced timing from kine's own test. "Could not reproduce" is an allowed answer for anything that depends on luck | weeks 6 to 7 |
@@ -134,7 +146,7 @@ This is the project where checking tools fit best. There are three layers. You m
 
 1. **A model of the promise.** [specs/watch.qnt](../specs/watch.qnt) describes a watch in under 100 lines. The checker tries every order of events within a small size, about 150,000 situations. It passes as written and fails for each of three planted breaks, with the shortest story that goes wrong. One is row 1. The other two are two ways a store can get row 4 wrong. Rows 2 and 3 are not in the model.
 2. **An independent judge of the store.** etcd's own checker reads what its test client saw, together with etcd's log on disk, and says which promise was broken. In the spike it passed the clean run and the legal twin we gave it, and caught rows 1 to 5 and 7. It was never given Kubernetes traffic, and we do not plan to: that is why each row has a run A and a run B.
-3. **Our own judge of Kubernetes:** the three questions above. A test feeds it hand-written answers that are wrong in each way, and it must catch every one.
+3. **Our own judge of Kubernetes:** the questions above. A test feeds it hand-written answers that are wrong in each way, and it must catch every one.
 
 The model and the runs must also agree with each other. If the model says the client's copy goes wrong and the real
 cluster is fine, or the reverse, we have misunderstood something. That is the most valuable result we can get, and it is reported.
@@ -168,8 +180,8 @@ optimistic locking, compaction, how to say exactly what a system promises, and h
 | Somebody publishes this table first | Check again before milestone 2. If so, go straight to kine |
 | Results depend on timing | Three runs per row, and a legal twin. Rows that disagree are marked, not averaged |
 | The proxy itself causes the effect | The clean run goes through the same proxy and must pass |
-| etcd's checker needs etcd's own log, which kine does not have | Five of its watch checks work without the log, from a small copy of its code, and so do our three questions. Rebuild the log from `minus` only if that takes under a week |
-| Fewer than 4 of the 9 rows show anything a user would notice | Stop after milestone 2 and publish the short table |
+| etcd's checker needs etcd's own log, which kine does not have | Five of its watch checks work without the log, from a small copy of its code, and so do our questions. Rebuild the log from `minus` only if that takes under a week |
+| Fewer than 4 of the 9 rows show anything a user would notice. A row can only count when question 1, 2 or 4 is answered no in all three breaks | Stop after milestone 2 and publish the short table |
 
 ## Decisions
 
@@ -189,5 +201,6 @@ Compact and Status. The self-check is the `DetectCacheInconsistency` feature, on
 every 5 to 7.5 minutes ([source](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/consistency/checker.go)).
 Its design says that after a mismatch most requests are still served from the same memory. The deleted
 object timeline is one run of 26 minutes beside one clean run, which had three passing self-checks. Each break in rows 1 to 5
-and 7 was run twice. The metric is `apiserver_storage_consistency_checks_total`; the rule
+and 7 was run twice. Rows 6, 8 and 9 were tried on 2026-12-24 with a throwaway proxy, mostly once. That output is not
+published, and the runs of milestone 2 take its place. The metric is `apiserver_storage_consistency_checks_total`; the rule
 bundle searched was `kube-prometheus-stack` 96.9.4.
