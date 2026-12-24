@@ -11,7 +11,7 @@ parts=(
   "agree:rest"
   "agree:negation breaks noticed"
   "questions storejudge follow"
-  "record fired runfolder"
+  "record fired runfolder rows"
 )
 read -ra packages <<<"${parts[*]}"
 

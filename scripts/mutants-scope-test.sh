@@ -9,7 +9,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutants-scope-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export GOTOOLCHAIN=local GOWORK=off MUTANTS_GOCACHE=${MUTANTS_GOCACHE:-$tmp/cache} MUTANTS_COEFFICIENT=200
 
-judge=(agree breaks fired follow noticed questions record runfolder storejudge)
+judge=(agree breaks fired follow noticed questions record rows runfolder storejudge)
 others=(fakeetcd minus observe replay shape)
 failed=0
 fail() { echo "mutants-scope-test.sh: $*" >&2 && failed=1; }
@@ -43,13 +43,14 @@ expect() {
 
 # The lists against the folders.
 expect pass 'every package under internal/ is mutated or has a reason' check
-package rows
-expect fail 'rows: in no part and not in the list of packages that are not mutated' check
-expect fail 'rows: in no part' part 1 4
-expect fail 'rows: in no part' list HEAD HEAD
-expect fail 'rows: in no part' affected HEAD HEAD
-expect fail 'rows: in no part'
-rm -r "$dir/internal/rows"
+# A name that no real package will take.
+package unlistedplant
+expect fail 'unlistedplant: in no part and not in the list of packages that are not mutated' check
+expect fail 'unlistedplant: in no part' part 1 4
+expect fail 'unlistedplant: in no part' list HEAD HEAD
+expect fail 'unlistedplant: in no part' affected HEAD HEAD
+expect fail 'unlistedplant: in no part'
+rm -r "$dir/internal/unlistedplant"
 mv "$dir/internal/shape" "$tmp/shape"
 expect fail 'shape: listed, but there is no such package' check
 mv "$tmp/shape" "$dir/internal/shape"
@@ -138,7 +139,7 @@ reaches() {
   change "$@"
   tried "$want" "$*"
 }
-all='agree:negation agree:rest breaks fired follow noticed questions record runfolder storejudge'
+all='agree:negation agree:rest breaks fired follow noticed questions record rows runfolder storejudge'
 reaches 'agree:negation agree:rest fired follow noticed questions record' internal/record/p.go
 reaches 'breaks' internal/breaks/p_test.go
 reaches 'questions' internal/questions/testdata/a.json
