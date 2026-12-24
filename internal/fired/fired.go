@@ -10,7 +10,8 @@
 // It also says what it wants minus to log. A swap marks every message it moved or rewrote
 // "swapped", at least the one that left first. A doubled change marks its message "doubled".
 // The change held in rows 2 and 4 may be marked "held", and in row 4 it must be, while each
-// message that passed it is marked "overtook".
+// message that passed it is marked "overtook". In row 4 no watch is sent the change before the
+// delay of the row has gone by since minus first saw it.
 package fired
 
 import (
@@ -49,6 +50,7 @@ type Want struct {
 	Variant Variant
 	Target  string        // TYPE:KEY, as given to the flag
 	Late    time.Duration // the delay of the twin, 0 for the others
+	hold    time.Duration // the delay of the row, for a break that holds the change
 }
 
 // Report is what an accepted log says. Times are those of the log, microseconds since 1970.
@@ -88,7 +90,7 @@ func CheckRow(log record.Log, row rows.Row, variant Variant) (Report, error) {
 	if row.Flag != record.FlagSkipChange && log.Run.Format != record.Format2 {
 		return Report{}, fmt.Errorf("rule: a log of row %d is in format 2", row.Number)
 	}
-	want := Want{Variant: variant, Target: row.Target}
+	want := Want{Variant: variant, Target: row.Target, hold: row.Late}
 	if variant == Twin {
 		want.Late = row.Late
 	}

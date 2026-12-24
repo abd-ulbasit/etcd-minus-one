@@ -1,6 +1,7 @@
 package fired
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -32,6 +33,12 @@ func TestEarlyBreakRules(t *testing.T) {
 		{"the other change left early, unmarked", 4, Break, arrives(1, 4, 3, 3), "order on a stream"},
 		{"held ahead of the change", 4, Break, did(2, 1, record.DidHeld), "what is behind it are held"},
 		{"hidden as well", 4, Break, did(1, 4, record.DidHid), "another row's flag"},
+		{"the only progress may answer a cancel", 4, Break, drop(1, 4), left},
+		{"another stream got the change at once", 4, Break,
+			replace(2, 2, answer(2, 2, 2, 4, created)), "no watch got it earlier"},
+		{"another stream got it held, but not for long", 4, Break,
+			arrives(2, 2, 2, 2.1), "no watch got it earlier"},
+		{"held for 1.9 seconds", 4, Break, arrives(1, 2, 2, 3.9), "the first watch"},
 		{"answered for etcd", 4, Break, add(record.Close{Stream: 1, Status: "OK", T: at(5),
 			Ending: &record.Ending{TIn: at(5), StatusIn: "OK", Did: record.DidAnswered}}), "of its own"},
 		{"a call of its own", 4, Break, add(record.Open{Stream: 3, Method: methodWatch, T: at(5), For: 1}),
@@ -42,6 +49,8 @@ func TestEarlyBreakRules(t *testing.T) {
 func TestEarlyBreakThatPasses(t *testing.T) {
 	accepts(t, []planted{
 		{"progress for all watches", 4, Break, change(1, 3, func(m *record.Message) { m.Watch = -1 }), ""},
+		{"a watch that came back after the release", 4, Break, add(open(3, methodWatch),
+			plain(3, record.DirRequest, 1, 4.5), answer(3, 1, 5, 7, created)), ""},
 		{"progress left in the microsecond of the change", 4, Break, arrives(1, 3, 2.5, 4), ""},
 		{"the stream closed as etcd ended it", 4, Break, add(record.Close{Stream: 1, Status: "OK", T: at(5),
 			Ending: &record.Ending{TIn: at(5), StatusIn: "OK"}}), ""},
@@ -51,7 +60,9 @@ func TestEarlyBreakThatPasses(t *testing.T) {
 func TestEarlyTwinRules(t *testing.T) {
 	waited := "waited behind the held one"
 	refusesRows(t, []planted{
-		{"the only progress came after the release", 4, Twin, arrives(1, 3, 4.5, 4.5), waited},
+		{"the only progress came after the release", 4, Twin,
+			both(arrives(1, 3, 4.5, 4.5), arrives(1, 4, 4.6, 4.6)), waited},
+		{"the only progress may answer a cancel", 4, Twin, drop(1, 4), waited},
 		{"progress below the revision", 4, Twin,
 			change(1, 3, func(m *record.Message) { m.Revision = 3 }), waited},
 		{"progress of another watch", 4, Twin, change(1, 3, func(m *record.Message) { m.Watch = 1 }), waited},
@@ -70,4 +81,20 @@ func TestProgressForAllWatchesCountsInATwin(t *testing.T) {
 	accepts(t, []planted{
 		{"watch -1", 4, Twin, change(1, 3, func(m *record.Message) { m.Watch = -1 }), ""},
 	})
+}
+
+// Two watches of one stream: the first got the create at once, the second is the one that
+// was held and overtaken.
+func TestEarlyBreakHoldsEveryWatch(t *testing.T) {
+	l := logOfRow(4, Break,
+		answer(1, 2, 2, 4, created),
+		watchID(held(answer(1, 3, 2, 4, created), 4), 1),
+		watchID(marked(sentAt(answer(1, 4, 2.5, 4), 2.51), record.DidOvertook), 1),
+		watchID(sentAt(answer(1, 5, 3, 7, kept), 4), 1),
+	)
+	write(t, l)
+	_, err := CheckRow(l, row(4), Break)
+	if err == nil || !strings.Contains(err.Error(), "the first watch") {
+		t.Errorf("want refusal, got %v", err)
+	}
 }

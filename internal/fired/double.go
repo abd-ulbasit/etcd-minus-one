@@ -53,7 +53,9 @@ func copies(seen sightings, events record.Events) int {
 	return n
 }
 
-// checkDoubled is for one marked message: what left is what came, and more of the change.
+// checkDoubled is for one marked message: what left is what came, with copies of the change
+// right beside it. A copy further away would also break the order of the events, and a run
+// that breaks two promises says nothing about either.
 func checkDoubled(seen sightings, m record.Message) error {
 	i := slices.IndexFunc(m.EventsIn, seen.isTarget)
 	switch {
@@ -62,11 +64,13 @@ func checkDoubled(seen sightings, m record.Message) error {
 	case m.TOut == 0 && len(m.EventsOut) == 0:
 		return nil
 	}
-	added, ok := removed(m.EventsOut, m.EventsIn)
-	another := func(e record.Event) bool { return e != m.EventsIn[i] }
+	added := len(m.EventsOut) - len(m.EventsIn)
+	beside := func() record.Events {
+		return slices.Insert(slices.Clone(m.EventsIn), i, slices.Repeat(m.EventsIn[i:i+1], added)...)
+	}
 	switch {
-	case !ok || len(added) == 0 || slices.ContainsFunc(added, another):
-		return fmt.Errorf("rule: what left is what came, with copies of the change added")
+	case added < 1 || !slices.Equal(m.EventsOut, beside()):
+		return fmt.Errorf("rule: what left is what came, with copies of the change beside it")
 	case m.TOut != 0 && m.HashIn == m.HashOut:
 		return fmt.Errorf("rule: doubling changes the bytes: hash_out equals hash_in")
 	}

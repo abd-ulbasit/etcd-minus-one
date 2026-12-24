@@ -106,7 +106,10 @@ func (s sightings) got() []Got {
 func checkVariant(x index, seen sightings, rules flagRules, want Want) error {
 	switch want.Variant {
 	case Break:
-		return rules.breaks(x, seen)
+		if err := rules.breaks(x, seen); err != nil || !rules.holds {
+			return err
+		}
+		return checkDelays(x, seen, want.hold.Microseconds())
 	case Twin:
 		return checkTwin(x, seen, rules, want.Late.Microseconds())
 	}
@@ -255,7 +258,13 @@ func movedPast(m record.Message, after []record.Message, watch, revision int64) 
 		newer := func(e record.Event) bool { return e.Revision > revision }
 		return m.Watch == watch && slices.ContainsFunc(m.EventsOut, newer)
 	}
-	if m.Revision < revision {
+	return progressPast(m, after, watch, revision)
+}
+
+// progressPast says whether m, a message without events, told the watch that it has all up to
+// the revision. after is what etcd sent on the same stream behind m.
+func progressPast(m record.Message, after []record.Message, watch, revision int64) bool {
+	if len(m.EventsIn) > 0 || m.Revision < revision {
 		return false
 	}
 	// Progress for all watches of a stream has watch -1. etcd also answers a refused create

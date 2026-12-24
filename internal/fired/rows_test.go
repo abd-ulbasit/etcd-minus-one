@@ -33,6 +33,65 @@ func TestRow1ByItsRow(t *testing.T) {
 	}
 }
 
+// Row 1 is judged the same in format 2, which also says when each key was created.
+func TestRow1InFormat2(t *testing.T) {
+	for variant, build := range good {
+		want, err1 := Check(build(), wants[variant])
+		l := inFormat2(build())
+		write(t, l)
+		got, err2 := CheckRow(l, row(1), variant)
+		if err1 != nil || err2 != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v, %v\ngot  %+v\nwant %+v", variant, err1, err2, got, want)
+		}
+	}
+}
+
+// inFormat2 gives a format 1 log what format 2 adds: the revision at which each key was
+// created, the call of each unary message and how etcd ended each stream.
+func inFormat2(l record.Log) record.Log {
+	created := map[string]int64{ghost: ghostPut.Revision, keep: 2}
+	add := func(events record.Events) {
+		for i, e := range events {
+			events[i].Created = record.Number{Set: true}
+			if e.Type == record.EventPut {
+				events[i].Created.N = created[e.Key]
+			}
+		}
+	}
+	l.Run.Format = record.Format2
+	methods := map[int]string{}
+	for i, line := range l.Lines {
+		switch m := line.(type) {
+		case record.Open:
+			methods[m.Stream] = m.Method
+		case record.Close:
+			m.Ending = &record.Ending{TIn: m.T, StatusIn: m.Status}
+			l.Lines[i] = m
+		case record.Message:
+			if m.WatchResponse != nil {
+				add(m.EventsIn)
+				add(m.EventsOut)
+			} else if methods[m.Stream] != methodWatch {
+				m.CallIn = callOf(methods[m.Stream], m.Dir)
+				m.CallOut = m.CallIn
+				l.Lines[i] = m
+			}
+		}
+	}
+	return l
+}
+
+func callOf(method, dir string) *record.Call {
+	if dir == record.DirResponse {
+		return &record.Call{CallAnswer: &record.CallAnswer{Revision: 1}}
+	}
+	r := &record.CallRequest{Op: record.CallRange, Key: ghost, Condition: record.Number{Set: true, N: -1}}
+	if method == methodCompact {
+		r.Op, r.Key = record.CallCompact, ""
+	}
+	return &record.Call{CallRequest: r}
+}
+
 // planted is one good log of a row with one mistake, and words from the rule that must refuse it.
 type planted struct {
 	name    string

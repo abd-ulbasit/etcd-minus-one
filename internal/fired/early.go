@@ -8,6 +8,9 @@ import (
 
 // The break of row 4: progress at or above the change left while the change was held, then
 // the change left. Only that makes "you are up to date" untrue when it is said.
+//
+// One stream is enough for that. But every watch has to be kept waiting, or the one that
+// matters, the API server's, may have had the change at once. checkVariant asks that.
 func checkEarly(x index, seen sightings) error {
 	for _, f := range x.order {
 		for _, m := range x.flows[f] {
@@ -26,10 +29,11 @@ func checkEarly(x index, seen sightings) error {
 			if held.Did != record.DidHeld || !seen.carriedBy(held) {
 				continue
 			}
-			for _, p := range messages[i+1:] {
+			for j := i + 1; j < len(messages); j++ {
+				p := messages[j]
 				// A held message that was never sent has t_out 0, so nothing left before it.
 				if p.Did == record.DidOvertook && p.TOut != 0 && p.TOut <= held.TOut &&
-					progressPast(seen, held, p) {
+					progressPast(p, messages[j+1:], held.Watch, seen.revision) {
 					return nil
 				}
 			}

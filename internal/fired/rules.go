@@ -12,9 +12,12 @@ type flagRules struct {
 	mark   string // what its break writes in did, besides "held"
 	passes bool   // a message with the mark may leave before the change
 	breaks func(index, sightings) error
-	// waits says that this message, which came in behind the held change, is what the break
-	// needs to happen later. It is nil where the held change alone is the situation.
-	waits    func(s sightings, held, later record.Message) bool
+	// holds says that the break keeps the change, for every watch, as long as the twin does.
+	holds bool
+	// waits says that the message later, which came in behind the held change, is what the
+	// break needs to happen later. after is what etcd sent on the stream behind it. waits is
+	// nil where the held change alone is the situation.
+	waits    func(s sightings, held, later record.Message, after []record.Message) bool
 	waitsFor string // the same in words
 }
 
@@ -25,14 +28,18 @@ func rulesOf(flag string) (flagRules, bool) {
 		record.FlagSwapChange: {mark: record.DidSwapped, passes: true, breaks: checkSwap,
 			waits: nextChange, waitsFor: "the next change of the key"},
 		record.FlagDoubleChange: {mark: record.DidDoubled, breaks: checkDouble},
-		record.FlagEarlyProgress: {mark: record.DidOvertook, passes: true, breaks: checkEarly,
-			waits: progressPast, waitsFor: "progress at or above its revision"},
+		record.FlagEarlyProgress: {mark: record.DidOvertook, passes: true, breaks: checkEarly, holds: true,
+			waits: progressBehind, waitsFor: "progress at or above its revision"},
 	}[flag]
 	return rules, known
 }
 
 // checkWaited wants a twin to have met the situation of its break: on some stream the
 // later message came in while the change was held, and left after it.
+//
+// A later change that etcd put into the held message itself does not count: it left with the
+// change, not after it, so it did not wait behind it. The break accepts both in one message,
+// so a good twin can be refused. It is then run again.
 func checkWaited(x index, seen sightings, rules flagRules) error {
 	if rules.waits == nil {
 		return nil
@@ -44,8 +51,9 @@ func checkWaited(x index, seen sightings, rules flagRules) error {
 				continue
 			}
 			// The order of a stream is checked, so a message that was sent left after the held one.
-			for _, later := range messages[i+1:] {
-				if later.TIn < held.TOut && later.TOut != 0 && rules.waits(seen, held, later) {
+			for j := i + 1; j < len(messages); j++ {
+				later := messages[j]
+				if later.TIn < held.TOut && later.TOut != 0 && rules.waits(seen, held, later, messages[j+1:]) {
 					return nil
 				}
 			}
@@ -54,20 +62,17 @@ func checkWaited(x index, seen sightings, rules flagRules) error {
 	return fmt.Errorf("rule: in a twin a later message waited behind the held one: %s", rules.waitsFor)
 }
 
-// progressPast is a message without events that tells the watch it has all up to the change.
-// Progress for all watches of a stream has watch -1.
-func progressPast(s sightings, held, later record.Message) bool {
-	return len(later.EventsIn) == 0 && later.Revision >= s.revision &&
-		(later.Watch == held.Watch || later.Watch == -1)
+func progressBehind(s sightings, held, later record.Message, after []record.Message) bool {
+	return progressPast(later, after, held.Watch, s.revision)
 }
 
-func newerOrProgress(s sightings, held, later record.Message) bool {
+func newerOrProgress(s sightings, held, later record.Message, after []record.Message) bool {
 	newer := func(e record.Event) bool { return e.Revision > s.revision }
-	return progressPast(s, held, later) ||
+	return progressBehind(s, held, later, after) ||
 		(later.Watch == held.Watch && slices.ContainsFunc(later.EventsIn, newer))
 }
 
-func nextChange(s sightings, held, later record.Message) bool {
+func nextChange(s sightings, held, later record.Message, _ []record.Message) bool {
 	return later.Watch == held.Watch && slices.ContainsFunc(later.EventsIn, s.isNext)
 }
 

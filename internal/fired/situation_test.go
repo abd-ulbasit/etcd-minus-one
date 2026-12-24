@@ -17,6 +17,7 @@ func TestSkipTwinNeedsALaterMessage(t *testing.T) {
 		{"only an older change", 1, Twin, later(answer(1, 4, 5.1, 6, ghostPut)), waited},
 		{"a newer change for another watch", 1, Twin,
 			later(watchID(answer(1, 4, 5.1, 6, keepPut), 1)), waited},
+		{"only an empty answer that may be to a cancel", 1, Twin, later(answer(1, 4, 5.1, 6)), waited},
 		{"progress below the revision", 1, Twin, later(answer(1, 4, 5.1, 4)), waited},
 		{"progress of another watch", 1, Twin, later(watchID(answer(1, 4, 5.1, 6), 1)), waited},
 		{"progress ahead of the delete", 1, Twin, both(drop(1, 4), replace(1, 2, answer(1, 2, 2, 5))), waited},
@@ -32,7 +33,8 @@ func TestSkipTwinNeedsALaterMessage(t *testing.T) {
 		{"held for 3.1 seconds", 1, Twin, both(sent(1, 3, 8.1), sent(1, 4, 8.1)), "sent less than 3s"},
 	})
 	accepts(t, []planted{
-		{"progress at the revision", 1, Twin, later(answer(1, 4, 5.1, 5)), ""},
+		{"progress at the revision", 1, Twin, both(later(answer(1, 4, 5.1, 5)),
+			add(sentAt(answer(1, 5, 8, 6, keepPut), 8))), ""},
 		{"progress for all watches", 1, Twin, later(watchID(answer(1, 4, 5.1, 5), -1)), ""},
 	})
 }
@@ -70,6 +72,29 @@ func TestCheckRowRefuses(t *testing.T) {
 		_, err := CheckRow(l, row(c.row), c.variant)
 		if err == nil || !strings.Contains(err.Error(), c.rule) {
 			t.Errorf("%s: want %q, got %v", name, c.rule, err)
+		}
+	}
+}
+
+// Rows 1 and 3 mark nothing that may leave early.
+func TestHidAndDoubledKeepTheOrder(t *testing.T) {
+	// A hid message behind the change leaves before the message that brought the change.
+	refusesRows(t, []planted{
+		{"a hid message overtook", 1, Break, both(arrives(2, 2, 5.2, 6), add(watchID(sentAt(hidden(
+			answer(2, 3, 5.3, 6, ghostDelete, keepPut)), 5.4), 1))), "order on a stream"},
+	})
+}
+
+// The delay of a twin is the one of its row, whatever its log says.
+func TestTwinHasTheDelayOfItsRow(t *testing.T) {
+	for _, number := range []int{2, 3, 4} {
+		for _, late := range []int64{0, 1_000_000} {
+			l := goodRows[number][Twin]()
+			l.Run.Setting.LateUS = late
+			_, err := CheckRow(l, row(number), Twin)
+			if err == nil || !strings.Contains(err.Error(), "flag, target and delay") {
+				t.Errorf("row %d, late_us %d: want refusal, got %v", number, late, err)
+			}
 		}
 	}
 }

@@ -120,6 +120,8 @@ func earlyTwin() record.Log {
 	return logOfRow(4, Twin,
 		held(answer(1, 2, 2, 4, created), 4.001),
 		sentAt(answer(1, 3, 2.5, 4, progress...), 4.002),
+		// Without a later answer the empty one could be the answer to a cancel.
+		sentAt(answer(1, 4, 3, 7, kept), 4.003),
 		held(answer(2, 2, 2, 4, created), 4.001),
 	)
 }

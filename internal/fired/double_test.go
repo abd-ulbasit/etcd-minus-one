@@ -9,6 +9,7 @@ import (
 func TestDoubleBreakRules(t *testing.T) {
 	twice := "got it twice"
 	other := change2(record.EventPut, ghost, 9, 4)
+	older := change2(record.EventPut, keep, 3, 2)
 	refusesRows(t, []planted{
 		{"once on one of two watches", 3, Break,
 			replace(2, 2, answer(2, 2, 2.1, 5, created, between)), twice},
@@ -31,7 +32,15 @@ func TestDoubleBreakRules(t *testing.T) {
 			change(1, 2, unsent), change(1, 3, unsent), change(2, 2, unsent)), "a watch was sent the change"},
 		{"held as well", 3, Break, did(1, 3, record.DidHeld), "nothing is held"},
 		{"a swap as well", 3, Break, did(1, 3, record.DidSwapped), "another row's flag"},
-		{"the copy overtook", 3, Break, arrives(1, 3, 1.5, 1.5), "times never go back"},
+		{"arrived before the one ahead", 3, Break, arrives(1, 3, 1.5, 1.5), "times never go back"},
+		{"the copy is at the end of its message", 3, Break, out(2, 2, created, between, created),
+			"copies of the change"},
+		{"the copy is ahead of an older event", 3, Break, replace(2, 2,
+			marked(answer(2, 2, 2.1, 4, older, created), record.DidDoubled, created, older, created)),
+			"copies of the change"},
+		{"a doubled message overtook", 3, Break, both(arrives(1, 2, 2, 3), replace(1, 3, watchID(
+			marked(sentAt(answer(1, 3, 2.1, 4, created), 2.2), record.DidDoubled, created, created), 1))),
+			"order on a stream"},
 	})
 }
 

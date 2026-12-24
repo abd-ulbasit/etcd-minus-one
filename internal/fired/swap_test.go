@@ -42,12 +42,28 @@ func TestSwapBreakRules(t *testing.T) {
 			change(1, 3, func(m *record.Message) { m.HashOut = "bb" }), "hash_in equals hash_out"},
 		{"held ahead of the change", 2, Break, did(1, 2, record.DidHeld), "what is behind it are held"},
 		{"held another row's way", 2, Break, did(1, 5, record.DidOvertook), "another row's flag"},
+		{"another key left early with the next change", 2, Break,
+			both(nextWith(7, deleted, kept), drop(1, 5)), "nothing else moved"},
+		{"another key left early ahead of the next change", 2, Break, both(drop(2, 3), drop(1, 5),
+			nextWith(7, notOurs, change2(record.EventDelete, ghost, 7, 0))), "nothing else moved"},
+		{"a later change of the key left early too", 2, Break,
+			both(nextWith(7, deleted, change2(record.EventPut, ghost, 7, 7)), drop(1, 5)), "nothing else moved"},
+		{"passed a message that was lost", 2, Break, both(arrives(1, 2, 4.5, 4.5), change(1, 2, unsent),
+			drop(1, 5), add(closedAt(1, 6.5))), "it was sent after pos"},
 	})
 }
 
 func TestSwapBreakThatPasses(t *testing.T) {
 	accepts(t, []planted{
 		{"the held one is marked held", 2, Break, did(1, 3, record.DidHeld), ""},
+		// Watch 1 of the stream loses the change as the stream closes. Watch 2, on the same stream,
+		// got both changes swapped in one message, and that one is still read.
+		{"a swap behind a message that was lost", 2, Break, both(drop(2, 3), drop(2, 2), drop(1, 4),
+			drop(1, 5), change(1, 3, unsent), add(closedAt(1, 6), watchID(marked(sentAt(answer(1, 4, 5.3, 6,
+				updated, deleted), 5.31), record.DidSwapped, deleted, updated), 1))), ""},
+		// The next change moved ahead of the change and of what etcd sent between them.
+		{"something came between the two", 2, Break,
+			replace(1, 3, sentAt(answer(1, 3, 5, 5, updated, between), 5.22)), ""},
 		{"both left in the same microsecond", 2, Break,
 			both(arrives(1, 3, 5, 5.21), arrives(1, 4, 5.2, 5.21)), ""},
 		{"a message was never sent on the only stream", 2, Break, both(drop(2, 3),
@@ -78,8 +94,18 @@ func TestSwapTwinRules(t *testing.T) {
 		{"held for 1.9 seconds", 2, Twin, both(arrives(1, 3, 5, 6.9), arrives(1, 4, 5.2, 6.9)), "the first watch"},
 		{"held for 3.1 seconds", 2, Twin, both(arrives(1, 3, 5, 8.1), arrives(1, 4, 5.2, 8.1)),
 			"sent less than 3s"},
+		{"another key has the revision of the next change", 2, Twin, both(add(sentAt(answer(2, 4, 8, 6,
+			deleted), 8)), replace(1, 4, sentAt(answer(1, 4, 5.2, 6, notOurs), 7.001))), waited},
+		// It left with the held change, not after it, so nothing waited behind.
+		{"both changes in the held message", 2, Twin,
+			both(replace(1, 3, held(answer(1, 3, 5, 6, updated, deleted), 7.001)), drop(1, 4)), waited},
 		{"a swap in a twin", 2, Twin, did(1, 4, record.DidSwapped), "nothing is hidden"},
 		{"overtaking in a twin", 2, Twin, both(did(1, 4, record.DidSwapped), arrives(1, 4, 5.2, 6)),
 			"order on a stream"},
 	})
+}
+
+// nextWith is the swap of watch 1, with the message of the next change carrying these events.
+func nextWith(revision int64, events ...record.Event) edit {
+	return replace(1, 4, marked(sentAt(answer(1, 4, 5.2, revision, events...), 5.21), record.DidSwapped))
 }
