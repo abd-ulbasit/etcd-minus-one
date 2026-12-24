@@ -1,7 +1,8 @@
 # The evidence runs of row 1: three breaks, three twins and three clean runs, judged together by
-# "verdict agree". Started by hand, on main only. A pull request that changes this workflow or what
-# it runs makes the same nine runs with 2 minutes instead of 20. agree must then refuse them for
-# being short and for nothing else (scripts/short-runs.sh).
+# "verdict agree". Started by hand, on main only. A pull request that changes one of the files under
+# "paths" makes the same nine runs with 2 minutes instead of 20. agree must then refuse them for
+# being short and for nothing else (scripts/short-runs.sh). A change to the Go code alone does not
+# start them: the job row1 of check.yml runs that.
 name: row1
 on:
   workflow_dispatch:
@@ -16,10 +17,15 @@ on:
       - lab/fetch.sh
       - lab/row1.sh
       - lab/run.sh
+      - scripts/scrub.sh
       - scripts/short-runs.sh
 permissions:
   contents: read
-# No concurrency group, on purpose: no other run ever cancels a run of this workflow.
+# As in check.yml: a newer push to a pull request stops the older run. A run made by hand has a group
+# of its own, so it is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   ref:
     runs-on: ubuntu-latest
@@ -69,9 +75,13 @@ jobs:
           name: row1-refused-${{ matrix.variant }}-${{ matrix.n }}
           path: .lab/row1/
           include-hidden-files: true
-      # What a run that failed before it was collected left, and the logs.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # What a run that failed before it was collected left, and the logs. Nothing has looked into
+      # these files yet, so what must not be published is removed first.
+      - id: scrub
         if: failure()
+        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.scrub.outcome == 'success'
         with:
           name: row1-raw-${{ matrix.variant }}-${{ matrix.n }}
           path: |
@@ -85,6 +95,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # "Re-run failed jobs" could put a good folder where a run that went the wrong way was, and
+      # that run would be gone without a trace. So only a first attempt is evidence.
+      - env:
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: '[ "$EVENT" = pull_request ] || [ "$ATTEMPT" = 1 ] || { echo "attempt $ATTEMPT of this run: evidence is a first attempt only, start a new run" >&2; exit 1; }'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -36,6 +36,9 @@ expect 'check mutants' scripts/mutants-test.sh
 expect 'check' .github/workflows/row1.yml
 expect 'check' scripts/short-runs.sh
 expect 'check' scripts/short-runs-test.sh
+expect 'check' scripts/short-runs-row1.yml
+expect 'check' scripts/scrub.sh
+expect 'check' scripts/scrub-test.sh
 expect 'check' docs/PRD.md
 expect 'check' docs/evidence/run/a.log
 expect 'check' README.md
@@ -133,7 +136,10 @@ want=$(
     needs: [changes, check]
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
       - run: make row1-quick
+      - id: scrub
         if: failure()
+        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+        if: failure() && steps.scrub.outcome == 'success'
     needs: [changes, check, specs, baseline, mutants, row1]
     if: always()
           RESULTS: ${{ join(needs.*.result, ' ') }}
@@ -143,7 +149,7 @@ END
 # workflow_problems FILE: print what is wrong with the workflow.
 workflow_problems() {
   local got parts n i jobs needed
-  got=$(grep -E '(needs|if|RESULTS|include|exclude):|outputs\.|scripts/(affected|gate)|make (mutants|row1)' "$1" | grep -vE '^ *#')
+  got=$(grep -E '(needs|if|RESULTS|include|exclude):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|make (mutants|row1)' "$1" | grep -vE '^ *#')
   if [ "$got" != "$want" ]; then
     echo 'not the expected lines (< expected, > in the file):'
     diff <(echo "$want") <(echo "$got") || true
@@ -183,7 +189,16 @@ plant 'gate needs' awk '{ print } END { print "  extra:\n    runs-on: ubuntu-lat
 plant 'expected lines' sed "s/needs.check.result == 'success' \&\& //"
 plant 'expected lines' sed 's/make row1-quick/make help/'
 plant 'gate needs' sed 's/, row1\]/]/'
+plant 'expected lines' sed "s/ \&\& steps.scrub.outcome == 'success'//"
 plant 'continue-on-error' sed 's/^    timeout-minutes: 15$/    continue-on-error: true/'
+
+# The job row1 is worth nothing if its target runs no break, so the recipe is pinned too.
+# recipe FILE: what "make row1-quick" runs.
+recipe() { sed -n '/^row1-quick:/,/^$/ s/^\t//p' "$1"; }
+quick='@ROW1_MINUTES=2 lab/row1.sh break twin'
+[ "$(recipe Makefile)" = "$quick" ] || { echo "affected-test.sh: make row1-quick must run: $quick" >&2 && failed=1; }
+sed 's/row1.sh break twin$/row1.sh twin/' Makefile >"$tmp/Makefile"
+[ "$(recipe "$tmp/Makefile")" != "$quick" ] || { echo "affected-test.sh: a row1-quick without a break was not seen" >&2 && failed=1; }
 
 # The files of this repository that no rule knows, so that they run everything. They are listed here on
 # purpose. A new folder or file without a rule fails until somebody writes its rule or adds it here.

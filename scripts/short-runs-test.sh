@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check that scripts/short-runs.sh passes only when "verdict agree" refused nine folders for being
-# short and for nothing else, and that .github/workflows/row1.yml still has the lines that matter.
+# short and for nothing else, and that .github/workflows/row1.yml is the file that was reviewed.
 # The lines of output here are written as internal/agree prints them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -58,73 +58,41 @@ refused 'a folder without the reason for the clean-ups' sed '/^refused: runs\/br
 refused 'a folder that was not judged' sed 's|^runs/twin-1: twin.*|runs/twin-1: not judged|'
 refused 'a folder that has no line of its own' sed '/^runs\/twin-1:/d'
 refused 'a line nobody knows' more 'panic: something'
+refused 'words behind the reason for the clean-ups' sed 's|calls there$|calls there and worse|'
+refused 'a run that wanted another length' sed 's|want 20m0s|want 3m0s|'
 # Eight folders, though the output is right for them, and a folder given twice in place of another.
 sed '/runs\/clean-3/d' "$tmp/short" >"$tmp/eight"
 ! judge "$tmp/eight" "${dirs[@]:0:8}" || fail 'passed eight folders'
 ! judge "$tmp/eight" "${dirs[@]:0:8}" runs/break-1 || fail 'passed a folder given twice'
 ! judge "$tmp/short" "${dirs[@]}" runs/more-1 || fail 'passed ten folders'
 
-# What the workflow does cannot be run here, so these lines of it must be exactly these.
-want=$(
-  cat <<'END'
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/row1.yml
-      - lab/apiserver.sh
-      - lab/certs.sh
-      - lab/collect.sh
-      - lab/env.sh
-      - lab/fetch.sh
-      - lab/row1.sh
-      - lab/run.sh
-      - scripts/short-runs.sh
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-        run: '[ "$EVENT" != workflow_dispatch ] || [ "$REF" = refs/heads/main ] || { echo "evidence runs are made on main only, not on $REF" >&2; exit 1; }'
-    needs: ref
-    timeout-minutes: 40
-      fail-fast: false
-      max-parallel: 5
-        variant: [break, twin, clean]
-        n: [1, 2, 3]
-        timeout-minutes: 35
-          VARIANT: ${{ matrix.variant }}
-          ROW1_MINUTES: ${{ github.event_name == 'pull_request' && '2' || '20' }}
-        run: lab/row1.sh "$VARIANT"
-        if: success()
-          name: row1-run-${{ matrix.variant }}-${{ matrix.n }}
-        if: failure()
-          name: row1-refused-${{ matrix.variant }}-${{ matrix.n }}
-        if: failure()
-          name: row1-raw-${{ matrix.variant }}-${{ matrix.n }}
-    needs: run
-    if: ${{ !cancelled() && needs.run.result != 'skipped' }}
-          pattern: row1-{run,refused}-*
-          EVENT: ${{ github.event_name }}
-          status=0
-          .lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* .lab/nine/runs/* >.lab/nine/table.txt 2>.lab/nine/stderr.log || status=$?
-          cat .lab/nine/table.txt
-          if [ "$EVENT" != pull_request ]; then exit "$status"; fi
-          [ "$status" -eq 1 ] || { echo "verdict agree ended with $status, not with a refusal" >&2; exit 1; }
-          scripts/short-runs.sh .lab/nine/runs/* <.lab/nine/table.txt
-        if: ${{ !cancelled() }}
-          retention-days: 90
-END
-)
-# lines FILE: the lines of the workflow that decide what runs, what is judged and what is kept.
-lines() {
-  local key='EVENT|REF|VARIANT|ROW1_MINUTES|needs|if|fail-fast|max-parallel|variant|n|timeout-minutes|pattern|retention-days'
-  grep -E "^ *(- )?($key|continue-on-error|exclude|include):|^  (workflow_dispatch|pull_request|push|schedule):|concurrency:|paths|^      - (lab|scripts|[.]github)/|run: .*(row1|refs/heads)|name: row1-(run|refused|raw)-|status|short-runs|cat [.]lab" "$1" |
-    grep -vE '^ *#|timeout-minutes: (5|10)$'
+# The lines above are only as good as these: the words that internal/agree prints.
+# words FILE...: the words this script relies on that are not in the files.
+words() {
+  local w
+  for w in '%s: %s between the delete and the restart, want %s or more' \
+    '%s: no two history clean-ups about 5 minutes apart between the delete and the restart: ' \
+    '%d successful Compact calls there' '%s: not judged\n' 'refused: %s\n' '%s: %s, %s\n'; do
+    grep -qF -- "$w" "$@" || echo "$w"
+  done
 }
+agree=(internal/agree/nine.go internal/agree/print.go)
+[ -z "$(words "${agree[@]}")" ] || fail "internal/agree no longer says: $(words "${agree[@]}")"
+cat "${agree[@]}" | sed 's/or more/at least/' >"$tmp/agree.go"
+[ -n "$(words "$tmp/agree.go")" ] || fail 'a change of the words of internal/agree was not seen'
+
+# What the workflow does cannot be run here. So the whole of it, without comments, blank lines and
+# the versions of the actions (dependabot changes those), must be the copy beside this script.
 workflow=.github/workflows/row1.yml
-got=$(lines "$workflow") || got=''
-[ "$got" = "$want" ] || { fail 'row1.yml: not the expected lines (< expected, > in the file):' && diff <(echo "$want") <(echo "$got") >&2 || true; }
+want=$(cat scripts/short-runs-row1.yml)
+plain() { grep -vE '^ *(#|$)' "$1" | sed -E 's/@[0-9a-f]{40} *#.*$/@PINNED/'; }
+[ "$(plain "$workflow")" = "$want" ] ||
+  { fail 'row1.yml is not scripts/short-runs-row1.yml (< expected, > in the file):' && diff <(echo "$want") <(plain "$workflow") >&2 || true; }
 # plant COMMAND...: COMMAND changes the workflow from standard input, and that must be seen.
 plant() {
   "$@" <"$workflow" >"$tmp/row1.yml"
-  [ "$(lines "$tmp/row1.yml")" != "$want" ] || fail "line ${BASH_LINENO[0]}: a planted mistake in row1.yml was not seen"
+  ! cmp -s "$workflow" "$tmp/row1.yml" || fail "line ${BASH_LINENO[0]}: the plant changed nothing"
+  [ "$(plain "$tmp/row1.yml")" != "$want" ] || fail "line ${BASH_LINENO[0]}: a planted mistake in row1.yml was not seen"
 }
 # shellcheck disable=SC2016 # the dollar is meant as it stands
 plant sed 's| \|\| \[ "$REF" = refs/heads/main \]| \|\| true|'
@@ -133,5 +101,34 @@ plant sed 's/n: \[1, 2, 3\]/n: [1, 2]/'
 plant sed 's/fail-fast: false/fail-fast: true/'
 plant sed 's/ \|\| status=\$?$/ || true/'
 plant sed 's/^      max-parallel: 5$/      max-parallel: 9/'
-plant awk '{ print } /^permissions:/ { print "concurrency:\n  group: row1" }'
+plant sed 's/^  cancel-in-progress: .*/  cancel-in-progress: true/'
+plant sed "s/'row1-short-not-evidence'/'row1-nine-runs'/"
+plant awk '{ print } /persist-credentials: false/ { print "          ref: other-branch" }'
+plant awk '{ print } /^  pull_request:$/ { print "    types: [labeled]" }'
+plant sed 's/if-no-files-found: error/if-no-files-found: ignore/'
+plant sed 's|go build -o .lab/bin/ ./cmd/verdict$|& \|\| true|'
+plant sed 's|lab/fetch.sh rules$|& \|\| true|'
+plant sed '/name: row1-refused-/,/include-hidden/ s|path: .lab/row1/$|path: .lab/rows/|'
+plant sed "s/ && steps.scrub.outcome == 'success'//"
+
+# The two guards of the workflow are one line of shell each, so they can be run.
+# guard WORD EVENT REF ATTEMPT: run the guard that names WORD.
+guard() {
+  local script
+  script=$(sed -n "s/^ *run: '\(.*\"\$$1\".*\)'\$/\1/p" "$workflow")
+  [ -n "$script" ] || return 2
+  EVENT=$2 REF=$3 ATTEMPT=$4 bash -c "$script" >/dev/null 2>&1
+}
+# must STATUS WORD EVENT REF ATTEMPT
+must() {
+  local want_status=$1 status=0
+  shift
+  guard "$@" || status=$?
+  [ "$status" -eq "$want_status" ] || fail "line ${BASH_LINENO[0]}: the guard of $1 ended with $status, not $want_status"
+}
+must 0 REF workflow_dispatch refs/heads/main 1
+must 1 REF workflow_dispatch refs/heads/other 1
+must 0 ATTEMPT workflow_dispatch refs/heads/main 1
+must 1 ATTEMPT workflow_dispatch refs/heads/main 2
+must 0 ATTEMPT pull_request refs/pull/1/merge 2
 exit $failed
