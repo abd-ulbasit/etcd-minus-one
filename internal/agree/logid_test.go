@@ -14,8 +14,10 @@ import (
 // Runs side by side restart at about the same time, so only the ID can tell their logs apart.
 // Run 0 is a break and run 3 a twin.
 func TestAgreeRefusesLogsSwappedBetweenRuns(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"apiserver-1.log", "apiserver-2.log"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dirs := nine(t, nil)
 			one, other := filepath.Join(dirs[0], "b", name), filepath.Join(dirs[3], "b", name)
 			held := one + ".held"
@@ -35,6 +37,7 @@ func TestAgreeRefusesLogsSwappedBetweenRuns(t *testing.T) {
 }
 
 func TestLogWithoutItsRunID(t *testing.T) {
+	t.Parallel()
 	const missing = `the first line is not "run ID"`
 	cases := map[string]struct{ first, want string }{
 		"no line":             {"", missing},
@@ -55,6 +58,7 @@ func TestLogWithoutItsRunID(t *testing.T) {
 		for n := 1; n <= 2; n++ {
 			log := "apiserver-" + strconv.Itoa(n) + ".log"
 			t.Run(name+" in "+log, func(t *testing.T) {
+				t.Parallel()
 				f := good(fired.Break, "id1")
 				*[]*string{&f.first1, &f.first2}[n-1] = c.first
 				run := refused(t, f.write(t), c.want)
@@ -68,6 +72,7 @@ func TestLogWithoutItsRunID(t *testing.T) {
 
 // The script writes the line with its end. Without one, the writing may have stopped in the ID.
 func TestLogThatEndsInItsFirstLine(t *testing.T) {
+	t.Parallel()
 	dir := good(fired.Break, "id1").write(t)
 	check(t, os.WriteFile(filepath.Join(dir, "b", "apiserver-1.log"), []byte("run id1"), 0o600))
 	refused(t, dir, `b/apiserver-1.log: the first line is not "run ID"`)
@@ -75,6 +80,7 @@ func TestLogThatEndsInItsFirstLine(t *testing.T) {
 
 // The log of another run after the right one: its lines would count for this run.
 func TestLogWithASecondLogAppended(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 3*maxFirstLine) + "\n"
 	for name, c := range map[string]struct {
 		appended string
@@ -88,6 +94,7 @@ func TestLogWithASecondLogAppended(t *testing.T) {
 		"carriage return":  {"run id0\r\n", false, `line 5 is "run id0\r"`},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := good(fired.Break, "id1")
 			f.log1 += c.appended
 			dir := f.write(t)
@@ -104,6 +111,7 @@ func TestLogWithASecondLogAppended(t *testing.T) {
 
 // A real log is long, so the rest is read to its very end, however far that is.
 func TestLogWithASecondLogFarIntoTheFile(t *testing.T) {
+	t.Parallel()
 	const lines = 30000
 	klog := strings.Repeat(klogAt(1, "other"), lines)
 	if len(klog) < 1<<20 {
@@ -119,6 +127,7 @@ func TestLogWithASecondLogFarIntoTheFile(t *testing.T) {
 // Only a line of the shape "run WORD" is the line of another run. A long line is held in pieces,
 // and a piece in its middle is not a line.
 func TestLogWithOtherLinesLikeTheRunID(t *testing.T) {
+	t.Parallel()
 	f := good(fired.Break, "id1")
 	f.log1 += "run the thing\n run id0\nrun \nrunning\n" +
 		strings.Repeat("x", maxFirstLine) + "run id0\n" + "run " + strings.Repeat("1", maxFirstLine) + "\n"

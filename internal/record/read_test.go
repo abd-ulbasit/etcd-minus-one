@@ -52,7 +52,7 @@ var broken = []struct {
 	{"observation with a flag", ObservationFile, 1, obsRun, logRun, `flag, target and late_us`},
 	{"no run line first", MinusFile, 1, logRun, logOpen, `first line must be "run"`},
 	{"second run line", ObservationFile, 2, obsWrite, obsRun, `does not belong`},
-	{"wrong count", MinusFile, 6, `"lines":5`, `"lines":4`, `says 4 lines`},
+	{"wrong count", MinusFile, 6, `"lines":5`, `"lines":4`, `says 4 lines came before it, not 5`},
 	{"not JSON", MinusFile, 2, `"t":5}`, `"t":5`, `unexpected`},
 	{"two objects on a line", MinusFile, 2, `"t":5}`, `"t":5}{}`, `after the object`},
 	{"not an object", MinusFile, 2, logOpen, `[1]`, `not an object`},

@@ -15,6 +15,7 @@ import (
 )
 
 func TestGoodRunsAreAccepted(t *testing.T) {
+	t.Parallel()
 	cases := map[fired.Variant]struct{ etcd, answers, healed string }{
 		fired.Break: {"Reliable", "no/no/no", "by the restart"},
 		fired.Twin:  {"pass", "yes/yes/yes", ""},
@@ -34,6 +35,7 @@ func TestGoodRunsAreAccepted(t *testing.T) {
 }
 
 func TestWhatRunPrints(t *testing.T) {
+	t.Parallel()
 	text := Judge(good(fired.Break, "id1").write(t)).String()
 	for _, want := range []string{"row 1, break", "run id1, commit " + commit, "name: Reliable",
 		"question 1: no: ", "question 2: no: ", "question 3: no: ", "healed by the restart", "accepted",
@@ -60,6 +62,7 @@ func TestWhatRunPrints(t *testing.T) {
 }
 
 func TestTimelineHasAtMost20Lines(t *testing.T) {
+	t.Parallel()
 	f := good(fired.Break, "id1")
 	for i := range 500 {
 		f.logB.Lines = append(f.logB.Lines, compaction(100+i, 50+float64(i))...)
@@ -74,6 +77,7 @@ func TestTimelineHasAtMost20Lines(t *testing.T) {
 }
 
 func TestZippedFilesAreRead(t *testing.T) {
+	t.Parallel()
 	dir := good(fired.Break, "id1").write(t)
 	for _, name := range []string{"a/minus.jsonl", "b/minus.jsonl", "b/observation.jsonl", "b/metrics.jsonl",
 		"b/apiserver-1.log", "b/apiserver-2.log", "a/saved/requests.jsonl", "a/saved/result.json"} {
@@ -99,6 +103,7 @@ func refused(t *testing.T, dir, want string) Run {
 }
 
 func TestRunRefusesAFolderThatIsNotWhole(t *testing.T) {
+	t.Parallel()
 	remove := func(name string) func(*testing.T, string) {
 		return func(t *testing.T, dir string) { check(t, os.RemoveAll(filepath.Join(dir, name))) }
 	}
@@ -137,6 +142,7 @@ func TestRunRefusesAFolderThatIsNotWhole(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			dir := good(fired.Break, "id1").write(t)
 			c.damage(t, dir)
 			if run := refused(t, dir, c.want); run.judged {
@@ -152,6 +158,7 @@ func (f *folder) without(match func(record.ObservationLine) bool) {
 }
 
 func TestRunRefuses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		variant fired.Variant
@@ -219,6 +226,7 @@ func TestRunRefuses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			f := good(c.variant, "id1")
 			c.edit(f)
 			run := refused(t, f.write(t), c.want)
@@ -241,6 +249,7 @@ func cutRightAfter(log record.Log) record.Log {
 }
 
 func TestBreakWhoseLaterMessageNeverReachedTheClientOfRunA(t *testing.T) {
+	t.Parallel()
 	f := good(fired.Break, "id1")
 	f.logA = cutRightAfter(f.logA)
 	if _, err := fired.Check(f.logA, rows[0].want(fired.Break)); err != nil {
@@ -255,6 +264,7 @@ func TestBreakWhoseLaterMessageNeverReachedTheClientOfRunA(t *testing.T) {
 }
 
 func TestBreakWhoseLaterMessageNeverReachedTheClientOfRunB(t *testing.T) {
+	t.Parallel()
 	f := good(fired.Break, "id1")
 	f.logB = cutRightAfter(f.logB)
 	if _, err := fired.Check(f.logB, rows[0].want(fired.Break)); err != nil {

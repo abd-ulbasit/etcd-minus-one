@@ -119,3 +119,34 @@ func TestWantMustMakeSense(t *testing.T) {
 		}
 	}
 }
+
+// Each limit, hit exactly: a delay of one microsecond is a delay, and a message may leave in the
+// microsecond it arrived.
+func TestOnTheLimitIsAccepted(t *testing.T) {
+	if _, _, err := checkWant(Want{Variant: Twin, Target: target, Late: time.Microsecond}); err != nil {
+		t.Error(err)
+	}
+	l := goodClean()
+	change(1, 3, func(m *record.Message) { m.TOut = m.TIn })(&l)
+	if _, err := Check(l, wants[Clean]); err != nil {
+		t.Error(err)
+	}
+}
+
+// The change need not be the first event of its message.
+func TestTheTargetBehindAnotherEventIsFound(t *testing.T) {
+	l := goodClean()
+	other := record.Event{Type: record.EventPut, Key: keep, Revision: 4}
+	replace(1, 3, answer(1, 3, 5, 5, other, ghostDelete))(&l)
+	if report, err := Check(l, wants[Clean]); err != nil || report.Revision != 5 {
+		t.Errorf("%+v, %v", report, err)
+	}
+}
+
+// The flag may cut an event that has others before and behind it.
+func TestRemovedFromTheMiddle(t *testing.T) {
+	cut, ok := removed(record.Events{ghostPut, ghostDelete, keepPut}, record.Events{ghostPut, keepPut})
+	if !ok || !reflect.DeepEqual(cut, []record.Event{ghostDelete}) {
+		t.Errorf("cut %+v, %v", cut, ok)
+	}
+}

@@ -33,8 +33,15 @@ func TestOneLineAtATime(t *testing.T) {
 	}
 	metric := Metric{T: 1, Name: "up", Value: "1"}
 	var all sync.WaitGroup
-	all.Go(func() { w.Add(metric) })
-	<-out.entered
+	first := make(chan error, 1)
+	all.Go(func() { first <- w.Add(metric) })
+	// An Add that returns before release never reached Write. Waiting for entered alone would
+	// then hang until the test times out.
+	select {
+	case <-out.entered:
+	case err := <-first:
+		t.Fatalf("the first Add did not write: %v", err)
+	}
 	all.Go(func() { w.Add(metric) })
 	all.Go(func() { w.End() })
 	time.Sleep(100 * time.Millisecond)

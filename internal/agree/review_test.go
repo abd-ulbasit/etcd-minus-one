@@ -34,6 +34,7 @@ var repeated = map[string]record.Watch{
 }
 
 func TestRepeatedEventBeforeTheDelete(t *testing.T) {
+	t.Parallel()
 	for name, extra := range repeated {
 		f := good(fired.Break, "id1")
 		quietAfterDelete(f)
@@ -53,6 +54,7 @@ func TestRepeatedEventBeforeTheDelete(t *testing.T) {
 
 // Each of these is close to the next write, and is not it.
 func TestEventThatNoWriteMadeBeforeTheDelete(t *testing.T) {
+	t.Parallel()
 	made := write(record.OpUpdate, "keep", "14", 7.2, 7.4)
 	for name, shown := range map[string]record.Watch{
 		"before its write began": event(1, record.TypeModified, "keep", "14", 7.1),
@@ -71,6 +73,7 @@ func TestEventThatNoWriteMadeBeforeTheDelete(t *testing.T) {
 
 // A write made while the watch was open may be shown, once.
 func TestEventOfAWriteMadeBeforeTheDelete(t *testing.T) {
+	t.Parallel()
 	added := event(1, record.TypeModified, "keep", "14", 8.7)
 	lines := []record.ObservationLine{write(record.OpUpdate, "keep", "14", 7.2, 7.4), added}
 	f := good(fired.Clean, "id1")
@@ -86,6 +89,7 @@ func TestEventOfAWriteMadeBeforeTheDelete(t *testing.T) {
 }
 
 func TestTwinAndCleanWithAQuestionThatCannotBeJudged(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []fired.Variant{fired.Twin, fired.Clean} {
 		f := good(variant, "id1")
 		f.without(func(l record.ObservationLine) bool {
@@ -98,6 +102,7 @@ func TestTwinAndCleanWithAQuestionThatCannotBeJudged(t *testing.T) {
 
 // Each of the four things that must be the same, alone.
 func TestEveryPartOfTheOutcomeIsCompared(t *testing.T) {
+	t.Parallel()
 	base := func() Run {
 		yes := questions.Result{Verdict: questions.Yes}
 		return Run{judged: true, files: &files{variant: fired.Break},
@@ -137,6 +142,7 @@ func cleanupsAt(times ...float64) func(*folder) {
 }
 
 func TestBoundsOfTheCleanups(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		edit   func(*folder)
@@ -161,6 +167,7 @@ func TestBoundsOfTheCleanups(t *testing.T) {
 }
 
 func TestWrongGetBeforeTheDelete(t *testing.T) {
+	t.Parallel()
 	f := good(fired.Break, "id1")
 	get := f.observation.Lines[4].(record.Answer)
 	get.Objects = objects("9", "")
@@ -170,6 +177,7 @@ func TestWrongGetBeforeTheDelete(t *testing.T) {
 
 // Only a list that was answered and began after the delete was confirmed counts.
 func TestTwinNeedsAListWhileLate(t *testing.T) {
+	t.Parallel()
 	late := func(a record.Answer) bool { return a.Start == at(40.01) || a.Start == at(40.6) }
 	failed := listAt(0, 40.01, record.Objects{})
 	failed.OK, failed.Error = false, "context deadline exceeded"
@@ -193,6 +201,7 @@ func TestTwinNeedsAListWhileLate(t *testing.T) {
 
 // A request that failed showed nothing. The reason says that it failed, not what it showed.
 func TestFailedRequestIsNotAWrongAnswer(t *testing.T) {
+	t.Parallel()
 	failed := func(start float64) record.Answer {
 		return record.Answer{Start: at(start), End: at(start + 1), How: record.HowGet, Name: "keep",
 			Error: "context deadline exceeded"}
@@ -215,6 +224,7 @@ func TestFailedRequestIsNotAWrongAnswer(t *testing.T) {
 
 // One run copied under another ID is still one run.
 func TestAgreeRefusesACopyWithAnotherID(t *testing.T) {
+	t.Parallel()
 	edit := func(i int, f *folder) {
 		if i == 4 {
 			f.editWrite(record.OpDelete, func(w *record.Write) { w.Start = at(39) + 4 })
@@ -224,6 +234,7 @@ func TestAgreeRefusesACopyWithAnotherID(t *testing.T) {
 }
 
 func TestAgreeKeepsNoRecords(t *testing.T) {
+	t.Parallel()
 	for _, run := range Agree(nine(t, nil), "").Runs {
 		f := run.files
 		if f.logA.Lines != nil || f.logB.Lines != nil || f.observation.Lines != nil || f.metrics.Lines != nil {
@@ -233,6 +244,7 @@ func TestAgreeKeepsNoRecords(t *testing.T) {
 }
 
 func TestWhenItHealedIsPrinted(t *testing.T) {
+	t.Parallel()
 	text := Judge(good(fired.Break, "id1").write(t)).String()
 	for _, want := range []string{"healed by the restart: all rounds are right from round ",
 		" on, 20m36s after the confirmed delete", "20m36s  all rounds are right from round "} {
@@ -244,6 +256,7 @@ func TestWhenItHealedIsPrinted(t *testing.T) {
 
 // The saved run is judged in a copy that is gone afterwards. An error names the run folder.
 func TestErrorAboutTheSavedRunNamesItsFolder(t *testing.T) {
+	t.Parallel()
 	dir := good(fired.Break, "id1").write(t)
 	check(t, os.Remove(filepath.Join(dir, "a", "saved", "result.json")))
 	reasons := strings.Join(refused(t, dir, "a/saved").Refusals, " ")
@@ -253,6 +266,7 @@ func TestErrorAboutTheSavedRunNamesItsFolder(t *testing.T) {
 }
 
 func TestFieldTwiceInWant(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{`{"row":1,"variant":"twin","variant":"break","run":"id1"}`,
 		`{"row":1,"variant":"break","run":"x","run":"id1"}`} {
 		f := good(fired.Break, "id1")
@@ -262,6 +276,7 @@ func TestFieldTwiceInWant(t *testing.T) {
 }
 
 func TestCutOffZippedFiles(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"b/apiserver-2.log", "a/saved/result.json"} {
 		dir := good(fired.Break, "id1").write(t)
 		path := filepath.Join(dir, name)
@@ -275,6 +290,7 @@ func TestCutOffZippedFiles(t *testing.T) {
 
 // Without an observation the times of the logs are not looked at. A cut off log is still told.
 func TestCutOffLogWithoutObservation(t *testing.T) {
+	t.Parallel()
 	// 4 bytes short of the end, and right after the gzip header of 10 bytes, where nothing can be unpacked.
 	for _, keep := range []func(int) int{func(n int) int { return n - 4 }, func(int) int { return 10 }} {
 		dir := good(fired.Break, "id1").write(t)
@@ -290,6 +306,7 @@ func TestCutOffLogWithoutObservation(t *testing.T) {
 
 // A change the watch was never told of is as wrong as one it was told of twice.
 func TestWriteNeverShownBeforeTheDelete(t *testing.T) {
+	t.Parallel()
 	f := good(fired.Clean, "id1")
 	// After the last round before the delete, so that no get or list can tell.
 	f.add(4, write(record.OpUpdate, "keep", "14", 37, 38))
@@ -298,6 +315,7 @@ func TestWriteNeverShownBeforeTheDelete(t *testing.T) {
 
 // Only the delete of ghost on the first watch is its arrival there.
 func TestArrivalIsTheDeleteOnTheFirstWatch(t *testing.T) {
+	t.Parallel()
 	for name, instead := range map[string]record.Watch{
 		"the delete on the second watch": event(2, record.TypeDeleted, "ghost", "12", 42.2),
 		"another change of ghost":        event(1, record.TypeModified, "ghost", "12", 42.2),
@@ -317,6 +335,7 @@ func TestArrivalIsTheDeleteOnTheFirstWatch(t *testing.T) {
 
 // The client writes an answer when it comes back, so the lines are not in the order asked.
 func TestAnswersAreTakenInTheOrderTheyWereAsked(t *testing.T) {
+	t.Parallel()
 	f := good(fired.Break, "id1")
 	restart := slices.IndexFunc(f.observation.Lines, func(l record.ObservationLine) bool {
 		_, ok := l.(record.Restart)

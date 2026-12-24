@@ -1,0 +1,10 @@
+# Changes written by hand, for code that gremlins has little to change in. One to a line, three fields with
+# tabs between them: file, the line as it is (without its indent; it must occur once), the line to put
+# there. Each must compile and make a test fail.
+# follow: its one operator is the & of &Follower{...}, and changing it does not compile.
+internal/follow/follow.go	versions[object.Name] = object.Version	_ = object // the list is forgotten
+internal/follow/follow.go	f.versions[line.Name] = line.Version	if line.Type == record.TypeAdded { f.versions[line.Name] = line.Version } // MODIFIED is ignored
+internal/follow/follow.go	delete(f.versions, line.Name)	// the delete is dropped
+internal/follow/follow.go	case record.TypeBookmark:	case record.TypeBookmark, record.TypeClosed: // a closed watch is passed over
+internal/follow/follow.go	f.at = line.Version	// At never moves
+internal/follow/follow.go	return maps.Clone(f.versions)	_ = maps.Clone(f.versions); return f.versions // the map is not copied

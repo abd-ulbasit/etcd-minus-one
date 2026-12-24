@@ -126,6 +126,9 @@ var cases = []struct {
 	{"watch answered only with an error", func(r *run) {
 		r.watcher.Watch[0].Responses = []model.WatchResponse{{Error: "required revision has been compacted"}}
 	}, unheard},
+	{"watch answered with neither events nor progress", func(r *run) {
+		r.watcher.Watch[0].Responses = []model.WatchResponse{{Revision: 5}}
+	}, unheard},
 	{"error after the events", func(r *run) {
 		r.watcher.Watch[0].Responses = append(r.watcher.Watch[0].Responses, model.WatchResponse{Error: "lost"})
 	}, unheard},
@@ -286,5 +289,41 @@ func TestJudgeReturnsAnErrorWhereEtcdWouldPanic(t *testing.T) {
 	r.response().Events[3].Revision = 7
 	if _, err := Judge(r.reports(), r.stored); err == nil || !strings.Contains(err.Error(), "panicked") {
 		t.Errorf("want an error that says etcd's validators panicked, got %v", err)
+	}
+}
+
+// Only a read that names a revision and was answered gives the serializable check work to do.
+func TestReadOlderWantsAnAnswer(t *testing.T) {
+	read := lateRead(2, 5)
+	unanswered := read
+	unanswered.Output = nil
+	for name, c := range map[string]struct {
+		operation porcupine.Operation
+		want      bool
+	}{"answered": {read, true}, "no output": {unanswered, false}, "of the newest": {lateRead(0, 5), false}} {
+		reports := []report.ClientReport{{KeyValue: []porcupine.Operation{c.operation}}}
+		if got := readOlder(reports); got != c.want {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+}
+
+// Requests are counted from 1, so that a person can find the one that was refused.
+func TestTheRefusedRequestIsCountedFromOne(t *testing.T) {
+	r := history()
+	odd := model.EtcdRequest{Type: "surprise"}
+	_, inLog := Judge(r.reports(), []model.EtcdRequest{r.stored[0], odd})
+	r.writer.KeyValue[1].Input = odd
+	_, fromClient := Judge(r.reports(), r.stored)
+	r.writer.KeyValue[1].Input = "not a request"
+	_, notOne := Judge(r.reports(), r.stored)
+	for want, err := range map[string]error{
+		"request 2 in etcd's log":                    inLog,
+		"request 2 of client 1: unknown":             fromClient,
+		"request 2 of client 1: not an etcd request": notOne,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
 	}
 }

@@ -5,7 +5,7 @@ SHELL := /usr/bin/env bash
 help: ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-check: fmt vet test coverage-test shellcheck check-text ## all the cheap checks, no cluster needed
+check: fmt vet test coverage-test affected-test shellcheck check-text ## all the cheap checks, no cluster needed
 
 fmt: ## fail if gofmt would change a Go file
 	@out=$$(gofmt -l .) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
@@ -19,12 +19,19 @@ test: ## run the Go tests with -race; every package but main needs 85% covered
 coverage-test: ## check that the coverage floor fails when it must
 	scripts/coverage-test.sh
 
+affected-test: ## check which CI jobs a draft pull request runs for which files
+	scripts/affected-test.sh
+
 shellcheck: ## check the shell scripts
 	@lab/fetch.sh shellcheck
 	@source lab/env.sh && "$$SHELLCHECK" -x $$(git ls-files --cached --others --exclude-standard "*.sh")
 
 check-text: ## look for em dashes, home paths, emails and tokens
 	scripts/check-text.sh
+
+mutants: ## change the judge one line at a time, then fuzz; slow, CI runs it in parts (PART="part 1 3")
+	case "$(PART)" in part*) ;; *) scripts/mutants-test.sh ;; esac # once in CI, not in every part
+	scripts/mutants.sh $(PART)
 
 baseline: ## real API server and etcd: compare the request list, run etcd's checker, check the lab scripts
 	lab/baseline.sh
@@ -45,4 +52,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help row1-quick row1 check fmt vet test coverage-test shellcheck check-text baseline contract specs clean
+.PHONY: help row1-quick row1 check fmt vet test coverage-test affected-test shellcheck check-text mutants baseline contract specs clean
