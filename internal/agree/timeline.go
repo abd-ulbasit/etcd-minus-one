@@ -23,15 +23,15 @@ type moment struct {
 // timeline tells what happened, each line with the time since the confirmed delete. Every time
 // is from the files. The times of minus and of the client are from clocks of one machine.
 func timeline(f *files, report fired.Report, healed questions.Healed) []string {
-	deleted, _ := ghostDelete(f.observation)
+	deleted, _ := ghostDelete(f.Observation)
 	moments := []moment{
 		{deleted.End, "delete confirmed"},
 		{report.FirstSeen, "first seen by minus"},
 	}
-	moments = append(moments, hiddenOrDelivered(f.logB, report)...)
-	moments = append(moments, answerMoments(f.observation)...)
+	moments = append(moments, hiddenOrDelivered(f.LogB, report)...)
+	moments = append(moments, answerMoments(f.Observation)...)
 	if healed.Round > 0 {
-		moments = append(moments, moment{roundStart(f.observation, healed.Round),
+		moments = append(moments, moment{roundStart(f.Observation, healed.Round),
 			fmt.Sprintf("all rounds are right from round %d on", healed.Round)})
 	}
 	moments = append(moments, cleanups(report.Compactions)...)

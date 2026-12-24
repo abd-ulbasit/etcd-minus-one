@@ -4,7 +4,6 @@ package agree
 // not have, and the words that are printed. Each was a change to the code that no other test saw.
 
 import (
-	"bufio"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runfolder"
 )
 
 func observed(lines ...record.ObservationLine) record.Observation {
@@ -152,7 +152,7 @@ func TestEdgesOfTheLength(t *testing.T) {
 		"a clean-up as the delete was confirmed": {at(40), at(340)},
 		"a clean-up as the restart began":        {at(940), at(1240)},
 	} {
-		f := &files{observation: observation(fired.Clean, "id1", 1240),
+		f := &files{Folder: &runfolder.Folder{Observation: observation(fired.Clean, "id1", 1240)},
 			flagB: &fired.Report{Compactions: cleanups}}
 		var a Agreement
 		a.checkLength(Run{files: f})
@@ -166,7 +166,7 @@ func TestEdgesOfTheLength(t *testing.T) {
 func TestOtherVariantsBetweenTheRunsDoNotHideADifference(t *testing.T) {
 	t.Parallel()
 	run := func(v fired.Variant, name string) Run {
-		r := Run{judged: true, files: &files{variant: v}}
+		r := Run{judged: true, files: &files{Folder: &runfolder.Folder{Variant: v}}}
 		r.etcd.Name = name
 		return r
 	}
@@ -179,7 +179,7 @@ func TestOtherVariantsBetweenTheRunsDoNotHideADifference(t *testing.T) {
 
 func TestBlindRunAfterOneThatWasNotJudged(t *testing.T) {
 	t.Parallel()
-	blind := Run{Dir: "second", judged: true, blind: errors.New("no metrics"), files: &files{variant: fired.Break}}
+	blind := Run{Dir: "second", judged: true, blind: errors.New("no metrics"), files: &files{Folder: &runfolder.Folder{Variant: fired.Break}}}
 	a := Agreement{Runs: []Run{{Dir: "first"}, blind}, Refusals: []string{"first: not judged"}}
 	a.whoNoticed("")
 	if !slices.Contains(a.Refusals, "second: who noticed: no metrics") {
@@ -254,24 +254,4 @@ func TestBothLogsOfTheServerAreLookedAt(t *testing.T) {
 	dir := f.write(t)
 	check(t, os.Remove(filepath.Join(dir, "b", "apiserver-1.log")))
 	refused(t, dir, "apiserver-2.log: the first line is not")
-}
-
-var errDisk = errors.New("the disk is gone")
-
-// brokenDisk fails every read. A reader that does not give up on that would ask for ever.
-type brokenDisk struct{ reads int }
-
-func (d *brokenDisk) Read([]byte) (int, error) {
-	if d.reads++; d.reads > 100 {
-		panic("a read error was not returned")
-	}
-	return 0, errDisk
-}
-
-// Not t.Parallel, so that it runs before the tests with cut off files: a reading that never gives
-// up would hang in those, and this one ends the test run instead.
-func TestReadErrorEndsTheReading(t *testing.T) {
-	if err := refuseLaterRunLine(bufio.NewReader(&brokenDisk{})); !errors.Is(err, errDisk) {
-		t.Errorf("got %v", err)
-	}
 }
