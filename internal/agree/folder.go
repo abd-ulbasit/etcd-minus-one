@@ -3,6 +3,8 @@ package agree
 // What agree holds of one run folder. Package runfolder reads it.
 
 import (
+	"slices"
+
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/runfolder"
 )
@@ -21,10 +23,9 @@ func readFolder(dir string) *files {
 		numbers[i] = row.Number
 	}
 	f := &files{Folder: runfolder.Read(dir, numbers)}
-	for _, row := range rows {
-		if row.Number == f.RowNumber {
-			f.row = row
-		}
+	i := slices.IndexFunc(rows, func(r Row) bool { return r.Number == f.RowNumber })
+	if i >= 0 {
+		f.row = rows[i]
 	}
 	return f
 }

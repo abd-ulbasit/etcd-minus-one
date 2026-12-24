@@ -1,0 +1,145 @@
+# shellcheck shell=bash
+# Which packages scripts/mutants.sh tries: the parts of the CI job, the packages that are not mutated
+# and why, and what a change can reach. If this were wrong, a package of the judge could go without a
+# mutant and every check would still be green.
+# It uses root, say, die and mutate of the script that sources it.
+# shellcheck disable=SC2154,SC2034 # set there and read there
+
+# Each line is one part of the CI job. agree takes longest, so it is in two halves in two parts. The
+# others are spread by their time in CI, and by where judge code is still to be added.
+parts=(
+  "agree:rest"
+  "agree:negation breaks noticed"
+  "questions storejudge follow"
+  "record fired runfolder"
+)
+read -ra packages <<<"${parts[*]}"
+
+# Every other folder under internal/, as "name: why". A new package fails every run until somebody
+# puts it in a part or here.
+unmutated=(
+  "fakeetcd: a stand-in for etcd that only tests import"
+  "minus: the proxy. It judges no run: package fired judges what it logged"
+  "observe: the client of run B. It records answers and judges none"
+  "replay: it holds tests only"
+  "shape: it names requests for contract/requests.txt and judges no run"
+)
+
+module() { (cd "$root" && go list -m) || die "go list failed: cannot name the module"; }
+
+# check_scope: the lists and the folders under internal/ must match, one for one.
+check_scope() {
+  local found prefix name entry unit bad=0
+  local -a mutated=() halves=() listed=()
+  prefix=$(module)/internal/
+  found=$(cd "$root" && go list -f '{{.ImportPath}}' ./internal/...) || die "go list failed: cannot name the packages"
+  for unit in "${packages[@]}"; do
+    [ "$(grep -cxF "$unit" <(printf '%s\n' "${packages[@]}"))" -eq 1 ] || { say "$unit: in the parts twice" && bad=1; }
+    case $unit in
+      *:negation | *:rest) halves+=("${unit%:*}") ;;
+      *) mutated+=("$unit") ;;
+    esac
+  done
+  # Here mutated holds only the units without a half.
+  local whole=" ${mutated[*]} "
+  for name in "${halves[@]}"; do
+    [[ " ${packages[*]} " == *" $name:negation "* && " ${packages[*]} " == *" $name:rest "* ]] ||
+      { say "$name: one half is in no part" && bad=1; }
+    [[ $whole != *" $name "* ]] || { say "$name: whole and in halves" && bad=1; }
+    mutated+=("$name")
+  done
+  for entry in "${unmutated[@]}"; do
+    name=${entry%%:*}
+    [[ $entry == *': '?* ]] || { say "$name: no reason why it is not mutated" && bad=1; }
+    [[ " ${mutated[*]} " != *" $name "* ]] ||
+      { say "$name: mutated and in the list of packages that are not" && bad=1; }
+    listed+=("$name")
+  done
+  listed+=("${mutated[@]}")
+  for name in $found; do
+    name=${name#"$prefix"}
+    [[ " ${listed[*]} " == *" $name "* ]] ||
+      { say "$name: in no part and not in the list of packages that are not mutated" && bad=1; }
+  done
+  for name in "${listed[@]}"; do
+    grep -qxF "$prefix$name" <<<"$found" || { say "$name: listed, but there is no such package" && bad=1; }
+  done
+  [ "$bad" -eq 0 ] || die "the lists in scripts/mutants-scope.sh do not match internal/"
+}
+
+# changed BASE HEAD: the folders under internal/ with a changed file, or "all". Anything that no line
+# here knows is "all": a rule that says too little would skip a package without a sound.
+changed() {
+  local files path names=''
+  # --no-renames: a moved file counts where it was and where it is.
+  files=$(git -C "$root" diff --name-only --no-renames "$1...$2") || die "git cannot compare $1 with $2"
+  [ -n "$files" ] || files=nothing-changed
+  while IFS= read -r path; do
+    case $path in
+      # These change how every package is tried.
+      scripts/mutants* | go.mod | go.sum | Makefile | .github/workflows/check.yml) names=all && break ;;
+      internal/*/*) path=${path#internal/} && names="$names ${path%%/*}" ;;
+      internal/*) names=all && break ;;
+      docs/* | specs/* | cmd/* | lab/* | contract/* | scripts/* | .github/*) ;;
+      */*) names=all && break ;;
+      *.md | LICENSE | .gitignore) ;;
+      *) names=all && break ;;
+    esac
+  done <<<"$files"
+  echo "$names"
+}
+
+# reached NAMES: those packages and every package under internal/ that imports one of them, directly or
+# not, in its code or in its tests.
+reached() {
+  local graph prefix
+  prefix=$(module)/internal/
+  graph=$(cd "$root" && go list -f '{{.ImportPath}} {{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' \
+    ./internal/...) || die "go list failed: cannot tell who imports what"
+  awk -v prefix="$prefix" -v names="$1" '
+    BEGIN { split(names, list, " "); for (i in list) hit[prefix list[i]] = 1 }
+    { line[NR] = $0 }
+    END {
+      do {
+        more = 0
+        for (i = 1; i <= NR; i++) {
+          n = split(line[i], word, " ")
+          for (f = 2; f <= n; f++)
+            if (!(word[1] in hit) && word[f] in hit) { hit[word[1]] = 1; more = 1 }
+        }
+      } while (more)
+      for (p in hit) print substr(p, length(prefix) + 1)
+    }
+  ' <<<"$graph"
+}
+
+# affected_units BASE HEAD UNIT...: those of the units whose package the change can reach, one to a line.
+affected_units() {
+  local names found unit
+  names=$(changed "$1" "$2") || exit 1
+  shift 2
+  if [ "$names" != all ]; then
+    found=$(reached "$names") || exit 1
+  fi
+  for unit in "$@"; do
+    [ "$names" != all ] && ! grep -qxF "${unit%:*}" <<<"$found" || echo "$unit"
+  done
+}
+
+# affected WHAT BASE HEAD UNIT...: try those of the units that the change reaches. When there is none,
+# say so in words that nobody takes for a part that ran and passed.
+affected() {
+  local what=$1 base=$2 head=$3 units unit
+  local -a chosen=()
+  shift 3
+  units=$(affected_units "$base" "$head" "$@") || exit 1
+  for unit in $units; do chosen+=("$unit"); done
+  if [ ${#chosen[@]} -eq 0 ]; then
+    local none="NOTHING WAS TRIED: no package$what is reached by the change from $base to $head"
+    echo "mutants.sh: $none"
+    [ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice title=mutants::$none"
+    return
+  fi
+  echo "mutants.sh: the change from $base to $head reaches: ${chosen[*]}"
+  mutate "${chosen[@]}"
+}

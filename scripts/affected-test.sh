@@ -118,7 +118,7 @@ done
 
 # What the workflow does with these cannot be run here, so its lines must be exactly these: what starts
 # it, which jobs wait for which, when each runs, what it runs, where the answers come from, which
-# commit is checked out, and how many jobs run at once. row1.yml runs one job at a time on a pull request, so this workflow may run
+# commit is checked out, what a pull request leaves untried, and how many jobs run at once. row1.yml runs one job at a time on a pull request, so this workflow may run
 # four: check, baseline and two of mutants, which wait for specs, then row1 in the place of check.
 want=$(
   cat <<'END'
@@ -130,6 +130,7 @@ want=$(
       baseline: ${{ steps.draft.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
       row1: ${{ steps.draft.outputs.row1 }}
+          fetch-depth: 0 # the merge base is needed
         if: github.event.pull_request.draft == true
         run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
       - run: make check
@@ -143,7 +144,9 @@ want=$(
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
       max-parallel: 2
       matrix:
-      - run: make mutants PART="${{ matrix.part }}"
+          fetch-depth: 0 # "affected" compares the head of a pull request with its base
+      - run: make mutants PART="${{ matrix.part }} $AFFECTED"
+          AFFECTED: ${{ github.event_name == 'pull_request' && matrix.part != 'fuzz' && format('affected {0} {1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
     needs: [changes, check]
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
       - run: make row1-quick
@@ -197,7 +200,7 @@ row1_job() {
 # workflow_problems FILE: print what is wrong with the workflow.
 workflow_problems() {
   local got parts n i jobs needed
-  got=$(grep -E '(needs|if|RESULTS|include|exclude|types|branches|group|cancel-in-progress|ref|repository|matrix|max-parallel):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
+  got=$(grep -E '(needs|if|RESULTS|include|exclude|types|branches|group|cancel-in-progress|ref|repository|matrix|max-parallel|AFFECTED|fetch-depth):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
   if [ "$got" != "$want" ]; then
     echo 'not the expected lines (< expected, > in the file):'
     diff <(echo "$want") <(echo "$got") || true
@@ -232,10 +235,11 @@ plant() {
   echo "affected-test.sh: line ${BASH_LINENO[0]}: a planted mistake in check.yml was not seen" >&2
   failed=1
 }
-plant 'the matrix' sed 's/"part 2 3", //'
-plant 'the matrix' sed 's/, "part 3 3"//'
+plant 'the matrix' sed 's/"part 2 4", //'
+plant 'the matrix' sed 's/, "part 4 4"//'
+plant 'the matrix' sed 's/"part 3 4",/"part 2 4",/'
 plant 'the matrix' sed 's/, "fuzz"//'
-plant 'the matrix' sed 's/"part 1 3", "part 2 3", "part 3 3", //'
+plant 'the matrix' sed 's/"part 1 4", "part 2 4", "part 3 4", "part 4 4", //'
 plant 'expected lines' sed 's/^      fail-fast: false$/        exclude: [{part: fuzz}]/'
 plant 'expected lines' sed 's/PART="[^"]*"/PART=fuzz/'
 plant 'gate needs' awk '{ print } END { print "  extra:\n    runs-on: ubuntu-latest" }'
@@ -261,6 +265,12 @@ plant 'the job row1' sed 's|^            .lab/row1-raw/$|            .lab/|'
 plant 'the job row1' sed 's|^            .lab/row1-\*/\*.log$|            .lab/row1-*/|'
 plant 'the job row1' sed '/^            .lab\/row1-raw\/$/d'
 plant 'the job row1' sed '/include-hidden-files/d'
+# On main everything is tried, and a pull request needs its history to say what it reaches.
+plant 'expected lines' sed "s/github.event_name == 'pull_request' \&\& matrix.part/matrix.part/"
+# shellcheck disable=SC2016 # the name of the variable as the workflow writes it
+plant 'expected lines' sed 's/ \$AFFECTED"$/"/'
+plant 'expected lines' sed '/fetch-depth: 0 # "affected"/d'
+plant 'expected lines' sed 's/pull_request.base.sha, github/pull_request.head.sha, github/'
 plant 'continue-on-error' sed 's/^    timeout-minutes: 15$/    continue-on-error: true/'
 
 # The job row1 is worth nothing if its target runs no break, so the recipe is pinned too.
@@ -287,6 +297,9 @@ for t in coverage-test affected-test short-runs-test scrub-test check-text; do
   sed "s|^\(	\)scripts/$t.sh$|\1-scripts/$t.sh|" Makefile >"$tmp/Makefile"
   [ "$(recipe "$t" "$tmp/Makefile")" != "scripts/$t.sh" ] || { echo "affected-test.sh: a make $t that ignores a failure was not seen" >&2 && failed=1; }
 done
+
+# A new package under internal/ fails here already, not only in the mutation run.
+scripts/mutants.sh check || failed=1
 
 # The files of this repository that no rule knows, so that they run everything. They are listed here on
 # purpose. A new folder or file without a rule fails until somebody writes its rule or adds it here.

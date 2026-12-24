@@ -117,20 +117,25 @@ func TestOpen(t *testing.T) {
 
 var errDisk = errors.New("the disk is gone")
 
-// brokenDisk fails every read. A reader that does not give up on that would ask for ever.
-type brokenDisk struct{ reads int }
-
-func (d *brokenDisk) Read([]byte) (int, error) {
-	if d.reads++; d.reads > 100 {
-		panic("a read error was not returned")
-	}
-	return 0, errDisk
+// stuckDisk gives no bytes, only err. A reader that does not give up on that would ask for ever.
+type stuckDisk struct {
+	err   error
+	reads int
 }
 
-// Not t.Parallel, so that it runs before the tests with cut off files: a reading that never gives
-// up would hang in those, and this one ends the test run instead.
-func TestReadErrorEndsTheReading(t *testing.T) {
-	if err := refuseLaterRunLine(bufio.NewReader(&brokenDisk{})); !errors.Is(err, errDisk) {
-		t.Errorf("got %v", err)
+func (d *stuckDisk) Read([]byte) (int, error) {
+	if d.reads++; d.reads > 100 {
+		panic("the reading did not end")
+	}
+	return 0, d.err
+}
+
+// Not t.Parallel, so that it runs before the tests that read whole files: a reading that never
+// gives up would hang in those, and this one ends the test run instead.
+func TestReadErrorOrEndEndsTheReading(t *testing.T) {
+	for _, c := range []struct{ disk, want error }{{errDisk, errDisk}, {io.EOF, nil}} {
+		if err := refuseLaterRunLine(bufio.NewReader(&stuckDisk{err: c.disk})); !errors.Is(err, c.want) {
+			t.Errorf("a disk that gives %v: got %v", c.disk, err)
+		}
 	}
 }

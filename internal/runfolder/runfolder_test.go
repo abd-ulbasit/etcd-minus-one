@@ -225,6 +225,10 @@ func TestProblems(t *testing.T) {
 			lines(t, filepath.Join(dir, "b/metrics.jsonl"), record.MetricsFile,
 				record.Run{ID: "id1", Part: "A", Commit: "c4"})
 		}, []string{"b/metrics.jsonl: it is of part A, not of part B"}},
+		"both logs are looked at": {func(t *testing.T, dir string) {
+			remove("b/apiserver-1.log")(t, dir)
+			text("b/apiserver-2.log", "text\n")(t, dir)
+		}, []string{"b/apiserver-1.log: ", "b/apiserver-2.log: the first line is not"}},
 		"another ID": {text("b/apiserver-2.log", "run id2\n"),
 			[]string{`run IDs differ: want.json has "id1", b/apiserver-2.log has "id2"`}},
 		// Without an ID in want.json there is nothing to compare the files with.
