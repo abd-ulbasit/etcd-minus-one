@@ -1,6 +1,8 @@
 package observe
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -25,6 +27,7 @@ type cluster struct {
 	mu       sync.Mutex
 	version  int
 	objects  map[string]int
+	data     map[string]map[string]string
 	requests []string // "METHOD name", "LIST", "WATCH" or "METRICS", in the order they came
 
 	// fault may answer a request in its own way. It gets the request's name and how many of that
@@ -33,7 +36,7 @@ type cluster struct {
 }
 
 func newCluster(t *testing.T) *cluster {
-	c := &cluster{dir: t.TempDir(), objects: map[string]int{}}
+	c := &cluster{dir: t.TempDir(), objects: map[string]int{}, data: map[string]map[string]string{}}
 	c.fake = newFake(t, c.serve)
 	return c
 }
@@ -60,6 +63,7 @@ func (c *cluster) serve(w http.ResponseWriter, r *http.Request) {
 		what = "LIST"
 	case r.Method == http.MethodPost:
 		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		name = Keep
 		if strings.Contains(string(body), Ghost) {
 			name = Ghost
@@ -85,26 +89,46 @@ func (c *cluster) serve(w http.ResponseWriter, r *http.Request) {
 	case what == "METRICS":
 		fmt.Fprintf(w, "apiserver_request_total %d\n", len(c.seen()))
 	default:
-		c.object(w, r.Method, name)
+		c.object(w, r, name)
 	}
 }
 
-// watch holds the first watch open until the restart, and every later one until the client gives up.
+// watch holds the two watches from before the restart open until then, and every later one until
+// the client gives up.
 func (c *cluster) watch(w http.ResponseWriter, r *http.Request, before int) {
 	w.(http.Flusher).Flush()
-	for r.Context().Err() == nil && !(before == 0 && c.exists("down")) {
+	for r.Context().Err() == nil && !(before < 2 && c.exists("down")) {
 		time.Sleep(time.Millisecond)
 	}
 }
 
-func (c *cluster) object(w http.ResponseWriter, method, name string) {
+// store does a create, a replace or a merge patch to the data of one object.
+func (c *cluster) store(r *http.Request, name string) {
+	var sent struct{ Data map[string]string }
+	if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+		panic(err)
+	}
+	switch kind := r.Header.Get("Content-Type"); {
+	case r.Method == http.MethodPatch && kind != "application/merge-patch+json":
+		panic("a patch of type " + kind)
+	case r.Method != http.MethodPatch:
+		c.data[name] = map[string]string{}
+	}
+	maps.Copy(c.data[name], sent.Data)
+}
+
+func (c *cluster) object(w http.ResponseWriter, r *http.Request, name string) {
+	method := r.Method
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	item := func(name string) string {
-		return fmt.Sprintf(`{"kind":"ConfigMap","metadata":{"name":%q,"resourceVersion":"%d"}}`, name, c.objects[name])
+		data, _ := json.Marshal(c.data[name])
+		return fmt.Sprintf(`{"kind":"ConfigMap","metadata":{"name":%q,"resourceVersion":"%d"},"data":%s}`,
+			name, c.objects[name], data)
 	}
 	switch method {
-	case http.MethodPost, http.MethodPut:
+	case http.MethodPost, http.MethodPut, http.MethodPatch:
+		c.store(r, name)
 		c.version++
 		c.objects[name] = c.version
 		io.WriteString(w, item(name))

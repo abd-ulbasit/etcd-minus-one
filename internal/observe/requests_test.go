@@ -16,11 +16,18 @@ const (
 	// The third object is in every namespace of a real cluster and is not ours. It is written too.
 	threeObjects = `{"kind":"ConfigMapList","metadata":{"resourceVersion":"9"},"items":[
 		{"metadata":{"name":"ghost","resourceVersion":"8"}},{"metadata":{"name":"keep","resourceVersion":"7"}},
-		{"metadata":{"name":"kube-root-ca.crt","resourceVersion":"6"}}]}`
+		{"metadata":{"name":"kube-root-ca.crt","resourceVersion":"6"},"data":{"ca.crt":"x"}}]}`
 	notFound = `{"kind":"Status","status":"Failure","message":"configmaps \"ghost\" not found","reason":"NotFound","code":404}`
 	conflict = `{"kind":"Status","status":"Failure","message":"already exists","reason":"AlreadyExists","code":409}`
 	deleted  = `{"kind":"Status","status":"Success","details":{"name":"ghost"}}`
+	// What a real server says to the create and the first two updates of keep.
+	keepMarked = `{"kind":"ConfigMap","metadata":{"name":"keep","resourceVersion":"7"},"data":{"w1":"","w2":"","w3":""}}`
 )
+
+// shown is an object without a mark, as format 2 writes it.
+func shown(name, version string) record.Object {
+	return record.Object{Name: name, Version: version, Marks: []string{}}
+}
 
 func TestAWriteIsRecordedWithWhatWasSent(t *testing.T) {
 	var sent []string
@@ -32,7 +39,7 @@ func TestAWriteIsRecordedWithWhatWasSent(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
-		io.WriteString(w, keepObject)
+		io.WriteString(w, keepMarked)
 	})
 	ctx := context.Background()
 	for _, err := range []error{f.Create(ctx, "keep"), f.Update(ctx, "keep"), f.Update(ctx, "keep"), f.Delete(ctx, "ghost")} {
@@ -42,14 +49,16 @@ func TestAWriteIsRecordedWithWhatWasSent(t *testing.T) {
 	}
 
 	const path = "/api/v1/namespaces/default/configmaps"
-	for i, want := range []string{"POST " + path + " {", "PUT " + path + "/keep {", "PUT " + path + "/keep {", "DELETE " + path + "/ghost "} {
+	for i, want := range []string{"POST " + path + " {", "PATCH " + path + "/keep {", "PATCH " + path + "/keep {", "DELETE " + path + "/ghost "} {
 		if !strings.HasPrefix(sent[i], want) {
 			t.Errorf("request %d is %q, want it to start with %q", i, sent[i], want)
 		}
 	}
-	// An update that changes nothing gets no new version, so no two may send the same.
-	if sent[1] == sent[2] {
-		t.Errorf("two updates sent the same: %q", sent[1])
+	// Each write adds its own mark, and an update adds to what is there.
+	for i, want := range []string{`"data":{"w1":""}`, `{"data":{"w2":""}}`, `{"data":{"w3":""}}`} {
+		if !strings.Contains(sent[i], want) {
+			t.Errorf("request %d is %q, want %q in it", i, sent[i], want)
+		}
 	}
 	var got []record.Write
 	for _, line := range f.lines(t) {
@@ -61,9 +70,9 @@ func TestAWriteIsRecordedWithWhatWasSent(t *testing.T) {
 		got = append(got, w)
 	}
 	want := []record.Write{
-		{Op: "create", Name: "keep", OK: true, Version: "7"},
-		{Op: "update", Name: "keep", OK: true, Version: "7"},
-		{Op: "update", Name: "keep", OK: true, Version: "7"},
+		{Op: "create", Name: "keep", OK: true, Version: "7", Mark: "w1"},
+		{Op: "update", Name: "keep", OK: true, Version: "7", Mark: "w2"},
+		{Op: "update", Name: "keep", OK: true, Version: "7", Mark: "w3"},
 		{Op: "delete", Name: "ghost", OK: true},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -101,6 +110,32 @@ func TestEveryFailedWriteIsRecordedAndReturned(t *testing.T) {
 				w := line.(record.Write)
 				if w.OK || w.Version != "" || !strings.Contains(w.Error, c.says) || w.End < w.Start || w.Start <= 0 {
 					t.Errorf("%+v, want ok false and an error with %q", w, c.says)
+				}
+			}
+		})
+	}
+}
+
+// An answer that shows the object without this write's mark, or with a field that is no mark, does
+// not confirm the write.
+func TestAWriteWithoutItsMarkIsNotConfirmed(t *testing.T) {
+	ctx := context.Background()
+	with := func(data string) string { return strings.Replace(keepObject, `}}`, `},"data":`+data+`}`, 1) }
+	for name, c := range map[string]struct{ body, says string }{
+		"no data":                 {keepObject, "does not have the mark"},
+		"another write":           {with(`{"w9":""}`), "does not have the mark"},
+		"a field that is no mark": {with(`{"w1":"","w2":"","at":""}`), "no mark"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, answer(200, c.body))
+			for _, err := range []error{f.Create(ctx, "keep"), f.Update(ctx, "keep")} {
+				if err == nil || !strings.Contains(err.Error(), c.says) {
+					t.Errorf("error %v", err)
+				}
+			}
+			for _, line := range f.lines(t) {
+				if w := line.(record.Write); w.OK || w.Version != "" {
+					t.Errorf("%+v, want ok false", w)
 				}
 			}
 		})
@@ -165,7 +200,7 @@ func TestARoundIsTwoGetsAndAListWithOneNumber(t *testing.T) {
 	if want := []string{path + "/keep", path + "/ghost", path, path}; !reflect.DeepEqual(asked, want) {
 		t.Errorf("asked %q, want %q", asked, want)
 	}
-	all := record.Objects{{Name: "ghost", Version: "8"}, {Name: "keep", Version: "7"}, {Name: "kube-root-ca.crt", Version: "6"}}
+	all := record.Objects{shown("ghost", "8"), shown("keep", "7"), shown("kube-root-ca.crt", "6")}
 	if want := (Listed{Version: "9", Objects: all}); !reflect.DeepEqual(listed, want) {
 		t.Errorf("listed %+v, want %+v", listed, want)
 	}
@@ -179,7 +214,7 @@ func TestARoundIsTwoGetsAndAListWithOneNumber(t *testing.T) {
 		got = append(got, a)
 	}
 	want := []record.Answer{
-		{Round: 4, How: "get", Name: "keep", OK: true, Objects: record.Objects{{Name: "keep", Version: "7"}}},
+		{Round: 4, How: "get", Name: "keep", OK: true, Objects: record.Objects{shown("keep", "7")}},
 		{Round: 4, How: "get", Name: "ghost", OK: true, Objects: record.Objects{}},
 		{Round: 4, How: "list", OK: true, Objects: all},
 		{Round: 0, How: "list", OK: true, Objects: all},
@@ -200,6 +235,13 @@ func TestABadAnswerIsNotAnEmptyOne(t *testing.T) {
 		"list with more to come":   answer(200, `{"kind":"ConfigMapList","metadata":{"resourceVersion":"9","continue":"x"},"items":[]}`),
 		"list item without a name": answer(200, `{"kind":"ConfigMapList","metadata":{"resourceVersion":"9"},"items":[{}]}`),
 		"not found, no reason":     answer(404, `{"kind":"Status","code":404}`),
+		"a data field that is no mark": func(w http.ResponseWriter, r *http.Request) {
+			one := `{"kind":"ConfigMap","metadata":{"name":"keep","resourceVersion":"7"},"data":{"w1":"","w01":""}}`
+			if strings.HasSuffix(r.URL.Path, "/configmaps") {
+				one = `{"kind":"ConfigMapList","metadata":{"resourceVersion":"9"},"items":[` + one + `]}`
+			}
+			io.WriteString(w, one)
+		},
 	}
 	for name, handler := range cases {
 		t.Run(name, func(t *testing.T) {

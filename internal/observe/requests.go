@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
+	"slices"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
@@ -26,7 +26,8 @@ type object struct {
 		ResourceVersion string `json:"resourceVersion"`
 		Continue        string `json:"continue"`
 	} `json:"metadata"`
-	Items []object `json:"items"`
+	Items []object          `json:"items"`
+	Data  map[string]string `json:"data"`
 }
 
 // Listed is what a list showed. A watch starts from it.
@@ -35,44 +36,42 @@ type Listed struct {
 	Objects record.Objects
 }
 
-// Create makes a ConfigMap.
+// Create makes a ConfigMap with its first mark.
 func (c *Client) Create(ctx context.Context, name string) error {
-	return c.write(ctx, record.OpCreate, http.MethodPost, configMaps, name)
+	mark := c.nextMark(name)
+	return c.write(ctx, record.Write{Op: record.OpCreate, Name: name, Mark: mark},
+		http.MethodPost, configMaps, createBody(name, mark))
 }
 
-// Update changes a ConfigMap, whatever its version is now.
+// Update adds the next mark to a ConfigMap, whatever its version is now.
 func (c *Client) Update(ctx context.Context, name string) error {
-	return c.write(ctx, record.OpUpdate, http.MethodPut, configMaps+"/"+name, name)
+	mark := c.nextMark(name)
+	return c.write(ctx, record.Write{Op: record.OpUpdate, Name: name, Mark: mark},
+		http.MethodPatch, configMaps+"/"+name, updateBody(mark))
 }
 
 // Delete removes a ConfigMap.
 func (c *Client) Delete(ctx context.Context, name string) error {
-	return c.write(ctx, record.OpDelete, http.MethodDelete, configMaps+"/"+name, name)
+	return c.write(ctx, record.Write{Op: record.OpDelete, Name: name}, http.MethodDelete, configMaps+"/"+name, nil)
 }
 
-func (c *Client) write(ctx context.Context, op, method, path, name string) error {
-	var body []byte
-	if op != record.OpDelete {
-		// The time is the data, so that every update is a real change with a new version.
-		body = []byte(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":` + strconv.Quote(name) +
-			`},"data":{"at":"` + strconv.FormatInt(c.config.Clock.Now(), 10) + `"}}`)
-	}
+// write sends one write and records it. line says what is asked for; write fills in the rest.
+func (c *Client) write(ctx context.Context, line record.Write, method, path string, body []byte) error {
 	r, err := c.ask(ctx, method, path, body)
-	var version string
 	if err == nil {
-		version, err = writtenVersion(op, r.body)
+		line.Version, err = writtenVersion(line, r.body)
 	}
-	line := record.Write{Start: r.start, End: r.end, Op: op, Name: name, OK: err == nil, Version: version, Error: errorText(err)}
-	return errors.Join(wrap(op+" "+name, err), c.config.Observations.Add(line))
+	line.Start, line.End, line.OK, line.Error = r.start, r.end, err == nil, errorText(err)
+	return errors.Join(wrap(line.Op+" "+line.Name, err), c.config.Observations.Add(line))
 }
 
 // writtenVersion checks that a success is one, and returns the new version. A delete has none.
-func writtenVersion(op string, body []byte) (string, error) {
+func writtenVersion(write record.Write, body []byte) (string, error) {
 	var o object
 	if err := json.Unmarshal(body, &o); err != nil {
 		return "", fmt.Errorf("reading the answer: %w", err)
 	}
-	if op == record.OpDelete {
+	if write.Op == record.OpDelete {
 		// The object itself as the answer means it is still there, for example held by a finalizer.
 		if o.Kind != "Status" || o.Status != "Success" {
 			return "", fmt.Errorf("the answer is a %q, not a Status of success: the object may still be there", o.Kind)
@@ -84,6 +83,15 @@ func writtenVersion(op string, body []byte) (string, error) {
 		return "", fmt.Errorf("the answer is a %q, not a ConfigMap", o.Kind)
 	case o.Metadata.ResourceVersion == "":
 		return "", errors.New("the answer has no version")
+	}
+	marks, err := marksOf(o)
+	if err != nil {
+		return "", err
+	}
+	// Without its own mark the answer is not about this write. Marks of earlier writes are not
+	// asked for: that one is gone is for the judge to say, from what the reads show.
+	if !slices.Contains(marks, write.Mark) {
+		return "", fmt.Errorf("the answer does not have the mark %s", write.Mark)
 	}
 	return o.Metadata.ResourceVersion, nil
 }
@@ -152,13 +160,6 @@ func readList(body []byte) (Listed, error) {
 		}
 	}
 	return Listed{Version: list.Metadata.ResourceVersion, Objects: objects}, nil
-}
-
-func appendObject(objects record.Objects, o object) (record.Objects, error) {
-	if o.Metadata.Name == "" || o.Metadata.ResourceVersion == "" {
-		return nil, errors.New("an object in the answer has no name or no version")
-	}
-	return append(objects, record.Object{Name: o.Metadata.Name, Version: o.Metadata.ResourceVersion}), nil
 }
 
 func wrap(doing string, err error) error {
