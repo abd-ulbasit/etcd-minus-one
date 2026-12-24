@@ -1,0 +1,210 @@
+== break-0c8762e8073b
+row 1, break
+run 0c8762e8073b, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: Reliable
+  assumptions: passed
+  linearization: passed
+  watch: failed
+  serializable: passed
+  watch checks not run after Reliable: PrevKV
+question 1: no: a list at 1798099024966367 shows ghost at version 212
+question 2: no: in round 66 get shows map[keep:220] and list map[ghost:212 keep:220]
+question 3: no: change 1 of the watch is MODIFIED keep at version 220, at 1798099024975218: not the next write
+healed by the restart: all rounds are right from round 210 on, 21m2.571s after the confirmed delete
+timeline, from the confirmed delete:
+        -1ms  first seen by minus
+        -1ms  hidden by minus
+          0s  delete confirmed
+          0s  first wrong answer: a list shows ghost at version 212
+   9m22.656s  history clean-up
+   14m22.66s  history clean-up
+  19m22.663s  history clean-up
+  19m50.021s  last wrong answer: a list shows ghost at version 212
+   20m0.181s  restart of the API server
+   21m2.556s  first right list after the restart
+   21m2.571s  all rounds are right from round 210 on
+accepted: the run is what its variant must be
+== break-e81e62dc5100
+row 1, break
+run e81e62dc5100, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: Reliable
+  assumptions: passed
+  linearization: passed
+  watch: failed
+  serializable: passed
+  watch checks not run after Reliable: PrevKV
+question 1: no: a list at 1798099025750373 shows ghost at version 212
+question 2: no: in round 66 get shows map[keep:220] and list map[ghost:212 keep:220]
+question 3: no: change 1 of the watch is MODIFIED keep at version 220, at 1798099025764280: not the next write
+healed by the restart: all rounds are right from round 210 on, 21m2.404s after the confirmed delete
+timeline, from the confirmed delete:
+        -1ms  first seen by minus
+        -1ms  hidden by minus
+          0s  delete confirmed
+          0s  first wrong answer: a list shows ghost at version 212
+   9m22.679s  history clean-up
+  14m22.682s  history clean-up
+  19m22.685s  history clean-up
+  19m50.011s  last wrong answer: a list shows ghost at version 212
+   20m0.169s  restart of the API server
+   21m2.392s  first right list after the restart
+   21m2.404s  all rounds are right from round 210 on
+accepted: the run is what its variant must be
+== break-ebc1ab40cd74
+row 1, break
+run ebc1ab40cd74, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: Reliable
+  assumptions: passed
+  linearization: passed
+  watch: failed
+  serializable: passed
+  watch checks not run after Reliable: PrevKV
+question 1: no: a list at 1798099027514412 shows ghost at version 212
+question 2: no: in round 66 get shows map[keep:220] and list map[ghost:212 keep:220]
+question 3: no: change 1 of the watch is MODIFIED keep at version 220, at 1798099027520631: not the next write
+healed by the restart: all rounds are right from round 210 on, 21m2.468s after the confirmed delete
+timeline, from the confirmed delete:
+        -1ms  first seen by minus
+        -1ms  hidden by minus
+          0s  delete confirmed
+          0s  first wrong answer: a list shows ghost at version 212
+   9m22.556s  history clean-up
+  14m22.561s  history clean-up
+  19m22.564s  history clean-up
+  19m50.011s  last wrong answer: a list shows ghost at version 212
+   20m0.173s  restart of the API server
+   21m2.451s  first right list after the restart
+   21m2.468s  all rounds are right from round 210 on
+accepted: the run is what its variant must be
+== clean-4559ae0befcb
+row 1, clean
+run 4559ae0befcb, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: pass
+  assumptions: passed
+  linearization: passed
+  watch: passed
+  serializable: passed
+question 1: yes
+question 2: yes
+question 3: yes
+healing: no round was wrong, so there was nothing to heal
+timeline, from the confirmed delete:
+        -1ms  first seen by minus
+        -1ms  delivered to a watch
+          0s  delete confirmed
+   9m23.041s  history clean-up
+  14m23.044s  history clean-up
+  19m23.047s  history clean-up
+   20m0.126s  restart of the API server
+   21m2.108s  first right list after the restart
+accepted: the run is what its variant must be
+== clean-7808aa1f62e7
+row 1, clean
+run 7808aa1f62e7, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: pass
+  assumptions: passed
+  linearization: passed
+  watch: passed
+  serializable: passed
+question 1: yes
+question 2: yes
+question 3: yes
+healing: no round was wrong, so there was nothing to heal
+timeline, from the confirmed delete:
+        -1ms  first seen by minus
+        -1ms  delivered to a watch
+          0s  delete confirmed
+    9m22.19s  history clean-up
+  14m22.193s  history clean-up
+  19m22.196s  history clean-up
+    20m0.11s  restart of the API server
+   21m2.008s  first right list after the restart
+accepted: the run is what its variant must be
+== clean-b0c3ff1ff284
+row 1, clean
+run b0c3ff1ff284, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: pass
+  assumptions: passed
+  linearization: passed
+  watch: passed
+  serializable: passed
+question 1: yes
+question 2: yes
+question 3: yes
+healing: no round was wrong, so there was nothing to heal
+timeline, from the confirmed delete:
+        -1ms  first seen by minus
+        -1ms  delivered to a watch
+          0s  delete confirmed
+   9m23.068s  history clean-up
+  14m23.071s  history clean-up
+  19m23.073s  history clean-up
+   20m0.125s  restart of the API server
+    21m1.98s  first right list after the restart
+accepted: the run is what its variant must be
+== twin-8989c018a910
+row 1, twin
+run 8989c018a910, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: pass
+  assumptions: passed
+  linearization: passed
+  watch: passed
+  serializable: passed
+question 1: yes
+question 2: yes
+question 3: yes
+healing: no round was wrong, so there was nothing to heal
+timeline, from the confirmed delete:
+        -1ms  first seen by minus
+          0s  delete confirmed
+          2s  delivered to a watch
+   9m22.711s  history clean-up
+  14m22.716s  history clean-up
+  19m22.719s  history clean-up
+   20m0.171s  restart of the API server
+   21m2.571s  first right list after the restart
+accepted: the run is what its variant must be
+== twin-a18d26050d1f
+row 1, twin
+run a18d26050d1f, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: pass
+  assumptions: passed
+  linearization: passed
+  watch: passed
+  serializable: passed
+question 1: yes
+question 2: yes
+question 3: yes
+healing: no round was wrong, so there was nothing to heal
+timeline, from the confirmed delete:
+          0s  first seen by minus
+          0s  delete confirmed
+          2s  delivered to a watch
+    9m23.13s  history clean-up
+  14m23.133s  history clean-up
+  19m23.135s  history clean-up
+   20m0.097s  restart of the API server
+   21m1.922s  first right list after the restart
+accepted: the run is what its variant must be
+== twin-f37ab148b21b
+row 1, twin
+run f37ab148b21b, commit bbb417a914638d134d06c9aa63905cf6069a55a1
+etcd's checker says name: pass
+  assumptions: passed
+  linearization: passed
+  watch: passed
+  serializable: passed
+question 1: yes
+question 2: yes
+question 3: yes
+healing: no round was wrong, so there was nothing to heal
+timeline, from the confirmed delete:
+        -1ms  first seen by minus
+          0s  delete confirmed
+          2s  delivered to a watch
+   9m22.947s  history clean-up
+   14m22.95s  history clean-up
+  19m22.952s  history clean-up
+    20m0.14s  restart of the API server
+   21m2.123s  first right list after the restart
+accepted: the run is what its variant must be

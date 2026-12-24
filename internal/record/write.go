@@ -14,6 +14,7 @@ type Writer struct {
 	out   io.Writer
 	file  File
 	lines int
+	check *lineChecker
 	err   error // once set, nothing more is written, above all not the end line
 }
 
@@ -23,7 +24,7 @@ func NewWriter(out io.Writer, f File, run Run) (*Writer, error) {
 	if err := checkRun(f, run); err != nil {
 		return nil, fmt.Errorf("writing the run line of run %q: %w", run.ID, err)
 	}
-	w := &Writer{out: out, file: f}
+	w := &Writer{out: out, file: f, check: newLineChecker(run)}
 	w.put(run)
 	return w, w.err
 }
@@ -41,7 +42,7 @@ func (w *Writer) Add(line Line) error {
 		w.err = fmt.Errorf("adding a line: a %T does not belong in this file", line)
 		return w.err
 	}
-	if err := line.check(); err != nil {
+	if err := w.check.check(line); err != nil {
 		w.err = fmt.Errorf("adding a %s line %+v: %w", line.kind(), line, err)
 		return w.err
 	}

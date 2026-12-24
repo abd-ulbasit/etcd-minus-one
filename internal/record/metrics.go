@@ -29,7 +29,7 @@ func (m *Metric) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-func (m Metric) check() error {
+func (m Metric) check(bool) error {
 	if _, err := strconv.ParseFloat(m.Value, 64); err != nil {
 		return fmt.Errorf("value %q is not a number: %w", m.Value, err)
 	}

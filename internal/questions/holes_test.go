@@ -51,6 +51,10 @@ func TestFailures(t *testing.T) {
 		{"a write failed", change(writeAt(42.5), func(w *record.Write) { w.OK, w.Version, w.Error = false, "", "refused" }), `the update of keep failed`},
 		{"a get failed", change(in(60, record.HowGet, "keep"), failAnswer), `a get failed`},
 		{"a list outside the rounds failed", change(lone(5), failAnswer), `a list failed`},
+		{"a page failed and had not expired", change(lone(5), func(a *record.Answer) {
+			failAnswer(a)
+			a.How, a.Page, a.Expired = record.HowPage, 2, new(bool)
+		}), `a page failed`},
 		{"an answer shows ghost twice", shows(80, record.HowList, "",
 			append(state{ghost: "11"}.list(), record.Object{Name: "ghost", Version: "11"})), `shows ghost twice`},
 		{"an answer shows an object twice", shows(80, record.HowList, "", append(after.list(), after.list()...)), `shows keep twice`},

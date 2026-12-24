@@ -64,6 +64,7 @@ func readFile(path string, f File) (Run, []Line, error) {
 func read(r io.Reader, name string, f File) (Run, []Line, error) {
 	var run Run
 	var lines []Line
+	var checker *lineChecker
 	input := bufio.NewReader(r)
 	for number := 1; ; number++ {
 		fail := func(err error) (Run, []Line, error) {
@@ -90,6 +91,7 @@ func read(r io.Reader, name string, f File) (Run, []Line, error) {
 			if err := checkRun(f, run); err != nil {
 				return fail(err)
 			}
+			checker = newLineChecker(run)
 			continue
 		}
 		if end, ok := line.(End); ok {
@@ -105,7 +107,7 @@ func read(r io.Reader, name string, f File) (Run, []Line, error) {
 		if !ok || !f.takes(body) {
 			return fail(errors.New("this kind of line does not belong here"))
 		}
-		if err := body.check(); err != nil {
+		if err := checker.check(body); err != nil {
 			return fail(err)
 		}
 		lines = append(lines, body)
@@ -164,6 +166,8 @@ func parseLine(data []byte) (any, error) {
 		return decode[Watch](rest)
 	case "restart":
 		return decode[Restart](rest)
+	case "outage":
+		return decode[Outage](rest)
 	case "metric":
 		return decode[Metric](rest)
 	}
