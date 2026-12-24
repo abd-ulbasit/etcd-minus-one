@@ -259,6 +259,12 @@ func TestAClientThatLeavesWhileItsCallIsHeld(t *testing.T) {
 				return breaks.Verdict{Until: now.Add(time.Hour)}, nil
 			})
 		}, nil, 0},
+		"an altered request": {func(decided chan<- struct{}) *breaks.Break {
+			return onRequest(func(now time.Time, _ []byte) (breaks.Verdict, error) {
+				close(decided)
+				return breaks.Verdict{Bytes: []byte("other"), Until: now.Add(time.Hour)}, nil
+			})
+		}, nil, 0},
 		"a refusal": {func(decided chan<- struct{}) *breaks.Break {
 			return onAnswer(func(now time.Time, _ []byte, _ error) (breaks.Verdict, error) {
 				close(decided)

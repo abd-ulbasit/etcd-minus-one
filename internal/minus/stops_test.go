@@ -78,7 +78,9 @@ func stopCases(t *testing.T) map[string]stopCase {
 		"a watch answer held too long": watch(func(now time.Time) []breaks.Out {
 			return []breaks.Out{{At: now.Add(HoldLimit + time.Millisecond), Did: "held"}}
 		}, "would hold"),
-		"a released answer held too long": {flag: watches(releaseLate), method: rawWatch, parts: 2, says: "would hold"},
+		// With the usual limit, a pause between the two answers would end it for the kept one instead.
+		"a released answer held too long": {flag: watches(releaseLate), method: rawWatch, parts: 2, says: "would hold",
+			limit: roomy},
 		"a refusal of what is asked first": {flag: onSent(breaks.Verdict{First: []breaks.Ask{*ask}}),
 			says: "of etcd first", limit: roomy},
 		"a check that fails": {flag: onSent(breaks.Verdict{First: []breaks.Ask{{Method: deleteMethod,
@@ -109,14 +111,14 @@ func overLimit(now time.Time) breaks.Verdict {
 	return breaks.Verdict{Until: now.Add(HoldLimit + time.Millisecond)}
 }
 
-// releaseLate keeps the first answer and releases it for a time that is too late for it.
+// releaseLate keeps the first answer and releases it for a time past the limit of its case, roomy.
 func releaseLate() breaks.Step {
 	pos := 0
 	return func(now time.Time, _ []byte) ([]breaks.Out, error) {
 		if pos++; pos == 1 {
 			return []breaks.Out{{Keep: true}}, nil
 		}
-		return []breaks.Out{{At: now}, {At: now.Add(HoldLimit + time.Millisecond), Pos: 1}}, nil
+		return []breaks.Out{{At: now}, {At: now.Add(roomy + time.Millisecond), Pos: 1}}, nil
 	}
 }
 

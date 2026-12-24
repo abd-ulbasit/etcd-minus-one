@@ -46,10 +46,7 @@ func listen(mu *sync.Mutex, into *[][]byte) grpc.DialOption {
 	})
 }
 
-const shuffleHold = 2 * time.Second
-
-// shuffle swaps the change of "a" with the change of "b", doubles "d", holds "h" and lets what
-// comes after it overtake.
+// shuffle swaps the change of "a" with the change of "b", doubles "d" and holds "h".
 func shuffle() breaks.Step {
 	pos, keptAt := 0, 0
 	var keptBytes []byte
@@ -75,16 +72,14 @@ func shuffle() breaks.Step {
 			now1.Bytes, now1.Did = append(slices.Clone(response), again...), record.DidDoubled
 			return []breaks.Out{now1}, err
 		case "h":
-			return []breaks.Out{{Bytes: response, At: now.Add(shuffleHold), Did: record.DidHeld}}, nil
-		case "o":
-			now1.Did = record.DidOvertook
+			return []breaks.Out{{Bytes: response, At: now.Add(hold), Did: record.DidHeld}}, nil
 		}
 		return []breaks.Out{now1}, nil
 	}
 }
 
-// The scripted etcd sends a, between, b, d, h, o. Both ends are held against the log.
-func TestSwapsDoublesHoldsAndOvertakes(t *testing.T) {
+// The scripted etcd sends a, between, b, d, h. Both ends are held against the log.
+func TestSwapsDoublesAndHolds(t *testing.T) {
 	etcd := fakeetcd.Start(t)
 	var mu sync.Mutex
 	var in [][]byte
@@ -102,18 +97,17 @@ func TestSwapsDoublesHoldsAndOvertakes(t *testing.T) {
 		out = append(out, m)
 	}
 	read() // the watch is created
-	for _, key := range []string{"a", "c", "b", "d", "h", "o"} {
+	for _, key := range []string{"a", "c", "b", "d", "h"} {
 		etcd.Write("PUT", key)
 		etcd.Send(key)
 	}
-	for range 6 {
+	for range 5 {
 		read()
 	}
 	messages, _ := lines(p.finished(t), 1)
 	mu.Lock()
 	defer mu.Unlock()
 	checkBothEnds(t, messages, in, out)
-	skipIfPaused(t, messages)
 	var keys []string
 	for _, m := range out[1:] {
 		var r pb.WatchResponse
@@ -125,25 +119,50 @@ func TestSwapsDoublesHoldsAndOvertakes(t *testing.T) {
 		}
 	}
 	// c came between a and b and was not kept, so it stays ahead.
-	if want := []string{"c", "b", "a", "d", "d", "o", "h"}; !slices.Equal(keys, want) {
+	if want := []string{"c", "b", "a", "d", "d", "h"}; !slices.Equal(keys, want) {
 		t.Errorf("the client got %q, want %q", keys, want)
 	}
-	checkDids(t, messages, map[int]string{2: record.DidSwapped, 5: record.DidDoubled, 6: record.DidHeld, 7: record.DidOvertook})
+	checkDids(t, messages, map[int]string{2: record.DidSwapped, 5: record.DidDoubled, 6: record.DidHeld})
 }
 
-// skipIfPaused gives up when the last answer came after the held one was due: then nothing could
-// overtake it, and the order would say nothing about minus.
-func skipIfPaused(t *testing.T, messages []record.Message) {
-	t.Helper()
-	at := map[int]record.Message{}
-	for _, m := range messages {
-		if m.Dir == record.DirResponse {
-			at[m.Pos] = m
+// twoEtcd answers "first", then "second", and ends.
+type twoEtcd struct{ numberedEtcd }
+
+func (e *twoEtcd) RecvMsg(m any) error {
+	if err := e.numberedEtcd.RecvMsg(m); err != nil {
+		return err
+	}
+	*m.(*[]byte) = []byte([]string{"second", "first"}[e.left])
+	return nil
+}
+
+// holdsTheFirst holds the first answer and lets the second one pass it.
+func holdsTheFirst() breaks.Step {
+	pos := 0
+	return func(now time.Time, _ []byte) ([]breaks.Out, error) {
+		if pos++; pos == 1 {
+			return []breaks.Out{{At: now.Add(hold), Did: record.DidHeld}}, nil
 		}
+		return []breaks.Out{{At: now}}, nil
 	}
-	if at[7].TIn-at[6].TIn >= shuffleHold.Microseconds() {
-		t.Skip("not tested: the machine paused, and the held change was due before the last answer came")
+}
+
+// Row 4 needs an answer of a watch to pass a held one. Both are queued before the first is sent,
+// so the one that is due first goes first however slow the machine is.
+func TestAnAnswerOfAWatchMayOvertakeAHeldOne(t *testing.T) {
+	p, finished := bare(t)
+	p.limit = roomy
+	var got []string
+	s := &stream{proxy: p, id: 1, etcd: &twoEtcd{numberedEtcd{left: 2}}, client: takes{got: &got}, watch: holdsTheFirst()}
+	queue := make(chan message, 2)
+	s.answersFromEtcd(queue)
+	if err := s.answersToClient(queue); err != nil {
+		t.Fatal(err)
 	}
+	if want := []string{"second", "first"}; !slices.Equal(got, want) {
+		t.Errorf("the client got %q, want %q", got, want)
+	}
+	checkDids(t, finished().Messages(), map[int]string{1: record.DidHeld})
 }
 
 // checkBothEnds holds every response line against what left etcd and what reached the client.

@@ -46,6 +46,19 @@ func TestLaterPartsWaitBehindAHeldOne(t *testing.T) {
 	}
 }
 
+// The flag may give the request back as it came. The log must not say it was altered.
+func TestSaysOnlyHeldWhenTheFlagGivesTheSameBytesBack(t *testing.T) {
+	etcd := &script{replies: map[string]func([]byte) ([][]byte, error){rangeMethod: always(nil)}}
+	p, _ := start2(t, etcd.start(t), onRequest(func(now time.Time, got []byte) (breaks.Verdict, error) {
+		return breaks.Verdict{Bytes: slices.Clone(got), Until: now.Add(hold)}, nil
+	}))
+	receive(call(context.Background(), t, p.addr, rangeMethod, rangeRequest(t)))
+	messages, _ := lines(p.finished(t), 1)
+	if m := requestLine(messages); m.Did != record.DidHeld || m.HashIn != m.HashOut {
+		t.Errorf("the line says %+v", m)
+	}
+}
+
 // What the log says follows from the verdict, not from how much of the wait is left when minus
 // gets to it. The decision here takes longer than the hold it asks for.
 func TestSaysHeldWhenTheWaitIsOverBeforeItIsSeen(t *testing.T) {
@@ -64,6 +77,16 @@ func TestSaysHeldWhenTheWaitIsOverBeforeItIsSeen(t *testing.T) {
 			t.Errorf("the line says %+v", m)
 		}
 	})
+	t.Run("an answer", func(t *testing.T) {
+		page := marshal(t, &pb.RangeResponse{Header: &pb.ResponseHeader{Revision: 4}, Count: 1})
+		etcd := &script{replies: map[string]func([]byte) ([][]byte, error){rangeMethod: always(nil, page)}}
+		p, _ := start2(t, etcd.start(t), onBoth2(late))
+		receive(call(context.Background(), t, p.addr, rangeMethod, rangeRequest(t)))
+		messages, _ := lines(p.finished(t), 1)
+		if m := lineOf(messages, 1); m.Did != record.DidHeld {
+			t.Errorf("the line says %+v", m)
+		}
+	})
 	t.Run("an answer to what was asked instead", func(t *testing.T) {
 		page := marshal(t, &pb.RangeResponse{Header: &pb.ResponseHeader{Revision: 4}, Count: 1})
 		newest := marshal(t, &pb.RangeRequest{Key: []byte("newest")})
@@ -74,11 +97,12 @@ func TestSaysHeldWhenTheWaitIsOverBeforeItIsSeen(t *testing.T) {
 				}
 				return nil, rpctypes.ErrGRPCCompacted
 			}}}
-		p, _ := start2(t, etcd.start(t), onBoth2(func(now time.Time) breaks.Verdict {
+		// What is asked instead must be over within the limit, on the clock. So a roomy one.
+		p, _ := startWith(t, Options{Etcd: etcd.start(t), limit: roomy, Break: onBoth2(func(now time.Time) breaks.Verdict {
 			v := late(now)
 			v.Instead = &breaks.Ask{Method: rangeMethod, Request: newest}
 			return v
-		}))
+		})})
 		receive(call(context.Background(), t, p.addr, rangeMethod, rangeRequest(t)))
 		messages, _ := lines(p.finished(t), 1)
 		if m := lineOf(messages, 1); m.Did != record.DidHeld {
@@ -187,21 +211,26 @@ func TestAClientThatLeftIsNotARefusal(t *testing.T) {
 // What is asked first of a refusal reaches etcd, and the log says how etcd answered it, also when
 // that is a refusal too.
 func TestAsksFirstAlsoBeforeARefusal(t *testing.T) {
-	etcd := &script{replies: map[string]func([]byte) ([][]byte, error){
-		rangeMethod:  always(rpctypes.ErrGRPCCompacted),
-		deleteMethod: always(rpctypes.ErrGRPCEmptyKey)}}
-	own := breaks.Ask{Method: deleteMethod, Request: marshal(t, &pb.DeleteRangeRequest{Key: []byte("k")}),
-		Check: func([][]byte, error) error { return nil }}
-	p, _ := startWith(t, Options{Etcd: etcd.start(t), limit: roomy,
-		Break: onBoth(breaks.Verdict{First: []breaks.Ask{own}})})
-	receive(call(context.Background(), t, p.addr, rangeMethod, rangeRequest(t)))
-	log := p.finished(t)
-	if asked := etcd.requests(); len(asked) != 2 || asked[1].method != deleteMethod {
-		t.Fatalf("etcd got %+v", asked)
-	}
-	_, closed := lines(log, 2)
-	if closed.Status != "InvalidArgument" || closed.Ending == nil || closed.Ending.StatusIn != "InvalidArgument" {
-		t.Errorf("close of the own call: %+v %+v", closed, closed.Ending)
+	for _, c := range []struct {
+		refusal   error
+		status    string
+		compacted bool
+	}{{rpctypes.ErrGRPCEmptyKey, "InvalidArgument", false}, {rpctypes.ErrGRPCCompacted, "OutOfRange", true}} {
+		etcd := &script{replies: map[string]func([]byte) ([][]byte, error){
+			rangeMethod: always(rpctypes.ErrGRPCCompacted), deleteMethod: always(c.refusal)}}
+		own := breaks.Ask{Method: deleteMethod, Request: marshal(t, &pb.DeleteRangeRequest{Key: []byte("k")}),
+			Check: func([][]byte, error) error { return nil }}
+		p, _ := startWith(t, Options{Etcd: etcd.start(t), limit: roomy,
+			Break: onBoth(breaks.Verdict{First: []breaks.Ask{own}})})
+		receive(call(context.Background(), t, p.addr, rangeMethod, rangeRequest(t)))
+		log := p.finished(t)
+		if asked := etcd.requests(); len(asked) != 2 || asked[1].method != deleteMethod {
+			t.Fatalf("etcd got %+v", asked)
+		}
+		_, closed := lines(log, 2)
+		if e := closed.Ending; closed.Status != c.status || e == nil || e.StatusIn != c.status || e.Compacted != c.compacted {
+			t.Errorf("close of the own call: %+v %+v, want %s", closed, e, c.status)
+		}
 	}
 }
 
