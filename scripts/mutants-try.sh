@@ -2,8 +2,8 @@
 # The changes that scripts/mutants.sh makes itself, and what the compiler and the tests say about each.
 # gremlins does not say all of it: it skips what has no coverage, counts a mutant that does not compile
 # as killed, and only changes operators. If this were wrong, a mutant that nobody tried could count.
-# It uses the variables tmp, hand, rerun_timeout and failed of the script that sources it.
-# shellcheck disable=SC2154,SC2034 # those four are set and read there
+# It uses the variables tmp, hand and rerun_timeout of the script that sources it.
+# shellcheck disable=SC2154,SC2034 # those three are set there
 
 # operators KIND: what gremlins puts in place of what, longest first.
 operators() {
@@ -72,7 +72,7 @@ rerun() {
 # a test fail. None can be allowed.
 by_hand() {
   local name=$1 file old new path result
-  while IFS=$'\t' read -r file old new; do
+  while IFS=$'\t' read -r file old new || [ -n "$file" ]; do
     [ "${file%/*}" = "internal/$name" ] || continue
     path=$tmp/tree/$file
     cp "$path" "$tmp/original"
@@ -85,9 +85,7 @@ by_hand() {
     result=$(try_change "$name") || die "$name: could not try the change of $file"
     cp "$tmp/original" "$path"
     printf '%s\tBY_HAND\t%s\t0\t%s\t0\n' "$file" "$result" "$old" >>"$tmp/$name.results"
-    [ "$result" = killed ] || {
+    [ "$result" = killed ] ||
       say "$name: a change by hand was not killed ($result): $file: \"$old\" to \"$new\""
-      failed=1
-    }
   done <"$hand"
 }

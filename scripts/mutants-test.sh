@@ -8,8 +8,9 @@ script=$(cd "$(dirname "$0")" && pwd)/mutants.sh
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutants-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export GOTOOLCHAIN=local GOWORK=off MUTANTS_GOCACHE=$tmp/cache
-# gremlins gives a mutant a multiple of the time of one unchanged run, by the clock. A busy machine can
-# pass 15 times that, and then a mutant here counts as timed out and a case fails for no reason.
+# gremlins gives a mutant a multiple of the time of one unchanged run, by the clock. Once, three cases here
+# failed, the output was lost, and the cause is not known. This limit is a guess at it: with 15, and even
+# with 1, all cases passed at a load of about 6.
 export MUTANTS_COEFFICIENT=200
 
 dir=$tmp/module
@@ -162,6 +163,14 @@ hand "$(printf 'internal/r/r.go\tpackage r\tpackage s')"
 expect fail 'its package is not mutated'
 rm "$dir/scripts/mutants-by-hand.txt"
 expect fail 'missing'
+
+# The last line of a list counts without a newline too. The summary counts the changes by hand.
+printf '%s' "$(change 'return b' 'return b // nobody can see this')" >"$dir/scripts/mutants-by-hand.txt"
+expect fail 'by hand.*lived'
+expect fail 'p: 3 mutants, 1 killed, 2 not killed'
+hand "$(printf 'internal/r/r.go\tpackage r\tpackage s')"
+printf '%s' "$equivalent" >"$dir/scripts/mutants-allowed.txt"
+expect fail 'its package is not mutated'
 hand && allow
 
 # Stand-ins for gremlins. fake BODY: BODY runs with $out set to the report it was asked for.
@@ -201,6 +210,30 @@ expect fail 'CONDITIONALS_BOUNDARY.*timed out'
 report KILLED
 fake "$(tail -n +3 "$tmp/bin/gremlins"); echo broken >>internal/p/p.go"
 expect fail 'tests do not pass after any mutant'
+
+# Each kind of mutant that can fail to compile: gremlins says "killed", and the compiler has to be asked.
+# INVERT_BWASSIGN is not here: what it swaps takes the same types, so no code makes it fail.
+# not_viable KIND OPERATOR CODE: CODE is line 3 of p.go, and OPERATOR is where gremlins changed it.
+not_viable() {
+  local before=${3%%"$2"*}
+  printf 'package p\n\n%s\n' "$3" >"$dir/internal/p/p.go"
+  fake "echo '{\"files\":[{\"file_name\":\"p.go\",\"mutations\":[{\"type\":\"$1\",\"status\":\"KILLED\",\"line\":3,\"column\":$((${#before} + 1))}]}]}' >\"\$out\""
+  expect fail "not viable $1"
+}
+echo 'package p' >"$dir/internal/p/p_test.go"
+allow
+not_viable ARITHMETIC_BASE '+' 'func F(a, b string) string { return a + b }'
+not_viable INVERT_ASSIGNMENTS '+=' 'func F(s string) string { s += s; return s }'
+not_viable INVERT_BITWISE '&' 'func F() *struct{} { return &struct{}{} }'
+not_viable INVERT_LOOPCTRL 'break' 'func F(a int) { switch a { default: break } }'
+not_viable INVERT_NEGATIVES '-' 'func F() int64 { return -9223372036854775808 }'
+not_viable REMOVE_SELF_ASSIGNMENTS '<<=' 'func F(x int, n uint) int { x <<= n; return x }'
+source_file && tests '1 2 2' '2 1 2'
+
+# More than one worker must never be asked for: see run_gremlins.
+printf '#!/bin/sh\necho " $* " >"%s"\nexit 3\n' "$tmp/args" >"$tmp/bin/gremlins"
+expect fail 'gremlins failed'
+grep -q ' --workers 1 ' "$tmp/args" || { echo "mutants-test.sh: gremlins was not given one worker" >&2 && failed=1; }
 
 # The parts of the CI job: together they run every package of the judge, each one once.
 judge=(agree breaks fired follow noticed questions record storejudge)

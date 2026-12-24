@@ -124,18 +124,54 @@ want=$(
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
+      - run: make mutants PART="${{ matrix.part }}"
     needs: [changes, check, specs, baseline, mutants]
     if: always()
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: scripts/gate.sh $RESULTS
 END
 )
-got=$(grep -E '(needs|if|RESULTS):|outputs\.|scripts/(affected|gate)' .github/workflows/check.yml | grep -vE '^ *#')
-if [ "$got" != "$want" ]; then
-  echo "affected-test.sh: check.yml does not say what this script expects (< expected, > in the file):" >&2
-  diff <(echo "$want") <(echo "$got") >&2 || true
+# workflow_problems FILE: print what is wrong with the workflow.
+workflow_problems() {
+  local got parts n i jobs needed
+  got=$(grep -E '(needs|if|RESULTS|include|exclude):|outputs\.|scripts/(affected|gate)|make mutants' "$1" | grep -vE '^ *#')
+  if [ "$got" != "$want" ]; then
+    echo 'not the expected lines (< expected, > in the file):'
+    diff <(echo "$want") <(echo "$got") || true
+  fi
+  # A part that is missing from the matrix is a package that is never mutated, and nothing is red.
+  parts=$(sed -n 's/^ *part: \[\(.*\)\]$/\1/p' "$1" | tr ',' '\n' | sed 's/^ *"//; s/"$//' | LC_ALL=C sort)
+  n=$(grep -c '^part ' <<<"$parts" || true)
+  [ "$n" -ge 1 ] && [ "$parts" = "$({ echo fuzz && for ((i = 1; i <= n; i++)); do echo "part $i $n"; done; } | LC_ALL=C sort)" ] ||
+    echo "the matrix must hold fuzz and every 'part I N' once, it holds: $parts"
+  # gate sees only the jobs it needs, and a failed job with continue-on-error looks passed to it.
+  jobs=$(awk '/^jobs:/ { on = 1; next } on && /^  [^ #]/ { sub(/^  /, ""); sub(/:.*/, ""); print }' "$1" |
+    grep -vx gate | LC_ALL=C sort)
+  needed=$(sed -n '/^  gate:/,$ s/^    needs: \[\(.*\)\]$/\1/p' "$1" | tr -d ' ' | tr ',' '\n' | LC_ALL=C sort)
+  [ "$jobs" = "$needed" ] || echo "gate needs [${needed//$'\n'/ }] but the jobs are [${jobs//$'\n'/ }]"
+  ! grep -qE '^[^#]*continue-on-error' "$1" || echo 'continue-on-error makes a failed job pass'
+}
+workflow=.github/workflows/check.yml
+problems=$(workflow_problems "$workflow")
+[ -z "$problems" ] || { printf 'affected-test.sh: check.yml: %s\n' "$problems" >&2 && failed=1; }
+# plant PROBLEM COMMAND...: COMMAND changes the workflow from standard input; PROBLEM must be reported.
+plant() {
+  local problem=$1 seen
+  shift
+  "$@" <"$workflow" >"$tmp/check.yml"
+  seen=$(workflow_problems "$tmp/check.yml")
+  grep -q -- "$problem" <<<"$seen" && return
+  echo "affected-test.sh: line ${BASH_LINENO[0]}: a planted mistake in check.yml was not seen" >&2
   failed=1
-fi
+}
+plant 'the matrix' sed 's/"part 2 2", //'
+plant 'the matrix' sed 's/"part 1 2", "part 2 2"/"part 1 3", "part 2 3"/'
+plant 'the matrix' sed 's/, "fuzz"//'
+plant 'the matrix' sed 's/"part 1 2", "part 2 2", //'
+plant 'expected lines' sed 's/^      fail-fast: false$/        exclude: [{part: fuzz}]/'
+plant 'expected lines' sed 's/PART="[^"]*"/PART=fuzz/'
+plant 'gate needs' awk '{ print } END { print "  extra:\n    runs-on: ubuntu-latest" }'
+plant 'continue-on-error' sed 's/^    timeout-minutes: 15$/    continue-on-error: true/'
 
 # The files of this repository that no rule knows, so that they run everything. They are listed here on
 # purpose. A new folder or file without a rule fails until somebody writes its rule or adds it here.

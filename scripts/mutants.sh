@@ -73,7 +73,8 @@ check_allowed() {
       *" ${folder#internal/} "*) ;;
       *) die "a list of mutants names $file: its package is not mutated" ;;
     esac
-  done < <(cat "$allowed" "$hand")
+  # echo: a last line without a newline would be lost, or joined to the next file.
+  done < <(cat "$allowed" && echo && cat "$hand" && echo)
 }
 
 # gremlins changes a copy. Downloads and Node modules stay behind: every copy of them costs disk.
@@ -86,8 +87,9 @@ copy_tree() {
 run_gremlins() {
   local name=$1 m flags=()
   for m in "${mutators[@]}"; do flags+=("--$m=true"); done
-  # One worker, always. gremlins changes one shared syntax tree for each mutant, so two workers see
-  # each other's changes: with four it reported mutants as killed that live.
+  # One worker, always. gremlins reads one shared syntax tree to list the mutants while workers change it.
+  # Commit b650552 says more workers reported living mutants as killed. That was not seen again: four
+  # gave the same counts as one on record, breaks, storejudge, noticed, fired and questions.
   (cd "$tmp/tree" && TMPDIR=$tmp "$gremlins" unleash --workers 1 \
     --timeout-coefficient "$timeout_coefficient" --output "$tmp/$name.json" "${flags[@]}" \
     "./internal/$name") 2>&1 | tee "$tmp/$name.log" || die "$name: gremlins failed"
@@ -151,6 +153,7 @@ compare() {
   local name=$1 total killed ok=0
   survivors "$name" >"$tmp/$name.found"
   by_hand "$name" # after the line above: it adds to the results, and they are not for the allowed list
+  ! grep -q $'\tBY_HAND\t[^k]' "$tmp/$name.results" || ok=1 # one that was not killed; it said which
   awk -F'\t' -v dir="internal/$name" '
     /^#/ || /^$/ { next }
     { folder = $1; sub(/\/[^\/]*$/, "", folder) }
@@ -180,9 +183,10 @@ compare() {
   fi
   # Tests that pass and catch nothing, or a tool that judged nothing.
   [ "$killed" -gt 0 ] || { say "$name: no mutant was killed" && ok=1; }
+  # When all is well, what was not killed is what is allowed. A change by hand never is.
   local left=allowed
   [ "$ok" -eq 0 ] || left="not killed, see above"
-  echo "$name: $((total)) mutants, $((killed)) killed, $(($(wc -l <"$tmp/$name.found"))) $left"
+  echo "$name: $((total)) mutants, $((killed)) killed, $((total - killed)) $left"
   [ "$ok" -eq 0 ] || failed=1
 }
 
