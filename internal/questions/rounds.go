@@ -82,33 +82,42 @@ func (r *run) checkRounds() error {
 		switch {
 		case rd.start >= r.restart.Ready:
 			restarted = append(restarted, rd)
-		case rd.end <= r.deleted.Start:
+		case rd.end <= r.change.Start:
 			before = append(before, rd)
-		default:
+		case rd.start >= r.lastStep:
 			after = append(after, rd)
 		}
 	}
 	switch {
 	case !r.anyQuiet(before):
-		return errors.New("no full round in a quiet time before the delete")
+		return fmt.Errorf("no full round in a quiet time before the %s", r.change.Op)
 	case !r.anyQuiet(after):
-		return errors.New("no full round in the quiet time after the delete")
+		return fmt.Errorf("no full round in the quiet time after the %s", r.change.Op)
 	case !r.anyQuiet(restarted):
 		return errors.New("no full round in a quiet time after the restart")
 	}
 	return r.checkGaps()
 }
 
-// checkGaps looks at the time without a round, on both sides of the restart but not during it.
+// checkGaps looks at the time without a round. An outage and the restart are pauses: the time on
+// both sides of each counts, not the time inside.
 func (r *run) checkGaps() error {
+	var pauses []record.Restart
+	for _, o := range r.outages {
+		pauses = append(pauses, record.Restart{Start: o.Start, Ready: o.Ready})
+	}
+	pauses = append(pauses, r.restart)
 	last := r.rounds[0].end
-	restarted := false
 	for _, rd := range r.rounds {
-		if !restarted && rd.start >= r.restart.Ready {
-			if r.restart.Start-last > longestGap {
-				return errors.New("more than 30 seconds without a round before the restart")
+		for len(pauses) > 0 && rd.start >= pauses[0].Ready {
+			if pauses[0].Start-last > longestGap {
+				what := "the restart"
+				if len(pauses) > 1 {
+					what = "etcd was stopped"
+				}
+				return fmt.Errorf("more than 30 seconds without a round before %s", what)
 			}
-			last, restarted = r.restart.Ready, true
+			last, pauses = max(last, pauses[0].Ready), pauses[1:]
 		}
 		if rd.start-last > longestGap {
 			return fmt.Errorf("more than 30 seconds without a round before round %d", rd.number)

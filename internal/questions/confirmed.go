@@ -17,8 +17,8 @@ func (r *run) confirmed() Result {
 	for _, open := range r.opens[1:] {
 		// An OPEN has only one time: when the watch had begun.
 		for _, name := range []string{keep, ghost} {
-			if version := versionIn(open.Objects, name); !allowed(r.writes, name, version, open.T, open.T) {
-				return Result{No, fmt.Sprintf("the OPEN of watch %d shows %s", open.Watch, told(name, version))}
+			if shows := wrongShown(r.writes, open.Objects, name, open.T, open.T); shows != "" {
+				return Result{No, fmt.Sprintf("the OPEN of watch %d shows %s", open.Watch, shows)}
 			}
 		}
 	}
@@ -33,51 +33,91 @@ func (r *run) wrong(a record.Answer) string {
 	return ""
 }
 
-// Wrong is the rule of question 1 for one get or list, given the writes of the run in order. It
-// returns what the answer shows of keep or ghost that it must not, or "". It is exported so that
-// package agree does not state the rule a second time.
+// Wrong is the rule of question 1 for one get or list, given the writes of the run. It returns
+// what the answer shows of keep or ghost that it must not, or "". Marks count only for writes that
+// have one, so a file of format 1 is judged by its versions. It is exported so that package agree
+// does not state the rule a second time.
 func Wrong(writes []record.Write, a record.Answer) string {
 	names := []string{keep, ghost}
 	if a.How == record.HowGet {
 		names = []string{a.Name}
 	}
 	for _, name := range names {
-		version := versionIn(a.Objects, name)
-		if ours(name) && !allowed(writes, name, version, a.Start, a.End) {
-			return told(name, version)
+		// A get of another object is not judged.
+		if ours(name) {
+			if shows := wrongShown(writes, a.Objects, name, a.Start, a.End); shows != "" {
+				return shows
+			}
 		}
 	}
 	return ""
 }
 
-// allowed says whether an answer asked for at start, and here at end, may show this version of the
-// object, "" being not there. It may show the state after the last write confirmed before start,
-// or after a later write that began before end.
-func allowed(writes []record.Write, name, version string, start, end int64) bool {
-	states := []string{""} // before the first write it is not there
-	for _, w := range writes {
-		switch {
-		case w.Name != name:
-		case w.End < start:
-			states = []string{w.Version}
-			if w.Op == record.OpDelete {
-				states = []string{""}
-			}
-		case w.Start < end:
-			if w.Op == record.OpDelete {
-				states = append(states, "")
-			} else {
-				states = append(states, w.Version)
-			}
-		}
+// wrongShown judges what one answer or OPEN shows of one object.
+func wrongShown(writes []record.Write, objects record.Objects, name string, start, end int64) string {
+	object := record.Object{Name: name} // not there: no version
+	if i := slices.IndexFunc(objects, func(o record.Object) bool { return o.Name == name }); i >= 0 {
+		object = objects[i]
 	}
-	return slices.Contains(states, version)
+	if !allowed(writes, name, object.Version, start, end) {
+		return told(name, object.Version)
+	}
+	if object.Version == "" {
+		return ""
+	}
+	return wrongMarks(writes, object, start, end)
 }
 
-func versionIn(objects record.Objects, name string) string {
-	for _, object := range objects {
-		if object.Name == name {
-			return object.Version
+// allowed says whether an answer asked for at start, and here at end, may show this version of the
+// object, "" being not there. It may show the state after any write that began before end, unless
+// another write of the object began after that one ended and was confirmed before start.
+func allowed(writes []record.Write, name, version string, start, end int64) bool {
+	confirmed := false
+	for _, w := range writes {
+		if w.Name != name {
+			continue
+		}
+		confirmed = confirmed || w.End < start
+		shown := w.Version
+		if w.Op == record.OpDelete {
+			shown = ""
+		}
+		replaced := func(v record.Write) bool { return v.End < start }
+		if w.Start < end && shown == version && !followed(writes, w, replaced) {
+			return true
+		}
+	}
+	// Before the first write it is not there.
+	return version == "" && !confirmed
+}
+
+// followed says whether ends picks a write of the same object that came after w.
+func followed(writes []record.Write, w record.Write, ends func(record.Write) bool) bool {
+	return slices.ContainsFunc(writes, func(v record.Write) bool {
+		return v.Name == w.Name && beganAfter(v, w) && ends(v)
+	})
+}
+
+// wrongMarks is the rule of the marks for an object that is shown. It has the mark of its last
+// confirmed create and of every update confirmed since. It may have the mark of any write that had
+// begun, but none from before a confirmed delete.
+func wrongMarks(writes []record.Write, object record.Object, start, end int64) string {
+	deleted := func(v record.Write) bool { return v.Op == record.OpDelete && v.End < start }
+	// After a later create had begun, the object shown may be the new one.
+	gone := func(v record.Write) bool { return deleted(v) || v.Op == record.OpCreate && v.Start < end }
+	may := map[string]bool{}
+	for _, w := range writes {
+		if w.Name != object.Name || w.Mark == "" {
+			continue
+		}
+		may[w.Mark] = w.Start < end && !followed(writes, w, deleted)
+		if w.End < start && !followed(writes, w, gone) && !slices.Contains(object.Marks, w.Mark) {
+			return told(object.Name, object.Version) + " without the mark " + w.Mark
+		}
+	}
+	for _, mark := range object.Marks {
+		if !may[mark] {
+			return told(object.Name, object.Version) + " with the mark " + mark + ", which it must not have"
 		}
 	}
 	return ""
