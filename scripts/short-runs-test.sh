@@ -63,6 +63,10 @@ refused 'a run that wanted another length' sed 's|want 20m0s|want 3m0s|'
 # A run of 2 minutes gives one length and no clean-up. Anything else is a fault in the lab.
 refused 'a run that restarted at once' sed 's|2m0.104s between|0.3s between|'
 refused 'a run that restarted late' sed 's|2m0.104s between|19m0s between|'
+refused 'a run of 12 minutes' sed 's|2m0.104s between|12m0.104s between|'
+refused 'a run of 3 minutes' sed 's|2m0.104s between|3m0.104s between|'
+refused 'a run of hours' sed 's|2m0.104s between|1h2m0.104s between|'
+refused 'a run with one clean-up' sed 's|: 0 successful Compact|: 1 successful Compact|'
 refused 'a run with clean-ups' sed 's|: 0 successful Compact|: 7 successful Compact|'
 refused 'a run with ten clean-ups' sed 's|: 0 successful Compact|: 10 successful Compact|'
 # Eight folders, though the output is right for them, and a folder given twice in place of another.
@@ -104,8 +108,8 @@ plant sed 's| \|\| \[ "$REF" = refs/heads/main \]| \|\| true|'
 plant sed "s/'2' || '20'/'2' || '2'/"
 plant sed 's/n: \[1, 2, 3\]/n: [1, 2]/'
 plant sed 's/fail-fast: false/fail-fast: true/'
-plant sed 's/ \|\| status=\$?$/ || true/'
-plant sed 's/&& 1 \|\| 5 }}$/\&\& 5 \|\| 5 }}/'
+plant sed 's/ || status=\$?$/ || true/'
+plant sed 's/&& 1 || 5 }}$/\&\& 5 || 5 }}/'
 plant sed 's/^  cancel-in-progress: .*/  cancel-in-progress: true/'
 plant sed "s/'row1-short-not-evidence'/'row1-nine-runs'/"
 plant awk '{ print } /persist-credentials: false/ { print "          ref: other-branch" }'

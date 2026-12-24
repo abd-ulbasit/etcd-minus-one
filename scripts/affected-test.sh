@@ -116,26 +116,33 @@ for bad in skipped failure cancelled ''; do
 done
 ! gate || { echo "affected-test.sh: gate.sh passed with no job at all" >&2 && failed=1; }
 
-# What the workflow does with these cannot be run here, so its lines must be exactly these: which jobs
-# wait for which, when each runs, where the answers come from, which commit is checked out, and how
-# many jobs run at once. row1.yml runs one job at a time on a pull request, so this workflow may run
+# What the workflow does with these cannot be run here, so its lines must be exactly these: what starts
+# it, which jobs wait for which, when each runs, what it runs, where the answers come from, which
+# commit is checked out, and how many jobs run at once. row1.yml runs one job at a time on a pull request, so this workflow may run
 # four: check, baseline and two of mutants, which wait for specs, then row1 in the place of check.
 want=$(
   cat <<'END'
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
       specs: ${{ steps.draft.outputs.specs }}
       baseline: ${{ steps.draft.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
       row1: ${{ steps.draft.outputs.row1 }}
         if: github.event.pull_request.draft == true
         run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+      - run: make check
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.specs != 'false') }}
+      - run: make specs
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
+      - run: make baseline
     needs: [changes, specs]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
       max-parallel: 2
+      matrix:
       - run: make mutants PART="${{ matrix.part }}"
     needs: [changes, check]
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
@@ -190,7 +197,7 @@ row1_job() {
 # workflow_problems FILE: print what is wrong with the workflow.
 workflow_problems() {
   local got parts n i jobs needed
-  got=$(grep -E '(needs|if|RESULTS|include|exclude|types|ref|repository|max-parallel):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|make (mutants|row1)' "$1" | grep -vE '^ *#')
+  got=$(grep -E '(needs|if|RESULTS|include|exclude|types|branches|group|cancel-in-progress|ref|repository|matrix|max-parallel):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
   if [ "$got" != "$want" ]; then
     echo 'not the expected lines (< expected, > in the file):'
     diff <(echo "$want") <(echo "$got") || true
@@ -242,6 +249,12 @@ plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "    
 plant 'expected lines' sed 's/^    types: .*/    types: [labeled]/'
 plant 'expected lines' sed 's/max-parallel: 2$/max-parallel: 3/'
 plant 'expected lines' sed 's/needs: \[changes, specs\]$/needs: changes/'
+plant 'expected lines' sed '/^    branches: /d'
+plant 'expected lines' sed '/^concurrency:/,/^  cancel-in-progress: /d'
+plant 'expected lines' awk '{ print } /^  baseline:/ { print "    strategy:\n      matrix:\n        n: [1, 2, 3]" }'
+plant 'expected lines' sed 's/make check$/make vet/'
+plant 'expected lines' sed 's/make specs$/& || true/'
+plant 'expected lines' sed 's/make baseline$/make help/'
 plant 'the job row1' awk '/^  row1:/ { on = 1 } { print } on && /persist-credentials: false/ { print "          ref: main" }'
 plant 'the job row1' sed '/^        timeout-minutes: 8$/d'
 plant 'the job row1' sed 's|^            .lab/row1-raw/$|            .lab/|'
@@ -251,12 +264,12 @@ plant 'the job row1' sed '/include-hidden-files/d'
 plant 'continue-on-error' sed 's/^    timeout-minutes: 15$/    continue-on-error: true/'
 
 # The job row1 is worth nothing if its target runs no break, so the recipe is pinned too.
-# recipe FILE: what "make row1-quick" runs.
-recipe() { sed -n '/^row1-quick:/,/^$/ s/^\t//p' "$1"; }
+# recipe TARGET FILE: what "make TARGET" runs.
+recipe() { sed -n "/^$1:/,/^\$/ s/^	//p" "$2"; }
 quick='@ROW1_MINUTES=2 lab/row1.sh break twin'
-[ "$(recipe Makefile)" = "$quick" ] || { echo "affected-test.sh: make row1-quick must run: $quick" >&2 && failed=1; }
+[ "$(recipe row1-quick Makefile)" = "$quick" ] || { echo "affected-test.sh: make row1-quick must run: $quick" >&2 && failed=1; }
 sed 's/row1.sh break twin$/row1.sh twin/' Makefile >"$tmp/Makefile"
-[ "$(recipe "$tmp/Makefile")" != "$quick" ] || { echo "affected-test.sh: a row1-quick without a break was not seen" >&2 && failed=1; }
+[ "$(recipe row1-quick "$tmp/Makefile")" != "$quick" ] || { echo "affected-test.sh: a row1-quick without a break was not seen" >&2 && failed=1; }
 
 # make check is what runs the tests of the scripts, this one too, so what it runs is pinned.
 # checks FILE: what "make check" runs.
@@ -266,6 +279,13 @@ all_checks='fmt vet test coverage-test affected-test short-runs-test scrub-test 
 for t in short-runs-test scrub-test; do
   sed "/^check:/s/ $t//" Makefile >"$tmp/Makefile"
   [ "$(checks "$tmp/Makefile")" != "$all_checks" ] || { echo "affected-test.sh: a make check without $t was not seen" >&2 && failed=1; }
+done
+
+# The targets that test a script or the text have its name, and run it and nothing else.
+for t in coverage-test affected-test short-runs-test scrub-test check-text; do
+  [ "$(recipe "$t" Makefile)" = "scripts/$t.sh" ] || { echo "affected-test.sh: make $t must run scripts/$t.sh" >&2 && failed=1; }
+  sed "s|^\(	\)scripts/$t.sh$|\1-scripts/$t.sh|" Makefile >"$tmp/Makefile"
+  [ "$(recipe "$t" "$tmp/Makefile")" != "scripts/$t.sh" ] || { echo "affected-test.sh: a make $t that ignores a failure was not seen" >&2 && failed=1; }
 done
 
 # The files of this repository that no rule knows, so that they run everything. They are listed here on
