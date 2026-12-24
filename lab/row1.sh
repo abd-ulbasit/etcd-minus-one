@@ -32,6 +32,8 @@ for variant in "$@"; do
     *) echo "lab/row1.sh: unknown variant $variant: want break, twin or clean" >&2; exit 2 ;;
   esac
 done
+# Now, not when cmd/observe reads it after run A and the start of the API server.
+[[ $minutes =~ ^[1-9][0-9]*$ ]] || { echo "ROW1_MINUTES $minutes: want a whole number, at least 1" >&2; exit 2; }
 port=${PORT_BASE:-17300}
 # A single port or a flag left in the shell would change what runs, or make two variants collide.
 unset ETCD_PORT ETCD_PEER_PORT MINUS_PORT API_PORT RUN_NAME RUN_ID MINUS_FLAGS COMPACTION
@@ -138,5 +140,8 @@ done
 rm -rf "$out"
 echo
 too_short
-[ "$interrupted" -eq 0 ] || exit 130
+if [ "$interrupted" -ne 0 ]; then
+  echo "lab/row1.sh: stopped by a signal, nothing collected from the unfinished variants, files are in .lab/$name-raw" >&2
+  exit 130
+fi
 exit "$failed"

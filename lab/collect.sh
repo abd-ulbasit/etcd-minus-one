@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Make the folder of a run that may be kept and published. Usage: lab/collect.sh FROM TO
 # FROM holds the plain files of a whole run. TO gets them with those under a/ and b/ gzipped. A
-# file with a home path, an email address or a token or key in it is refused, and so is a missing
-# file. Then there is no TO at all.
+# file with a home path, an email address or a token or key in it is refused, and so are a missing
+# file and anything that is neither a file nor a folder. Then there is no TO at all.
+#
+# What is not looked for: the logs of the API server name it "apiserver-HASH", a hash of the host
+# name without salt. Who guesses the host name can confirm it. Publish runs from GitHub's machines,
+# not from your own.
 #
 # It exists because the logs of a run are written by other programs, on somebody's own machine, and
 # are meant to be published. If it were wrong, a home folder or a key would go out with them, or
@@ -26,6 +30,10 @@ for name in want.json a/minus.jsonl a/saved/result.json b/minus.jsonl b/observat
   b/apiserver-1.log b/apiserver-2.log; do
   [ -f "$from/$name" ] || fail "$name is missing: this is not a whole run"
 done
+
+# A link would be copied as it is, with a path that was never looked at.
+other=$(find "$from" ! -type f ! -type d)
+[ -z "$other" ] || fail "$(head -n 1 <<<"${other//"$from"\//}") is neither a file nor a folder"
 
 refused=0
 while IFS= read -r -d '' file; do

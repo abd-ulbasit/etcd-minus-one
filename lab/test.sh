@@ -149,31 +149,8 @@ mkdir -p "$LAB/test-refused.lock" # as taken by a run that has not yet written a
 refused 1 RUN_NAME=test-refused "another run is using"
 rmdir "$LAB/test-refused.lock"
 
-# A pid file may hold a number that by now is another run's kube-apiserver, or anything else. Both of
-# the run's ports must be on its command line, so one of the two is not enough.
-mkdir -p "$LAB/test-stale"
-for both in "$((ports + 1)) 2" "1 $((ports + 3))"; do
-  read -r etcd api_port <<<"$both"
-  set -m
-  bash -c "exec -a '/x/kube-apiserver --etcd-servers=http://127.0.0.1:$etcd --x --secure-port=$api_port' sleep 300" &
-  other=$!
-  set +m
-  sleep 1
-  echo "$other" >"$LAB/test-stale/apiserver.pid"
-  RUN_NAME=test-stale PORT_BASE=$ports "$ROOT/lab/apiserver.sh" stop >"$T/out" 2>&1 || fail "stop failed on a stale pid"
-  kill "$other" 2>/dev/null || fail "stop killed a kube-apiserver of other ports ($both)"
-  { wait "$other" || true; } 2>/dev/null
-done
-
-# A server that got no process group of its own (bash has failed to make one) must be gone too.
-bash -c "exec -a '/x/kube-apiserver --etcd-servers=http://127.0.0.1:$((ports + 1)) --x --secure-port=$((ports + 3))' sleep 300" &
-other=$!
-disown "$other" # or the shell prints a note when stop ends it
-sleep 1
-echo "$other" >"$LAB/test-stale/apiserver.pid"
-RUN_NAME=test-stale PORT_BASE=$ports "$ROOT/lab/apiserver.sh" stop >"$T/out" 2>&1 || fail "stop failed without a group"
-! kill -0 "$other" 2>/dev/null || { kill "$other"; fail "stop left a kube-apiserver without a process group"; }
-rm -rf "$LAB/test-stale"
+# shellcheck source=lab/test-stop.sh
+source "$ROOT/lab/test-stop.sh" # lab/apiserver.sh stop
 
 # shellcheck source=lab/test-row1.sh
 source "$ROOT/lab/test-row1.sh" # lab/collect.sh and lab/row1.sh
