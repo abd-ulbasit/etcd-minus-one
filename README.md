@@ -8,10 +8,11 @@ and who notices? [The plan](docs/PRD.md) has the details.
 
 ## Row 1: a change that never arrives
 
-A proxy, `minus`, sits between an unmodified API server and an unmodified etcd. When the object `ghost` is deleted, `minus` hides that one
-change from every watch and touches nothing else. Each run has two parts with the same flag:
+A proxy, `minus`, sits between an unmodified API server and an unmodified etcd. When the ConfigMap `ghost` is deleted, `minus` hides that
+one change from every watch, the stream in which etcd reports changes. It touches nothing else. Each run has two parts with the same flag:
 
-- **Run A:** etcd's own checker watches the traffic. For the break it must name the broken promise, `Reliable`.
+- **Run A:** no Kubernetes. etcd's own test client sends a few requests through `minus`, and etcd's checker judges what it saw. For the
+  break it must name the broken promise, `Reliable`.
 - **Run B:** a real API server runs on top. A small client asks it for the objects, once a second at first and then every 10 seconds. Three
   questions are answered: is every confirmed write there, do `get`, `list` and watch agree, did the watch see every change once and in order?
 
@@ -32,7 +33,7 @@ runs, with etcd 3.7.0, Kubernetes 1.37.0 and one API server. It is not a stateme
 
 ## Try it
 
-You need Go, make, git, curl and openssl, on an Apple silicon Mac or on Linux (amd64 or arm64). On Linux, `make check` also needs a C
+You need Go 1.26.2 or newer, make, git, curl and openssl, on an Apple silicon Mac or on Linux (amd64 or arm64). On Linux, `make check` also needs a C
 compiler, for the race detector.
 
 ```bash
@@ -46,9 +47,14 @@ make help       # every target
 ```
 
 `make row1` prints for each run what etcd's checker says, the three answers, when it healed, and a timeline. `accepted` in the last
-lines means that the run was what it should be, not that Kubernetes did well.
+lines means that the run was what it should be, not that Kubernetes did well. The files of each run are in `.lab/row1/`. In a break of 20
+minutes, this shows when the API server's self-check failed:
 
-Everything runs on localhost. The tools downloaded into `.lab/` are pinned and checked by sha256, and `make clean` removes them.
+```bash
+gzip -dc .lab/row1/break-*/b/apiserver-1.log.gz | grep 'consistency check failed'
+```
+
+Everything runs on localhost. The tools downloaded into `.lab/` are pinned and checked by sha256. `make clean` removes them, and your runs too.
 `make specs` also installs npm packages into `specs/node_modules`, pinned by the lock file, and downloads the model checker into
 `~/.quint`, checked by sha256. `make clean` removes neither. Ports can be changed: see [lab/env.sh](lab/env.sh) and, for row 1,
 the top of [lab/row1.sh](lab/row1.sh). On a Mac with Java from Homebrew, first run
