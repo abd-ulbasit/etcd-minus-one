@@ -126,15 +126,19 @@ trap cleanup EXIT
 
 # Ready means that our own server says in its own log that it listens. An answer on the port alone
 # may come from another run's server, started at the same moment, while ours fails to bind.
-etcd_up() { grep -q '"ready to serve client requests"' etcd.log && curl -fsS "http://127.0.0.1:$ETCD_PORT/health"; }
+# The limit on curl: a run on GitHub hung with this curl still running, and was
+# cancelled after 18 minutes: https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51473102197
+# With the limit, a request without an answer ends and wait_for asks again.
+etcd_up() { grep -q '"ready to serve client requests"' etcd.log && curl -fsS --max-time 5 "http://127.0.0.1:$ETCD_PORT/health"; }
 # The whole line: when minus cannot bind, its error says "listening on ..." too.
 minus_up() { grep -qE 'listening on [0-9.]+:[0-9]+$' minus.log; }
 
 # wait_for NAME CHECK...: wait until CHECK passes, as long as the newest server stays alive.
 wait_for() {
-  local name=$1 pid=${pids[${#pids[@]} - 1]}
+  local name=$1 pid=${pids[${#pids[@]} - 1]} end=$((SECONDS + 60))
   shift
-  for _ in $(seq 300); do
+  # Seconds, not tries: one try may take curl's whole limit.
+  while [ "$SECONDS" -lt "$end" ]; do
     kill -0 "$pid" 2>/dev/null || break
     if "$@" >/dev/null 2>&1; then return 0; fi
     sleep 0.2

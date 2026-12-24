@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
 help: ## list the targets
-	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
 check: fmt vet test coverage-test shellcheck check-text ## all the cheap checks, no cluster needed
 
@@ -30,6 +30,12 @@ baseline: ## real API server and etcd: compare the request list, run etcd's chec
 	lab/baseline.sh
 	lab/test.sh
 
+row1-quick: ## row 1 in about 5 minutes: break and twin side by side. Too short to count
+	@ROW1_MINUTES=2 lab/row1.sh break twin
+
+row1: ## row 1 with 20 minutes before the restart: break, twin and clean side by side
+	@ROW1_MINUTES=20 lab/row1.sh break twin clean
+
 contract: ## rewrite contract/requests.txt on purpose
 	lab/baseline.sh write
 
@@ -39,4 +45,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help check fmt vet test coverage-test shellcheck check-text baseline contract specs clean
+.PHONY: help row1-quick row1 check fmt vet test coverage-test shellcheck check-text baseline contract specs clean

@@ -149,22 +149,11 @@ mkdir -p "$LAB/test-refused.lock" # as taken by a run that has not yet written a
 refused 1 RUN_NAME=test-refused "another run is using"
 rmdir "$LAB/test-refused.lock"
 
-# A pid file may hold a number that by now is another run's kube-apiserver, or anything else. Both of
-# the run's ports must be on its command line, so one of the two is not enough.
-mkdir -p "$LAB/test-stale"
-for both in "$((ports + 1)) 2" "1 $((ports + 3))"; do
-  read -r etcd api_port <<<"$both"
-  set -m
-  bash -c "exec -a '/x/kube-apiserver --etcd-servers=http://127.0.0.1:$etcd --x --secure-port=$api_port' sleep 300" &
-  other=$!
-  set +m
-  sleep 1
-  echo "$other" >"$LAB/test-stale/apiserver.pid"
-  RUN_NAME=test-stale PORT_BASE=$ports "$ROOT/lab/apiserver.sh" stop >"$T/out" 2>&1 || fail "stop failed on a stale pid"
-  kill "$other" 2>/dev/null || fail "stop killed a kube-apiserver of other ports ($both)"
-  { wait "$other" || true; } 2>/dev/null
-done
-rm -rf "$LAB/test-stale"
+# shellcheck source=lab/test-stop.sh
+source "$ROOT/lab/test-stop.sh" # lab/apiserver.sh stop
+
+# shellcheck source=lab/test-row1.sh
+source "$ROOT/lab/test-row1.sh" # lab/collect.sh and lab/row1.sh
 
 # A whole run with a flag, restarts and all.
 SINCE=$(date -u +'%m%d %H:%M:%S')
@@ -175,6 +164,11 @@ RUN_NAME=test-api PORT_BASE=$ports RUN_ID=test-$$ TZ=Etc/GMT+12 \
 [[ $(tail -n 1 "$LAB/test-api/minus.jsonl") == *'"end"'* ]] || fail "minus.jsonl has no end line"
 ! kill -0 "$(cat "$T/late.pid")" 2>/dev/null || fail "the run ended while a restart of it was still going on"
 [ ! -e "$LAB/test-api/apiserver.pid" ] || fail "apiserver.pid is left after the run"
+# Also the logs of the restarts: verdict refuses a log of the API server without this first line.
+for log in 1 2 3; do
+  [ "$(head -n 1 "$LAB/test-api/apiserver-$log.log")" = "run test-$$" ] ||
+    fail "apiserver-$log.log does not begin with \"run test-$$\""
+done
 free "$ports"
 
 # An API server that never becomes ready, here because of its interval, must fail the run.
@@ -207,7 +201,7 @@ cat >"$T/bin/go" <<'EOF'
 "$SQUATTER" --data-dir="$T/squatter" --listen-client-urls="http://127.0.0.1:$TAKE" \
   --advertise-client-urls="http://127.0.0.1:$TAKE" --listen-peer-urls="http://127.0.0.1:$PEER" >"$T/squatter.log" 2>&1 &
 echo $! >"$T/squatter.pid"
-for _ in $(seq 300); do curl -fsS "http://127.0.0.1:$TAKE/health" >/dev/null 2>&1 && break; sleep 0.2; done
+for _ in $(seq 300); do curl -fsS --max-time 5 "http://127.0.0.1:$TAKE/health" >/dev/null 2>&1 && break; sleep 0.2; done
 exec "$REAL_GO" "$@"
 EOF
 chmod +x "$T/bin/go"
@@ -224,6 +218,50 @@ taken() { # PORT NAME: the server NAME, whose port is taken, must not count as r
 }
 taken "$ports" etcd
 taken $((ports + 1)) minus
+
+# A request to etcd that gets no answer must not hold up the run. A run on GitHub hung and was
+# cancelled after 18 minutes, with the curl that asks etcd still running:
+# https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51473102197
+# For the first request etcd is frozen: the system takes the connection and nothing answers, so curl
+# must give up by itself (status 28). Without a short limit it is not even sent: it might never end.
+cat >"$T/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+[ ! -e "$T/froze" ] || exec "$REAL_CURL" "$@"
+: >"$T/froze"
+[[ " $* " =~ " --max-time "([0-9]+)" " ]] && [ "${BASH_REMATCH[1]}" -le 10 ] || exit 1
+pid=$(pgrep -f "etcd --data-dir=etcd-data --listen-client-urls=http://127.0.0.1:$ASKED ")
+kill -STOP "$pid"
+status=0
+"$REAL_CURL" "$@" || status=$?
+kill -CONT "$pid"
+[ "$status" -ne 28 ] || : >"$T/gave-up"
+exit "$status"
+EOF
+chmod +x "$T/bin/curl"
+rm "$T/bin/go" # the squatter is done with
+env REAL_CURL="$(command -v curl)" ASKED="$ports" PATH="$T/bin:$PATH" RUN_NAME=test-exit PORT_BASE="$ports" \
+  "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1 || { cat "$T/out" >&2; fail "the run failed after a request without an answer"; }
+[ -e "$T/froze" ] || fail "run.sh did not ask etcd with curl"
+[ -e "$T/gave-up" ] || fail "run.sh waits without a limit for an answer of etcd"
+free "$ports"
+
+# A server that never answers is given up after a time, not after a number of tries, each of which
+# may take 5 seconds. So that the test does not wait, "sleep" also moves the clock of run.sh on.
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/curl"
+hurried_run() (
+  # shellcheck disable=SC2329 # run.sh calls it
+  sleep() {
+    command sleep "$@"
+    [ "$1" != 0.2 ] || { echo >>"$T/tries"; SECONDS=$((SECONDS + 10)); }
+  }
+  export -f sleep
+  PATH="$T/bin:$PATH" RUN_NAME=test-exit PORT_BASE=$ports "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1
+)
+: >"$T/tries"
+! hurried_run || fail "the run passed although etcd never answered"
+said "etcd did not become ready"
+[ "$(wc -l <"$T/tries")" -le 10 ] || fail "run.sh counts tries, not seconds, while it waits for etcd"
+free "$ports"
 
 # together WANT NAME BASE NAME BASE: two runs started at once. WANT of them get as far as their
 # command: both when they share nothing, one when they share a folder or ports.

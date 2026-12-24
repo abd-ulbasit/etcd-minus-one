@@ -45,6 +45,12 @@ func (c *Client) scrape(ctx context.Context) error {
 		return errors.Join(err, c.config.Metrics.Add(record.Metric{}))
 	}
 	for _, m := range series {
+		// Buckets were most of a run folder. The judge reads only names that end in _total or
+		// _count, and finds an alert on buckets through the _count of the same histogram, which
+		// grows whenever a bucket does.
+		if strings.HasSuffix(m.Name, "_bucket") {
+			continue
+		}
 		key := m.Name + "{" + m.Labels
 		if last, seen := c.series[key]; seen && last == m.Value {
 			continue
