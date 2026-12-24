@@ -14,7 +14,8 @@ one change from every watch, the stream in which etcd reports changes. It touche
 - **Run A:** no Kubernetes. etcd's own test client sends a few requests through `minus`, and etcd's checker judges what it saw. For the
   break it must name the broken promise, `Reliable`.
 - **Run B:** a real API server runs on top. A small client asks it for the objects, once a second at first and then every 10 seconds. Three
-  questions are answered: is every confirmed write there, do `get`, `list` and watch agree, did the watch see every change once and in order?
+  questions are answered: does every answer include all confirmed writes (a delete is a write too), do `get`, `list` and watch agree, did the
+  watch see every change once and in order?
 
 | Three runs each, 20 minutes | etcd's checker | Confirmed writes there? | All answers agree? | Every change once, in order? |
 |---|---|---|---|---|

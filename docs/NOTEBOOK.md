@@ -48,7 +48,7 @@ Rows 2 to 5 and 7 were tried in a first experiment. The results are left out her
 
 ## Milestone 2: all nine promises, one API server
 
-**Before:** (the table "The nine promises, before running them" above is the place for it)
+**Before:**
 
 **After:**
 
