@@ -35,8 +35,7 @@ func (r *run) findSteps() error {
 		case rows.Get:
 			err = r.getAfter()
 		case rows.PageOne:
-			// The row is about page two, and nothing here looks for either page yet.
-			err = fmt.Errorf("row %d: pages are not judged yet", r.row.Number)
+			// checkPages looks for both pages, once the rounds are known.
 		default:
 			err = fmt.Errorf("row %d has the step %q, which is not looked for", r.row.Number, step)
 		}

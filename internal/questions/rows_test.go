@@ -67,13 +67,14 @@ func unchanged(*record.Observation) {}
 func TestEveryRowsGoodRun(t *testing.T) {
 	for number := 1; number <= 9; number++ {
 		report := judgeRow(t, number, play(number))
-		// Row 8 is about page two, and pages are not judged yet (#71).
-		if number == 8 {
-			if judged(report) != cannot || !strings.Contains(report.Confirmed.Reason, "pages are not judged yet") {
-				t.Errorf("row 8: %+v", report)
-			}
-		} else if judged(report) != allYes || report.Healed != (Healed{}) {
+		if judged(report) != allYes || report.Healed != (Healed{}) {
 			t.Errorf("row %d: %+v", number, report)
+		}
+		// Only row 8 has pages, and only it answers question 4.
+		if asked := report.Pages != nil; asked != (number == 8) {
+			t.Errorf("row %d: question 4 asked: %v", number, asked)
+		} else if asked && report.Pages.Verdict != Yes {
+			t.Errorf("row %d: %+v", number, report.Pages)
 		}
 	}
 }
@@ -257,8 +258,6 @@ func TestHoles(t *testing.T) {
 		{"an OPEN without marks", 1, change(eventAt(50.5), func(w *record.Watch) {
 			w.Objects = record.Objects{{Name: "keep", Version: "10"}}
 		}), `the OPEN of watch 3`},
-		{"a page", 8, change(func(a record.Answer) bool { return a.Start == at(80.2) },
-			func(a *record.Answer) { a.How = record.HowPage }), `pages are not judged`},
 	})
 	o := play(2)
 	o.Run.Format = 0
