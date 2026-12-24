@@ -10,7 +10,7 @@ import (
 )
 
 func TestGoodLogsOfTheRowsPass(t *testing.T) {
-	revisions := map[int]int64{1: 5, 2: 5, 3: 4, 4: 4, 5: 5, 6: 4, 9: 5}
+	revisions := map[int]int64{1: 5, 2: 5, 3: 4, 4: 4, 5: 5, 6: 4, 7: 4, 8: 4, 9: 5}
 	for number, variants := range goodRows {
 		for variant, build := range variants {
 			l := build()

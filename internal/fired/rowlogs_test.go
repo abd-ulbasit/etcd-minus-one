@@ -137,6 +137,8 @@ var goodRows = map[int]map[Variant]func() record.Log{
 	4: {Break: earlyBreak, Twin: earlyTwin, Clean: earlyClean},
 	5: {Break: conditionalBreak, Twin: conditionalTwin, Clean: conditionalClean},
 	6: {Break: lostBreak, Twin: lostTwin, Clean: lostClean},
+	7: {Break: restoreBreak, Twin: restoreTwin, Clean: restoreClean},
+	8: {Break: refusedBreak, Twin: refusedTwin, Clean: refusedClean},
 	9: {Break: staleBreak, Twin: staleTwin, Clean: staleClean},
 }
 

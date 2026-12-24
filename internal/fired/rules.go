@@ -25,10 +25,14 @@ type flagRules struct {
 	calls func(x index, variant Variant, key string, late int64) (Report, error)
 	marks map[Variant]callMark // what a variant may mark on a message of a call
 	own   bool                 // the break may make a call of its own
+	ends  map[Variant]string   // what a variant may do to the end of a call
 }
 
 func rulesOf(flag string) (flagRules, bool) {
 	rules, known := map[string]flagRules{
+		"": {calls: checkRestore}, // row 7 has no flag
+		record.FlagAnswerCompacted: {calls: checkRefused, own: true, ends: map[Variant]string{
+			Break: record.DidAnswered, Twin: record.DidHeld}},
 		record.FlagSkipChange: {mark: record.DidHid, breaks: checkBreak,
 			waits: newerOrProgress, waitsFor: "a newer change, or progress at or above its revision"},
 		record.FlagSwapChange: {mark: record.DidSwapped, passes: true, breaks: checkSwap,
@@ -106,8 +110,8 @@ func checkHeldFromChange(x index, seen sightings) error {
 
 // checkNothingOfItsOwn refuses what only some flags for single calls may do: a call that minus
 // makes itself, unless own says the run may have one, and an answer of etcd that it holds or
-// replaces on the close line.
-func checkNothingOfItsOwn(log record.Log, own bool) error {
+// replaces on the close line, unless that is what ends names.
+func checkNothingOfItsOwn(log record.Log, own bool, ends string) error {
 	for _, line := range log.Lines {
 		switch l := line.(type) {
 		case record.Open:
@@ -115,7 +119,7 @@ func checkNothingOfItsOwn(log record.Log, own bool) error {
 				return fmt.Errorf("rule: minus makes no call of its own for this flag: stream %d", l.Stream)
 			}
 		case record.Close:
-			if l.Ending != nil && l.Ending.Did != record.DidNothing {
+			if l.Ending != nil && l.Ending.Did != record.DidNothing && l.Ending.Did != ends {
 				return fmt.Errorf("rule: minus ends no call of its own accord for this flag: stream %d has %q",
 					l.Stream, l.Ending.Did)
 			}

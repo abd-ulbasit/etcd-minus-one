@@ -16,6 +16,10 @@
 // Rows 5, 6 and 9 mark one message of one call. An altered request is marked "altered": in the
 // break of rows 5 and 9. A held message is marked "held": the request in the twin of row 5,
 // the answer in the twins of rows 6 and 9.
+//
+// Rows 7 and 8 mark no message. Row 7 has no flag: the log shows etcd stopping as streams that
+// end Unavailable. In row 8 the close line says what was done to a refusal: "answered" in the
+// break, "held" in the twin, and it says that etcd refused because the history is compacted.
 package fired
 
 import (
@@ -58,9 +62,10 @@ type Want struct {
 }
 
 // Report is what an accepted log says. Times are those of the log, microseconds since 1970.
-// For rows 5, 6 and 9, Revision and FirstSeen are those of one write of the key, and Got is
-// empty: in row 5 the update that was confirmed during the hold, or in a clean run the first
-// after the create; in row 6 the create; in row 9 the update the read was to show.
+// For rows 5 to 9 Got is empty. In rows 5, 6, 7 and 9, Revision and FirstSeen are those of one
+// write of the key: in row 5 the update that was confirmed during the hold, or in a clean run the first
+// after the create; in rows 6 and 7 the create; in row 9 the update the read was to show. In row 8
+// they are the revision the first refused read asked for, and when etcd refused it.
 type Report struct {
 	Revision    int64 // of the target: hidden, held, or in a clean run just seen
 	FirstSeen   int64 // when minus first got it
@@ -101,7 +106,10 @@ func CheckRow(log record.Log, row rows.Row, variant Variant) (Report, error) {
 	if variant == Twin {
 		want.Late = row.Late
 	}
-	typ, key, _ := strings.Cut(row.Target, ":")
+	typ, key, typed := strings.Cut(row.Target, ":")
+	if !typed {
+		typ, key = "", row.Target // row 8 names a prefix, and row 7 nothing
+	}
 	return check(log, row.Flag, sightings{typ: typ, key: key}, want)
 }
 
@@ -110,7 +118,7 @@ func check(log record.Log, flag string, target sightings, want Want) (Report, er
 	if err := checkSetting(log.Run.Setting, flag, want); err != nil {
 		return Report{}, err
 	}
-	if err := checkNothingOfItsOwn(log, rules.own && want.Variant == Break); err != nil {
+	if err := checkNothingOfItsOwn(log, rules.own && want.Variant == Break, rules.ends[want.Variant]); err != nil {
 		return Report{}, err
 	}
 	index, err := indexLog(log)
