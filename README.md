@@ -4,28 +4,58 @@ Kubernetes keeps what it knows in etcd and relies on a set of promises etcd make
 what happens to a cluster when exactly one of those promises is broken? What do people see, does it heal,
 and who notices? [The plan](docs/PRD.md) has the details.
 
-**Status: being built, nothing to use yet.**
+**Status: being built.** One promise of nine can be broken from end to end today: *no change is skipped*.
 
-## What works today
+## Row 1: a change that never arrives
 
-The test bed only. Nothing breaks a promise yet. You need Go, make, git, curl and openssl, on an Apple silicon
-Mac or on Linux (amd64 or arm64). On Linux, `make check` also needs a C compiler, for the race detector. The tools downloaded into `.lab/` are pinned and checked by sha256.
+A proxy, `minus`, sits between an unmodified API server and an unmodified etcd. When the object `ghost` is deleted, `minus` hides that one
+change from every watch and touches nothing else. Each run has two parts with the same flag:
 
-`make specs` also installs npm packages into `specs/node_modules`, pinned by the lock file, and downloads the
-model checker into `~/.quint`, checked by sha256. `make clean` removes neither.
+- **Run A:** etcd's own checker watches the traffic. For the break it must name the broken promise, `Reliable`.
+- **Run B:** a real API server runs on top. A small client asks it for the objects, once a second at first and then every 10 seconds. Three
+  questions are answered: is every confirmed write there, do `get`, `list` and watch agree, did the watch see every change once and in order?
+
+| Three runs each, 20 minutes | etcd's checker | Confirmed writes there? | All answers agree? | Every change once, in order? |
+|---|---|---|---|---|
+| **Break:** the change is hidden | `Reliable` | no | no | no |
+| **Twin:** the change is 2 seconds late | pass | yes | yes | yes |
+| **Clean:** nothing is touched | pass | yes | yes | yes |
+
+In all three breaks, every `list` showed the deleted object for the whole 20 minutes, while every `get` said that it is gone. It did not heal
+by itself. Restarting the API server healed it. The API server noticed: its self-check failed three times in each break, the first time 4 to 7
+minutes after the delete, with a log line and a counter, `apiserver_storage_consistency_checks_total`. It repaired nothing, and
+no default alert of [kube-prometheus-stack 96.9.4](https://github.com/prometheus-community/helm-charts/releases/tag/kube-prometheus-stack-96.9.4) names that counter.
+
+The **twin** delays the same change by 2 seconds instead of hiding it. That is allowed, so everything must stay right there. The files of
+all nine runs are in [docs/evidence](docs/evidence/README.md), with the command that judges them again. This is what happened in our
+runs, with etcd 3.7.0, Kubernetes 1.37.0 and one API server. It is not a statement about every cluster.
+
+## Try it
+
+You need Go, make, git, curl and openssl, on an Apple silicon Mac or on Linux (amd64 or arm64). On Linux, `make check` also needs a C
+compiler, for the race detector.
 
 ```bash
+make row1-quick # row 1 in about 5 minutes: break and twin, 2 minutes before the restart. Too short to count.
+make row1       # row 1 in about 25 minutes: break, twin and clean, 20 minutes before the restart
 make check      # formatting, vet, tests, shellcheck, text rules. No cluster.
 make baseline   # real kube-apiserver and etcd on localhost, through a proxy that changes nothing
 make specs      # check the model. Also needs Java 21 and Node 22, or newer.
+make mutants    # change the judge one line at a time: a test must notice. Takes long, CI runs it in parts.
 make help       # every target
 ```
 
-`make baseline` compares the kinds of requests Kubernetes made with
-[contract/requests.txt](contract/requests.txt), then runs etcd's own checker on a little traffic of its own.
-`make contract` rewrites that list on purpose. Ports can be changed: see [lab/env.sh](lab/env.sh).
+`make row1` prints for each run what etcd's checker says, the three answers, when it healed, and a timeline. `accepted` in the last
+lines means that the run was what it should be, not that Kubernetes did well.
 
-On a Mac with Java from Homebrew, first run `export PATH=/opt/homebrew/opt/openjdk/bin:$PATH`.
+Everything runs on localhost. The tools downloaded into `.lab/` are pinned and checked by sha256, and `make clean` removes them.
+`make specs` also installs npm packages into `specs/node_modules`, pinned by the lock file, and downloads the model checker into
+`~/.quint`, checked by sha256. `make clean` removes neither. Ports can be changed: see [lab/env.sh](lab/env.sh) and, for row 1,
+the top of [lab/row1.sh](lab/row1.sh). On a Mac with Java from Homebrew, first run
+`export PATH=/opt/homebrew/opt/openjdk/bin:$PATH`.
+
+`make baseline` compares the kinds of requests Kubernetes made with [contract/requests.txt](contract/requests.txt), then runs etcd's own
+checker on a little traffic of its own. `make contract` rewrites that list on purpose.
 
 ## Earlier work
 

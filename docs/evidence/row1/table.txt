@@ -1,0 +1,15 @@
+docs/evidence/row1/break-0c8762e8073b: break, name Reliable, answers no/no/no, healed "by the restart"
+docs/evidence/row1/break-e81e62dc5100: break, name Reliable, answers no/no/no, healed "by the restart"
+docs/evidence/row1/break-ebc1ab40cd74: break, name Reliable, answers no/no/no, healed "by the restart"
+docs/evidence/row1/clean-4559ae0befcb: clean, name pass, answers yes/yes/yes, healed ""
+docs/evidence/row1/clean-7808aa1f62e7: clean, name pass, answers yes/yes/yes, healed ""
+docs/evidence/row1/clean-b0c3ff1ff284: clean, name pass, answers yes/yes/yes, healed ""
+docs/evidence/row1/twin-8989c018a910: twin, name pass, answers yes/yes/yes, healed ""
+docs/evidence/row1/twin-a18d26050d1f: twin, name pass, answers yes/yes/yes, healed ""
+docs/evidence/row1/twin-f37ab148b21b: twin, name pass, answers yes/yes/yes, healed ""
+the nine runs agree
+who noticed:
+Signals are counters that grew and warning or error lines of the API server's log, between the delete and the restart. Only counters named _total or _count are looked at. Gauges are not looked at, because they go up and down in healthy runs. What grew after the last reading of the metrics before the restart is lost. Alerts that read a metric only through a recording rule are not listed.
+log E checker.go:#] "Cache consistency check failed" group="" resource="configmaps" resourceVersion="#" etcdDigest="#" cacheDigest="#" diffDetail={"Index":#,"CacheItem":{"Namespace":"default","Name":"ghost","RV":"#"},"EtcdItem":{"Namespace":"default","Name":"keep","RV":"#"}}: noticed: 3 of 3 breaks, 0 of 6 other runs
+metric apiserver_storage_consistency_checks_total{group="",resource="configmaps",status="failure"}: noticed: 3 of 3 breaks, 0 of 6 other runs
+  no alert of these rules names apiserver_storage_consistency_checks_total

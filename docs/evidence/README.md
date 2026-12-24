@@ -1,4 +1,47 @@
-# Early measurements, 2026-12-23
+# Evidence
+
+## Row 1: no change is skipped
+
+Nine runs of the workflow [row1](https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51540401843) on 2026-12-24, all from commit
+`bbb417a9`, first attempt. Three hide the delete of `ghost` (break), three deliver it 2 seconds late (twin), three touch nothing (clean).
+Each waits 20 minutes before it restarts the API server. Old history was cleaned up every 5 minutes, the default.
+
+| In `row1/` | What it is |
+|---|---|
+| `table.txt` | What `verdict agree` says about all nine, and who noticed |
+| `verdicts.txt` | What `verdict run` says about each: the checker's name, the three answers, the timeline |
+| `VARIANT-ID/want.json` | What the run was meant to be, written before it started |
+| `VARIANT-ID/a/` | Run A: the log of `minus`, and what etcd's client sent and saw |
+| `VARIANT-ID/b/` | Run B: the log of `minus`, every answer the client got, the metrics, the two logs of the API server |
+
+To judge them again, from the root of the repository:
+
+```bash
+lab/fetch.sh rules && go build -o .lab/bin/ ./cmd/verdict
+.lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* docs/evidence/row1/*-* 2>/dev/null | diff - docs/evidence/row1/table.txt
+```
+
+No output means that the answer is the same. `verdict run FOLDER` tells one run in full.
+
+**Against the model.** In the [model](../../specs/README.md), once a later message has moved the client past the dropped change, its copy is
+wrong. A reconnect does not help, because it starts from where the client is. The API server's own copy did the same: wrong from the
+first `list` on, for 20 minutes. The restart healed it, because a new API server reads everything again. The model has no such step, no
+time and no self-check, so it says nothing about healing or about who notices.
+
+**Against the first measurement** (`drop-delete.txt` below): the same three things. `list` showed the object until the restart, `get` did
+not, and the self-check failed three times. We found no difference.
+
+**When the self-check failed**, counted from the confirmed delete, from `b/apiserver-1.log`:
+
+| Run | 1st | 2nd | 3rd |
+|---|---|---|---|
+| `break-0c8762e8073b` | 4m23s | 11m49s | 19m13s |
+| `break-e81e62dc5100` | 6m23s | 11m32s | 16m46s |
+| `break-ebc1ab40cd74` | 5m21s | 10m39s | 15m39s |
+
+It never failed in the six other runs.
+
+## Early measurements, 2026-12-23
 
 Raw output behind the numbers in the [PRD](../PRD.md), from throwaway code.
 
