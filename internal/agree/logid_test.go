@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runfolder"
 )
 
 // Runs side by side restart at about the same time, so only the ID can tell their logs apart.
@@ -46,7 +47,7 @@ func TestLogWithoutItsRunID(t *testing.T) {
 		"no ID":               {"run \n", missing},
 		"only the word":       {"run\n", missing},
 		"another word":        {"ran id1\n", missing},
-		"too long":            {"run " + strings.Repeat("1", maxFirstLine) + "\n", missing},
+		"too long":            {"run " + strings.Repeat("1", runfolder.MaxFirstLine) + "\n", missing},
 		"another ID":          {"run other\n", `has "other"`},
 		"more after the ID":   {"run id1 \n", `has "id1 "`},
 		"the start of the ID": {"run id\n", `has "id"`},
@@ -81,7 +82,7 @@ func TestLogThatEndsInItsFirstLine(t *testing.T) {
 // The log of another run after the right one: its lines would count for this run.
 func TestLogWithASecondLogAppended(t *testing.T) {
 	t.Parallel()
-	long := strings.Repeat("x", 3*maxFirstLine) + "\n"
+	long := strings.Repeat("x", 3*runfolder.MaxFirstLine) + "\n"
 	for name, c := range map[string]struct {
 		appended string
 		zipped   bool
@@ -130,7 +131,7 @@ func TestLogWithOtherLinesLikeTheRunID(t *testing.T) {
 	t.Parallel()
 	f := good(fired.Break, "id1")
 	f.log1 += "run the thing\n run id0\nrun \nrunning\n" +
-		strings.Repeat("x", maxFirstLine) + "run id0\n" + "run " + strings.Repeat("1", maxFirstLine) + "\n"
+		strings.Repeat("x", runfolder.MaxFirstLine) + "run id0\n" + "run " + strings.Repeat("1", runfolder.MaxFirstLine) + "\n"
 	if got := Judge(f.write(t)).Refusals; len(got) > 0 {
 		t.Errorf("refused: %q", got)
 	}

@@ -14,12 +14,12 @@ func (r Run) String() string {
 	var b strings.Builder
 	f := r.files
 	var commits []string
-	for _, c := range f.commits {
-		if !slices.Contains(commits, c.value) {
-			commits = append(commits, c.value)
+	for _, c := range f.Commits {
+		if !slices.Contains(commits, c.Value) {
+			commits = append(commits, c.Value)
 		}
 	}
-	fmt.Fprintf(&b, "row %d, %s\nrun %s, commit %s\n", f.row.Number, f.variant, f.id, strings.Join(commits, " and "))
+	fmt.Fprintf(&b, "row %d, %s\nrun %s, commit %s\n", f.row.Number, f.Variant, f.ID, strings.Join(commits, " and "))
 	if r.judged {
 		fmt.Fprintf(&b, "etcd's checker says %s\n", r.etcd)
 		for i, answer := range []questions.Result{r.answers.Confirmed, r.answers.Agreement, r.answers.InOrder} {
@@ -65,7 +65,7 @@ func (a Agreement) String() string {
 	var b strings.Builder
 	for _, run := range a.Runs {
 		if run.judged {
-			fmt.Fprintf(&b, "%s: %s, %s\n", run.Dir, run.files.variant, outcomeOf(run))
+			fmt.Fprintf(&b, "%s: %s, %s\n", run.Dir, run.files.Variant, outcomeOf(run))
 		} else {
 			fmt.Fprintf(&b, "%s: not judged\n", run.Dir)
 		}

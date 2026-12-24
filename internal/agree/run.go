@@ -35,14 +35,14 @@ func Judge(dir string) Run {
 	f.didTheFlagWork()
 	f.checkRunB()
 	// A run with any of these problems is never judged: an answer about it would mean nothing.
-	if len(f.problems) > 0 {
-		run.Refusals = f.problems
+	if len(f.Problems) > 0 {
+		run.Refusals = f.Problems
 		return run
 	}
 	run.judged = true
-	run.etcd, run.answers = f.saved, questions.Judge(f.observation)
-	deleted, _ := ghostDelete(f.observation)
-	run.healedAfter = sinceDelete(deleted, roundStart(f.observation, run.answers.Healed.Round))
+	run.etcd, run.answers = f.Saved, questions.Judge(f.Observation)
+	deleted, _ := ghostDelete(f.Observation)
+	run.healedAfter = sinceDelete(deleted, roundStart(f.Observation, run.answers.Healed.Round))
 	run.timeline = timeline(f, *f.flagB, run.answers.Healed)
 	run.Refusals = mustBe(f, run.etcd, run.answers)
 	return run
@@ -54,43 +54,43 @@ func (r Run) ExitCode() int { return exitCode(r.Refusals) }
 // didTheFlagWork asks package fired about both logs of minus. Of run A only the refusal counts.
 func (f *files) didTheFlagWork() {
 	// Without these, the reason is already in problems and there is nothing to ask.
-	if f.row.Number == 0 || f.variant == "" {
+	if f.row.Number == 0 || f.Variant == "" {
 		return
 	}
-	if f.logA.Run.ID != "" {
-		if _, err := fired.Check(f.logA, f.row.want(f.variant)); err != nil {
-			f.fail("a/minus.jsonl: the flag: %v", err)
+	if f.LogA.Run.ID != "" {
+		if _, err := fired.Check(f.LogA, f.row.want(f.Variant)); err != nil {
+			f.Fail("a/minus.jsonl: the flag: %v", err)
 		}
 	}
-	if f.logB.Run.ID == "" {
+	if f.LogB.Run.ID == "" {
 		return
 	}
-	report, err := fired.Check(f.logB, f.row.want(f.variant))
+	report, err := fired.Check(f.LogB, f.row.want(f.Variant))
 	if err != nil {
-		f.fail("b/minus.jsonl: the flag: %v", err)
+		f.Fail("b/minus.jsonl: the flag: %v", err)
 		return
 	}
 	f.flagB = &report
 }
 
 func (f *files) checkRunB() {
-	if f.observation.Run.ID == "" {
+	if f.Observation.Run.ID == "" {
 		return
 	}
-	deleted, ok := ghostDelete(f.observation)
+	deleted, ok := ghostDelete(f.Observation)
 	if !ok {
-		f.fail("b/observation.jsonl: ghost was never deleted")
+		f.Fail("b/observation.jsonl: ghost was never deleted")
 		return
 	}
 	f.deletedAt = deleted.Start
-	if reason := wrongBefore(f.observation, deleted); reason != "" {
-		f.fail("b/observation.jsonl: %s", reason)
+	if reason := wrongBefore(f.Observation, deleted); reason != "" {
+		f.Fail("b/observation.jsonl: %s", reason)
 	}
 	f.checkSameDelete(deleted)
 	f.checkRestartLogs(deleted)
-	if f.variant == fired.Twin {
-		if err := listedWhileLate(f.observation, deleted); err != nil {
-			f.fail("b/observation.jsonl: %v", err)
+	if f.Variant == fired.Twin {
+		if err := listedWhileLate(f.Observation, deleted); err != nil {
+			f.Fail("b/observation.jsonl: %v", err)
 		}
 	}
 }
@@ -99,26 +99,26 @@ func (f *files) checkRunB() {
 func mustBe(f *files, etcd storejudge.Result, answers questions.Report) []string {
 	var refusals []string
 	name := "pass"
-	if f.variant == fired.Break {
+	if f.Variant == fired.Break {
 		name = f.row.Broken
 	}
 	if err := storejudge.Expect(etcd, name); err != nil {
 		refusals = append(refusals, fmt.Sprintf("a %s wants %q from etcd's checker, which gave: %s",
-			f.variant, name, strings.Join(strings.Fields(etcd.String()), " ")))
+			f.Variant, name, strings.Join(strings.Fields(etcd.String()), " ")))
 	}
 	three := []questions.Result{answers.Confirmed, answers.Agreement, answers.InOrder}
 	for i, answer := range three {
 		switch {
-		case f.variant != fired.Break && answer.Verdict != questions.Yes:
+		case f.Variant != fired.Break && answer.Verdict != questions.Yes:
 			refusals = append(refusals, fmt.Sprintf("a %s wants three times yes: question %d is %s: %s",
-				f.variant, i+1, answer.Verdict, answer.Reason))
-		case f.variant == fired.Break && answer.Verdict == questions.CannotJudge:
+				f.Variant, i+1, answer.Verdict, answer.Reason))
+		case f.Variant == fired.Break && answer.Verdict == questions.CannotJudge:
 			refusals = append(refusals, fmt.Sprintf("a break wants every question judged: question %d is %s: %s",
 				i+1, answer.Verdict, answer.Reason))
 		}
 	}
 	isNo := func(r questions.Result) bool { return r.Verdict == questions.No }
-	if f.variant == fired.Break && !slices.ContainsFunc(three, isNo) {
+	if f.Variant == fired.Break && !slices.ContainsFunc(three, isNo) {
 		refusals = append(refusals, "a break wants at least one question answered no")
 	}
 	return refusals
