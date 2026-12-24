@@ -219,22 +219,22 @@ taken() { # PORT NAME: the server NAME, whose port is taken, must not count as r
 taken "$ports" etcd
 taken $((ports + 1)) minus
 
-# A request to etcd that gets no answer must not hold up the run for ever, as happened once on GitHub.
-# For the first one, etcd is frozen: the system takes the connection and nothing answers.
+# A request to etcd that gets no answer must not hold up the run. A run on GitHub hung and was
+# cancelled after 18 minutes, with the curl that asks etcd still running:
+# https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51473102197
+# For the first request etcd is frozen: the system takes the connection and nothing answers, so curl
+# must give up by itself (status 28). Without a short limit it is not even sent: it might never end.
 cat >"$T/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 [ ! -e "$T/froze" ] || exec "$REAL_CURL" "$@"
 : >"$T/froze"
+[[ " $* " =~ " --max-time "([0-9]+)" " ]] && [ "${BASH_REMATCH[1]}" -le 10 ] || exit 1
 pid=$(pgrep -f "etcd --data-dir=etcd-data --listen-client-urls=http://127.0.0.1:$ASKED ")
 kill -STOP "$pid"
-"$REAL_CURL" "$@" &
-asked=$!
-(sleep 60; kill "$asked" && : >"$T/hung") >/dev/null 2>&1 &
-guard=$!
 status=0
-wait "$asked" || status=$?
-pkill -P "$guard"
+"$REAL_CURL" "$@" || status=$?
 kill -CONT "$pid"
+[ "$status" -ne 28 ] || : >"$T/gave-up"
 exit "$status"
 EOF
 chmod +x "$T/bin/curl"
@@ -242,7 +242,25 @@ rm "$T/bin/go" # the squatter is done with
 env REAL_CURL="$(command -v curl)" ASKED="$ports" PATH="$T/bin:$PATH" RUN_NAME=test-exit PORT_BASE="$ports" \
   "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1 || { cat "$T/out" >&2; fail "the run failed after a request without an answer"; }
 [ -e "$T/froze" ] || fail "run.sh did not ask etcd with curl"
-[ ! -e "$T/hung" ] || fail "run.sh waits without a limit for an answer of etcd"
+[ -e "$T/gave-up" ] || fail "run.sh waits without a limit for an answer of etcd"
+free "$ports"
+
+# A server that never answers is given up after a time, not after a number of tries, each of which
+# may take 5 seconds. So that the test does not wait, "sleep" also moves the clock of run.sh on.
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/curl"
+hurried_run() (
+  # shellcheck disable=SC2329 # run.sh calls it
+  sleep() {
+    command sleep "$@"
+    [ "$1" != 0.2 ] || { echo >>"$T/tries"; SECONDS=$((SECONDS + 10)); }
+  }
+  export -f sleep
+  PATH="$T/bin:$PATH" RUN_NAME=test-exit PORT_BASE=$ports "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1
+)
+: >"$T/tries"
+! hurried_run || fail "the run passed although etcd never answered"
+said "etcd did not become ready"
+[ "$(wc -l <"$T/tries")" -le 10 ] || fail "run.sh counts tries, not seconds, while it waits for etcd"
 free "$ports"
 
 # together WANT NAME BASE NAME BASE: two runs started at once. WANT of them get as far as their

@@ -136,6 +136,8 @@ stood_in twin || { cat "$T/out" >&2; fail "row1 failed although its one variant 
 ran_as() { # VARIANT NAME FLAG
   local dir part
   dir=$(echo "$results/$1"-*)
+  [ "$(cat "$dir/want.json")" = "{\"row\": 1, \"variant\": \"$1\", \"run\": \"${dir##*-}\"}" ] ||
+    fail "$1: want.json does not say what this run is"
   for part in a b; do
     [[ $(gzip -dc "$dir/$part/minus.jsonl.gz" | sed -n 1p) == *$3* ]] || fail "$1: run $part did not run with $3"
   done
@@ -146,20 +148,27 @@ target='"target":"DELETE:/registry/configmaps/default/ghost"'
 ran_as break Reliable "$target,\"late_us\":0"
 ran_as twin pass "$target,\"late_us\":2000000"
 ran_as clean pass '"flag":""'
+ids=("$results"/*)
+[ "$(printf '%s\n' "${ids[@]##*-}" | sort -u | wc -l)" -eq 3 ] || fail "row1 gave two runs the same ID"
 rm -rf "$results" "$LAB"/test-row1* # go does not build over a stand-in
 free "$ports"
 free $((ports + 4))
 
-# Stopped half way, row1 must take its servers with it.
+# Stopped half way, row1 must take the servers of every variant with it. A variant that the signal
+# does not reach goes on to its end, which with 1 minute comes soon enough for a test.
 # Not through row1 above: $! must be the script itself and not a shell around it.
-ROW1_OUT=$results ROW1_NAME=test-row1 ROW1_MINUTES=20 PORT_BASE=$ports "$ROOT/lab/row1.sh" clean >"$T/out" 2>&1 & stopped=$!
-while kill -0 "$stopped" 2>/dev/null && ! grep -q . "$LAB/test-row1-clean-b/apiserver.pid" 2>/dev/null; do sleep 0.2; done
-kill -0 "$stopped" 2>/dev/null || { cat "$T/out" >&2; fail "row1 ended before its kube-apiserver was up"; }
+ROW1_OUT=$results ROW1_NAME=test-row1 ROW1_MINUTES=1 PORT_BASE=$ports "$ROOT/lab/row1.sh" clean twin >"$T/out" 2>&1 & stopped=$!
+for variant in clean twin; do
+  while kill -0 "$stopped" 2>/dev/null && ! grep -q . "$LAB/test-row1-$variant-b/apiserver.pid" 2>/dev/null; do sleep 0.2; done
+done
+kill -0 "$stopped" 2>/dev/null || { cat "$T/out" >&2; fail "row1 ended before its kube-apiservers were up"; }
 kill -TERM "$stopped"
 status=0
 wait "$stopped" || status=$?
 [ "$status" -ne 0 ] || fail "a stopped row1 says that all went well"
 said "stopped by a signal, nothing collected from the unfinished variants, files are in .lab/test-row1-raw"
+! grep -q "run B done" "$T/out" || { cat "$T/out" >&2; fail "a variant of a stopped row1 went on to its end"; }
 free "$ports"
+free $((ports + 4))
 nothing_collected
 rm -rf "$LAB"/test-row1*
