@@ -28,6 +28,7 @@ jobs:
       specs: ${{ steps.draft.outputs.specs }}
       baseline: ${{ steps.draft.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
+      row1: ${{ steps.draft.outputs.row1 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
-      # With check, specs and baseline this keeps the repository at five jobs at once.
+      # With check, specs, baseline and row1 this keeps this workflow at five jobs at once.
       max-parallel: 2
       fail-fast: false
       matrix:
@@ -105,8 +106,36 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make mutants PART="${{ matrix.part }}"
+  # Row 1 end to end, too short to count: it notices a minus that no longer breaks anything.
+  row1:
+    # After check, so that no more than five jobs run at once. When check failed this job is
+    # skipped: gate is red anyway.
+    needs: [changes, check]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Its own limit, under that of the job, so that a hang still leaves time for the upload.
+      - run: make row1-quick
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: row1-quick-failed
+          path: |
+            .lab/row1/
+            .lab/row1-raw/
+            .lab/row1-*/*.log
+          include-hidden-files: true # .lab starts with a dot
+          retention-days: 14
   gate:
-    needs: [changes, check, specs, baseline, mutants]
+    needs: [changes, check, specs, baseline, mutants, row1]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-all='check specs baseline mutants'
+all='check specs baseline mutants row1'
 failed=0
 # expect 'JOB...' [PATH...]: the jobs, in this order, for this list of changed files.
 expect() {
@@ -22,16 +22,20 @@ expect "$all" .github/workflows/check.yml
 expect 'check specs' specs/watch.qnt
 expect 'check specs' specs/stories/x.json
 expect 'check specs' specs/README.md
-expect 'check baseline mutants' internal/agree/run.go
-expect 'check baseline mutants' internal/new/README.md
-expect 'check baseline mutants' go.mod
-expect 'check baseline mutants' go.sum
-expect 'check baseline' cmd/minus/main.go
-expect 'check baseline' lab/run.sh
+expect 'check baseline mutants row1' internal/agree/run.go
+expect 'check baseline mutants row1' internal/new/README.md
+expect 'check baseline mutants row1' go.mod
+expect 'check baseline mutants row1' go.sum
+expect 'check baseline row1' cmd/minus/main.go
+expect 'check baseline row1' lab/run.sh
 expect 'check baseline' contract/requests.txt
 expect 'check mutants' scripts/mutants.sh
 expect 'check mutants' scripts/mutants-allowed.txt
 expect 'check mutants' scripts/mutants-test.sh
+# The nine runs have a workflow of their own, and make check tests its script.
+expect 'check' .github/workflows/row1.yml
+expect 'check' scripts/short-runs.sh
+expect 'check' scripts/short-runs-test.sh
 expect 'check' docs/PRD.md
 expect 'check' docs/evidence/run/a.log
 expect 'check' README.md
@@ -66,12 +70,12 @@ mkdir -p "$tmp/specs" "$tmp/internal/a" "$tmp/docs"
 echo 'module Watch' >"$tmp/specs/watch.qnt"
 echo 'package a' >"$tmp/internal/a/a.go"
 base=$(commit base)
-# outputs 'specs baseline mutants' HEAD: the three answers for the change from base to HEAD.
+# outputs 'specs baseline mutants row1' HEAD: the four answers for the change from base to HEAD.
 outputs() {
   local got
   got=$(cd "$tmp" && "$root/scripts/affected-outputs.sh" "$base" "$2" 2>/dev/null | tr '\n' ' ')
-  # shellcheck disable=SC2086 # the three words are three arguments
-  [ "$got" = "$(printf 'specs=%s baseline=%s mutants=%s ' $1)" ] && return
+  # shellcheck disable=SC2086 # the four words are four arguments
+  [ "$got" = "$(printf 'specs=%s baseline=%s mutants=%s row1=%s ' $1)" ] && return
   echo "affected-test.sh: line ${BASH_LINENO[0]}: want $1, got $got" >&2
   failed=1
 }
@@ -79,24 +83,24 @@ outputs() {
 change() { g checkout -q --detach "$base" && mkdir -p "$tmp/docs" "$tmp/internal/a"; }
 
 change && echo words >"$tmp/docs/a.md"
-outputs 'false false false' "$(commit docs)"
+outputs 'false false false false' "$(commit docs)"
 # A moved file counts where it was and where it is.
 change && g mv specs/watch.qnt docs/watch.qnt
-outputs 'true false false' "$(commit move)"
+outputs 'true false false false' "$(commit move)"
 change && g rm -q internal/a/a.go
-outputs 'false true true' "$(commit delete)"
+outputs 'false true true true' "$(commit delete)"
 # git quotes a name with a newline in it, so no line of it can pass for another file.
 change && echo words >"$tmp/docs/a
 README.md"
-outputs 'true true true' "$(commit newline)"
+outputs 'true true true true' "$(commit newline)"
 change && g commit -q --allow-empty -m empty
-outputs 'true true true' "$(g rev-parse HEAD)"
+outputs 'true true true true' "$(g rev-parse HEAD)"
 # What main gained after the branch left it is not a change of the branch.
 change && echo words >"$tmp/docs/b.md"
 branch=$(commit branch)
 change && echo 'module Other' >"$tmp/specs/other.qnt"
 base=$(commit main)
-outputs 'false false false' "$branch"
+outputs 'false false false false' "$branch"
 if (cd "$tmp" && "$root/scripts/affected-outputs.sh" no-such-commit "$branch") >/dev/null 2>&1; then
   echo "affected-test.sh: affected-outputs.sh passed although git could not compare" >&2 && failed=1
 fi
@@ -116,6 +120,7 @@ want=$(
       specs: ${{ steps.draft.outputs.specs }}
       baseline: ${{ steps.draft.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
+      row1: ${{ steps.draft.outputs.row1 }}
         if: github.event.pull_request.draft == true
         run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
     needs: changes
@@ -125,7 +130,11 @@ want=$(
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
       - run: make mutants PART="${{ matrix.part }}"
-    needs: [changes, check, specs, baseline, mutants]
+    needs: [changes, check]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
+      - run: make row1-quick
+        if: failure()
+    needs: [changes, check, specs, baseline, mutants, row1]
     if: always()
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: scripts/gate.sh $RESULTS
@@ -134,7 +143,7 @@ END
 # workflow_problems FILE: print what is wrong with the workflow.
 workflow_problems() {
   local got parts n i jobs needed
-  got=$(grep -E '(needs|if|RESULTS|include|exclude):|outputs\.|scripts/(affected|gate)|make mutants' "$1" | grep -vE '^ *#')
+  got=$(grep -E '(needs|if|RESULTS|include|exclude):|outputs\.|scripts/(affected|gate)|make (mutants|row1)' "$1" | grep -vE '^ *#')
   if [ "$got" != "$want" ]; then
     echo 'not the expected lines (< expected, > in the file):'
     diff <(echo "$want") <(echo "$got") || true
@@ -171,6 +180,9 @@ plant 'the matrix' sed 's/"part 1 3", "part 2 3", "part 3 3", //'
 plant 'expected lines' sed 's/^      fail-fast: false$/        exclude: [{part: fuzz}]/'
 plant 'expected lines' sed 's/PART="[^"]*"/PART=fuzz/'
 plant 'gate needs' awk '{ print } END { print "  extra:\n    runs-on: ubuntu-latest" }'
+plant 'expected lines' sed "s/needs.check.result == 'success' \&\& //"
+plant 'expected lines' sed 's/make row1-quick/make help/'
+plant 'gate needs' sed 's/, row1\]/]/'
 plant 'continue-on-error' sed 's/^    timeout-minutes: 15$/    continue-on-error: true/'
 
 # The files of this repository that no rule knows, so that they run everything. They are listed here on

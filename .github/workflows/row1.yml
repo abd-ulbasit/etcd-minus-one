@@ -1,0 +1,117 @@
+# The evidence runs of row 1: three breaks, three twins and three clean runs, judged together by
+# "verdict agree". Started by hand, on main only. A pull request that changes this workflow or what
+# it runs makes the same nine runs with 2 minutes instead of 20. agree must then refuse them for
+# being short and for nothing else (scripts/short-runs.sh).
+name: row1
+on:
+  workflow_dispatch:
+  pull_request:
+    # GitHub compares these with the whole pull request, not with the last push.
+    paths:
+      - .github/workflows/row1.yml
+      - lab/apiserver.sh
+      - lab/certs.sh
+      - lab/collect.sh
+      - lab/env.sh
+      - lab/fetch.sh
+      - lab/row1.sh
+      - lab/run.sh
+      - scripts/short-runs.sh
+permissions:
+  contents: read
+# No concurrency group, on purpose: no other run ever cancels a run of this workflow.
+jobs:
+  ref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: '[ "$EVENT" != workflow_dispatch ] || [ "$REF" = refs/heads/main ] || { echo "evidence runs are made on main only, not on $REF" >&2; exit 1; }'
+  run:
+    needs: ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        variant: [break, twin, clean]
+        n: [1, 2, 3]
+    steps:
+      # A normal checkout, so that Go records the commit. .lab/ is ignored by git, so what the run
+      # downloads and writes does not count as a change.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Its own limit, under that of the job, so that a hang still leaves time for the uploads.
+      - id: row1
+        timeout-minutes: 35
+        env:
+          VARIANT: ${{ matrix.variant }}
+          ROW1_MINUTES: ${{ github.event_name == 'pull_request' && '2' || '20' }}
+        run: lab/row1.sh "$VARIANT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success()
+        with:
+          name: row1-run-${{ matrix.variant }}-${{ matrix.n }}
+          path: .lab/row1/
+          include-hidden-files: true # .lab starts with a dot
+          if-no-files-found: error
+      # A run that verdict refused. Its folder holds the raw files.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: row1-refused-${{ matrix.variant }}-${{ matrix.n }}
+          path: .lab/row1/
+          include-hidden-files: true
+      # What a run that failed before it was collected left, and the logs.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: row1-raw-${{ matrix.variant }}-${{ matrix.n }}
+          path: |
+            .lab/row1-raw/
+            .lab/row1-*/*.log
+          include-hidden-files: true
+  agree:
+    needs: run
+    # Also when a run failed: the table says what agree makes of the others.
+    if: ${{ !cancelled() && needs.run.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: row1-{run,refused}-*
+          path: .lab/nine/runs
+          merge-multiple: true
+      - env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          lab/fetch.sh rules
+          mkdir -p .lab/nine # there is nothing in it when no run left a folder
+          go build -o .lab/bin/ ./cmd/verdict
+          status=0
+          .lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* .lab/nine/runs/* >.lab/nine/table.txt 2>.lab/nine/stderr.log || status=$?
+          cat .lab/nine/table.txt
+          if [ "$EVENT" != pull_request ]; then exit "$status"; fi
+          [ "$status" -eq 1 ] || { echo "verdict agree ended with $status, not with a refusal" >&2; exit 1; }
+          scripts/short-runs.sh .lab/nine/runs/* <.lab/nine/table.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ github.event_name == 'pull_request' && 'row1-short-not-evidence' || 'row1-nine-runs' }}
+          path: .lab/nine/
+          include-hidden-files: true
+          retention-days: 90
