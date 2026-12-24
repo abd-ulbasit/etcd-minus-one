@@ -139,32 +139,44 @@ same steps. What sets it off there:
 | 1 | gives a StatefulSet a new template. The hidden change is the one that marks its Pod for deletion |
 | 4 | creates a ConfigMap, then a Pod that mounts it |
 | 5 | gives a Deployment a new template, while somebody else changes its number of replicas |
-| 7 | creates a Pod after the copy was made |
+| 7 | changes a ConfigMap, then creates a Pod, after the copy was made |
 
 Where an object is changed many times, the flag names the first matching change after a marker object was created.
 
-Question 1 still holds for every `get` and `list` of our client. Other programs write the same objects, so an answer must carry the
-marks of all our confirmed writes, and a version that is not older than the last of them. Two more questions are asked about our small workload:
+Question 1 still holds for every `get` and `list` of our client. Other programs write the same objects, and the API server's audit log
+and the log of `minus` together list their writes. So an answer must carry the marks of all our confirmed writes, and a version that is
+not older than the last confirmed write of that object, whoever made it. It must not show an object whose removal was confirmed. If
+one of the two logs has a write that the other lacks, the run is refused. In row 7 numbers are given again after the older copy is put
+back. A confirmed write that the copy lacks still counts: no version written after that includes it. Two more questions are asked about our small workload:
 
 5. Does the node run exactly the Pods that the confirmed requests ask for, each with the right mark?
 6. Do `get` and `list` agree, and does the node run exactly the Pods that they show as running?
 
+A request that writes a template puts its mark into the template too, so the Pods made from it carry it. The right mark is that of the
+last confirmed template.
+
 Our client asks in rounds: a list, a get of each object, what the node runs, and the list again. It does so for the Pods and for the
-object that somebody changes in the row. `get` and `list` agree when the get shows the same object in a version that is not older than in the
-list before it and not newer than in the list after it. If one list alone has it, the get may find it or not. The same object means the same name and the same UID, the number Kubernetes
-gives each object. Shown as running means that the phase in the Pod is `Running`. Where the two lists differ, the node may match either.
+object that somebody creates or changes in the row, and it gets every object that a list, the node or a request of ours names.
+`get` and `list` agree when the get shows the same object in a version that is not older than in the list before it and not newer
+than in the list after it. If one list alone has it, the get may find it or not. The same object means the same name and the same UID,
+the number Kubernetes gives each object. That holds on the node too. Shown as running means that the phase in the Pod is `Running`, and
+the node runs a Pod when a container of it is running. The node is read between the two lists, so for a Pod about which they
+differ it may match either.
 
 Question 6 takes the place of question 2, and question 3 is not asked. So no watch of ours is judged in a cluster, and there is no second
-client: other programs write the same objects, so our client cannot know every change a watch should have shown.
+client: other programs write the same objects, so our client cannot know every change a watch should have shown. Our tiny controller,
+which reads such a watch, is not run there either. The real controllers take its place.
 Milestone 3 therefore does not show directly whether a watch missed a change, got one twice or got them in another order. It shows what
 the cluster made of it. The table and the README have to say so. On one API server, question 3 asks it directly.
 
 Healing is looked for in three steps, one after the other: 20 minutes, then a restart of the API server and 5 minutes, then a restart of
 the kubelet, the program that runs the Pods of a node, and 5 minutes. The API server and the kubelet each keep a copy of their own.
 The questions are answered for each step. Twins and clean runs must be yes in all three.
-`get` and `list` must agree from 30 seconds after the last request was answered, or after a stopped program was ready again. What
-the node runs counts from 3 minutes, in every row and every variant, because programs in a cluster retry at growing intervals.
-The time from which every answer was right is always written down, also an earlier one.
+`get` and `list` must agree from 30 seconds after the last request was answered, as on one API server. A restart or a stop starts no
+new wait for them. What the node runs counts from 3 minutes after the last request was answered, or after a stopped program was
+ready again, in every row and every variant, because programs in a cluster retry at growing intervals.
+The time from which every answer was right is always written down, also an earlier one. The API server is ready again when a get and a
+list of each kind succeed, the kubelet when its health check does. A request that fails before that is no answer.
 
 The API server's audit log is on in every run, as a second witness. A run counts only if it and the log of `minus` tell the same story.
 If etcd, `minus`, the API server, the kubelet or the node restarts without being asked, the answer is "cannot judge". The same goes for
@@ -243,11 +255,11 @@ Taken by the owner on 2026-12-23.
 2. **The repository is public from the start,** so that runs on GitHub are free.
 3. **kine is the second store.** Its rules for AI help are strict: say so in the pull request, no AI co-author line in commits, keep reports short, and the owner answers reviewers personally, without AI. So nothing is sent there without the owner.
 
-Taken by the owner on 2026-12-25, for milestone 3. Each one asks for less than the plan of 2026-12-23, or forgives something.
+Taken by the owner on 2026-12-25, for milestone 3. Each one asks for less than the plan before it, or forgives something.
 
 4. **One real node instead of several.** None of the four rows needs a second one, and each one more costs memory.
 5. **No watch of our own is judged in a cluster, and there is no second client.** Other programs write the same objects. So milestone 3 does not show missed watch events directly, and its results say so.
-6. **What the node runs counts from 3 minutes after a step, and a difference between it and the lists needs two rounds in a row.** Programs in a cluster retry at growing intervals, and the kubelet starts a container before it reports it.
+6. **What the node runs counts from 3 minutes after the last request, stop or restart, and a difference between it and the lists needs two rounds in a row.** Programs in a cluster retry at growing intervals, and the kubelet starts a container before it reports it.
 
 ## Evidence
 
