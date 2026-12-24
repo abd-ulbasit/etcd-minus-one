@@ -73,7 +73,7 @@ A single request, answer or refusal has nothing behind it. Then only that one is
 | 4 | "You are up to date" is true when it is said | saying it while a change is still held back | both are late | creating one, then listing |
 | 5 | A conditional write fails if the object changed first | removing the condition | the write is late, condition kept | two people patching different fields at once |
 | 6 | A confirmed write is stored | confirming a create, then deleting it in etcd and hiding both changes | the confirmation is late | creating one |
-| 7 | The revision number never goes back | putting back an older copy of etcd's data | the same steps, but the copy that is put back is made after etcd has stopped, so nothing is lost | creating one after the copy was made |
+| 7 | The revision number never goes back | putting back an older copy of etcd's data | the same steps, but the copy that is put back is made after etcd has stopped for the second time, so nothing is lost | creating one after the copy was made |
 | 8 | A read from cleaned-up history is refused | answering it with current data | the refusal is late | asking for page two of a list begun before the clean-up |
 | 9 | A read shows the latest confirmed write | answering from an older revision | the answer is late | reading right after an update |
 
@@ -107,6 +107,7 @@ received, what it sent on, and each time the flag did something. Everything runs
 container until milestone 3. kube-apiserver and etcd are the real, unmodified programs.
 
 In every row, each create and update adds its own mark to the object, so that an answer shows which writes it includes.
+Writes that overlap in time may end in either order.
 A second client, alike in every row, lists once after the row's steps and watches from that list.
 
 **The questions about Kubernetes**, asked about the objects our small test workload uses:
@@ -180,7 +181,7 @@ optimistic locking, compaction, how to say exactly what a system promises, and h
 | Results depend on timing | Three runs per row, and a legal twin. Rows that disagree are marked, not averaged |
 | The proxy itself causes the effect | The clean run goes through the same proxy and must pass |
 | etcd's checker needs etcd's own log, which kine does not have | Five of its watch checks work without the log, from a small copy of its code, and so do our questions. Rebuild the log from `minus` only if that takes under a week |
-| Fewer than 4 of the 9 rows show anything a user would notice. A row counts when question 1, 2 or 4 is answered no in all three breaks | Stop after milestone 2 and publish the short table |
+| Fewer than 4 of the 9 rows show anything a user would notice. A row can only count when question 1, 2 or 4 is answered no in all three breaks | Stop after milestone 2 and publish the short table |
 
 ## Decisions
 
