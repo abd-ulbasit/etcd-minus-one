@@ -49,11 +49,20 @@ func (n *Number) UnmarshalJSON(data []byte) error {
 // `"page":0` would be read like no page at all, in either format, and be lost when written again.
 func refuseEmpty(found map[string]json.RawMessage, names ...string) error {
 	for _, name := range names {
-		switch string(found[name]) {
-		case `""`:
+		raw, there := found[name]
+		if !there {
+			continue
+		}
+		// The value and not the text is compared: -0 is 0 too.
+		var value any
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return fmt.Errorf("reading %s %s: %w", name, raw, err)
+		}
+		switch value {
+		case "":
 			return fmt.Errorf("%s is empty", name)
-		case "0":
-			return fmt.Errorf("%s 0: leave the field out instead", name)
+		case float64(0):
+			return fmt.Errorf("%s %s: leave the field out instead", name, raw)
 		}
 	}
 	return nil

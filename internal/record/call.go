@@ -24,7 +24,7 @@ type CallRequest struct {
 	Key       string `json:"key"`
 	End       string `json:"end"`
 	Asked     int64  `json:"asked"`     // the revision asked for, 0 for the newest
-	Condition int64  `json:"condition"` // the revision in a Txn's condition, -1 without one
+	Condition Number `json:"condition"` // the revision in a Txn's condition, -1 without one
 	Limit     int64  `json:"limit"`     // 0 without one
 }
 
@@ -54,20 +54,22 @@ func (c *Call) UnmarshalJSON(data []byte) error {
 }
 
 // check wants the part that fits the direction of the message, and only that one.
-func (c *Call) check(dir string) error {
+func (c *Call) check(dir, method string) error {
 	if dir == DirRequest {
 		if c.CallRequest == nil || c.CallAnswer != nil {
 			return fmt.Errorf("the call of a request has op, key, end, asked, condition and limit, and no other field")
 		}
-		return c.CallRequest.check()
+		return c.CallRequest.check(method)
 	}
 	if c.CallAnswer == nil || c.CallRequest != nil {
 		return fmt.Errorf("the call of an answer has revision, count, newest and accepted, and no other field")
 	}
-	return c.CallAnswer.check()
+	return c.CallAnswer.check(method)
 }
 
-func (r CallRequest) check() error {
+// check also wants what the method can do. A forgotten condition would read as 0, which says
+// "the key must not exist", so it has to be set.
+func (r CallRequest) check(method string) error {
 	// A compaction names a revision and no key. Every other call names a key.
 	keys := notEmpty("key", r.Key)
 	if r.Op == CallCompact && (r.Key != "" || r.End != "") {
@@ -75,20 +77,37 @@ func (r CallRequest) check() error {
 	} else if r.Op == CallCompact {
 		keys = nil
 	}
+	switch {
+	case !r.Condition.Set:
+		return fmt.Errorf("the call of a request needs a condition, -1 without one")
+	case method != methodTxn && r.Condition.N != -1:
+		return fmt.Errorf("condition %d: only a Txn has one, %s says -1", r.Condition.N, method)
+	}
 	return first(
-		oneOf("op", r.Op, CallRange, CallPut, CallDelete, CallCompact),
-		keys, utf8Text("end", r.End),
-		atLeast("asked", r.Asked, 0), atLeast("condition", r.Condition, -1), atLeast("limit", r.Limit, 0))
+		keys, oneOf("op", r.Op, ops[method]...), utf8Text("end", r.End),
+		atLeast("asked", r.Asked, 0), atLeast("condition", r.Condition.N, -1), atLeast("limit", r.Limit, 0))
 }
 
-func (a CallAnswer) check() error {
-	return first(atLeast("revision", a.Revision, 0), atLeast("count", a.Count, 0), atLeast("newest", a.Newest, 0))
+// etcd fills the revision of every answer but those of a RangeStream before its last one, which have
+// no header. So 0 from another method means that it was not read.
+func (a CallAnswer) check(method string) error {
+	low := int64(1)
+	if method == methodRangeStream {
+		low = 0
+	}
+	return first(atLeast("revision", a.Revision, low), atLeast("count", a.Count, 0), atLeast("newest", a.Newest, 0))
 }
 
-// calls are the methods whose messages carry call_in and call_out.
-var calls = map[string]bool{
-	"/etcdserverpb.KV/Range": true, "/etcdserverpb.KV/RangeStream": true, "/etcdserverpb.KV/Txn": true,
-	"/etcdserverpb.KV/Put": true, "/etcdserverpb.KV/DeleteRange": true, "/etcdserverpb.KV/Compact": true,
+const (
+	methodRangeStream = "/etcdserverpb.KV/RangeStream"
+	methodTxn         = "/etcdserverpb.KV/Txn"
+)
+
+// ops are the methods whose messages carry call_in and call_out, each with what it can do.
+var ops = map[string][]string{
+	"/etcdserverpb.KV/Range": {CallRange}, methodRangeStream: {CallRange},
+	"/etcdserverpb.KV/Put": {CallPut}, "/etcdserverpb.KV/DeleteRange": {CallDelete},
+	"/etcdserverpb.KV/Compact": {CallCompact}, methodTxn: {CallRange, CallPut, CallDelete},
 }
 
 // checkCalls is what format 2 wants of a message on a stream of this method. A call has call_in,
@@ -96,20 +115,20 @@ var calls = map[string]bool{
 func (m Message) checkCalls(method string) error {
 	sent := m.TOut != 0
 	switch {
-	case !calls[method] && (m.CallIn != nil || m.CallOut != nil):
+	case ops[method] == nil && (m.CallIn != nil || m.CallOut != nil):
 		return fmt.Errorf("%s is not a call that has call_in and call_out", method)
-	case !calls[method]:
+	case ops[method] == nil:
 		return nil
 	case m.CallIn == nil:
 		return fmt.Errorf("format 2 needs call_in on a message of %s", method)
 	case sent != (m.CallOut != nil):
 		return fmt.Errorf("a message of %s has call_out if it was sent, and only then: t_out %d", method, m.TOut)
 	}
-	if err := m.CallIn.check(m.Dir); err != nil {
+	if err := m.CallIn.check(m.Dir, method); err != nil {
 		return fmt.Errorf("call_in: %w", err)
 	}
 	if sent {
-		if err := m.CallOut.check(m.Dir); err != nil {
+		if err := m.CallOut.check(m.Dir, method); err != nil {
 			return fmt.Errorf("call_out: %w", err)
 		}
 	}

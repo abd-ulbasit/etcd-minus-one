@@ -61,6 +61,11 @@ func Judge(reports []report.ClientReport, stored []model.EtcdRequest) (result Re
 	if checked.Serializable.Status == validate.Success && !readOlder(reports) {
 		checked.Serializable.Status = validate.Unknown
 	}
+	// etcd stops after a failed linearization. With a log that was never read, the verdict would then look
+	// just like a break. Any other verdict shows the empty log as checks that did not run.
+	if len(stored) == 0 && checked.Linearization.Status == validate.Failure {
+		return Result{}, fmt.Errorf("judging linearization: etcd's log has no requests")
+	}
 	return read(checked)
 }
 

@@ -18,7 +18,8 @@ import (
 // Step is one thing the client does on ghost or on a list, between watching and the second client.
 type Step string
 
-// The steps. The updates of keep are the same in every row and are not listed.
+// The steps. The updates of keep are not listed: those of every row, and the 5 before the create and the
+// 20 after the copy is put back that row 7 has of its own (docs/milestones/2.md).
 const (
 	Create     Step = "create"
 	Update     Step = "update"

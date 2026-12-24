@@ -30,6 +30,7 @@ const (
 	obsGet2     = `{"kind":"answer","start":3,"end":4,"round":1,"how":"get","name":"keep","ok":true,"objects":[{"name":"keep","version":"10","marks":["w1","w2"]}],"error":""}`
 	obsList2    = `{"kind":"answer","start":3,"end":4,"round":1,"how":"list","ok":true,"objects":[{"name":"keep","version":"10","marks":[]}],"error":""}`
 	obsPage     = `{"kind":"answer","start":3,"end":4,"round":1,"how":"page","page":1,"ok":true,"objects":[],"version":"12","expired":false,"error":""}`
+	obsFailed   = `{"kind":"answer","start":3,"end":4,"round":3,"how":"page","page":2,"ok":false,"objects":[],"expired":false,"error":"refused"}`
 	obsExpired  = `{"kind":"answer","start":3,"end":4,"round":2,"how":"page","page":2,"ok":false,"objects":[],"expired":true,"error":"too old"}`
 	obsOpen2    = `{"kind":"watch","t":5,"watch":1,"type":"OPEN","name":"","version":"10","objects":[{"name":"keep","version":"10","marks":["w1"]}]}`
 	obsThird    = `{"kind":"watch","t":6,"watch":3,"type":"ADDED","name":"keep","version":"11"}`
@@ -45,7 +46,8 @@ func goodLines2(f File) []string {
 			`{"kind":"end","lines":9}`}
 	case ObservationFile:
 		return []string{obsRun2, obsCreate2, obsDelete2, obsGet2, obsList2, obsPage, obsExpired, obsOpen2, obsThird,
-			obsRestart, obsOutage, `{"kind":"end","lines":11}`}
+			obsRestart, obsOutage, obsFailed,
+			`{"kind":"end","lines":12}`}
 	default:
 		return []string{metRun2, metMetric, `{"kind":"end","lines":2}`}
 	}
@@ -80,8 +82,8 @@ func TestFormat2SamplesAreReadAsTheseValues(t *testing.T) {
 	want := []Line{
 		Open{Stream: 3, Method: "/etcdserverpb.KV/Range", T: 7, For: 2},
 		Message{Stream: 2, Dir: DirRequest, Pos: 1, TIn: 8, TOut: 9, HashIn: "cc", HashOut: "dd", Did: DidAltered,
-			CallIn:  &Call{CallRequest: &CallRequest{Op: CallPut, Key: "/k", Condition: 3}},
-			CallOut: &Call{CallRequest: &CallRequest{Op: CallPut, Key: "/k", Condition: -1}}},
+			CallIn:  &Call{CallRequest: &CallRequest{Op: CallPut, Key: "/k", Condition: Number{Set: true, N: 3}}},
+			CallOut: &Call{CallRequest: &CallRequest{Op: CallPut, Key: "/k", Condition: Number{Set: true, N: -1}}}},
 		Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 13, TOut: 14, HashIn: "ab", HashOut: "ba", Did: DidSwapped,
 			WatchResponse: &WatchResponse{Revision: 5, EventsIn: events, EventsOut: Events{events[1], events[0]}}},
 		Close{Stream: 2, Status: "OK", T: 16,
@@ -101,8 +103,10 @@ func TestFormat2SamplesAreReadAsTheseValues(t *testing.T) {
 		Write{Start: 1, End: 2, Op: OpCreate, Name: "keep", OK: true, Version: "10", Mark: "w1"},
 		Answer{Start: 3, End: 4, Round: 1, How: HowPage, Page: 1, OK: true, Objects: Objects{}, Version: "12", Expired: &no},
 		Outage{What: WhatPutBackOld, Start: 7, Ready: 8, Failed: 2},
+		// A page that failed for another reason: not expired, and there is no list version to give.
+		Answer{Start: 3, End: 4, Round: 3, How: HowPage, Page: 2, Objects: Objects{}, Expired: &no, Error: "refused"},
 	}
-	got = []Line{lines[0], lines[4], lines[9]}
+	got = []Line{lines[0], lines[4], lines[9], lines[10]}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read %+v\nwant %+v", got, want)
 	}
@@ -130,11 +134,6 @@ func TestFormat2ValuesAreAccepted(t *testing.T) {
 	change(MinusFile, 8, `"swapped"`, `""`, `"hid"`, `"held"`, `"doubled"`, `"overtook"`, `"altered"`)
 	change(MinusFile, 9, `"answered"`, `""`, `"held"`)
 	change(MinusFile, 9, `"compacted":true`, `"compacted":false`)
-	change(MinusFile, 3, `KV/Txn`, `KV/Put`, `KV/DeleteRange`, `KV/Compact`, `KV/RangeStream`)
-	change(MinusFile, 7, `"op":"range","key":"/k","end":"/l"`, `"op":"delete","key":"/k","end":""`,
-		`"op":"compact","key":"","end":""`)
-	change(MinusFile, 6, `"revision":4,"count":1,"newest":3,"accepted":true},"call_out"`,
-		`"revision":0,"count":0,"newest":0,"accepted":false},"call_out"`)
 	// Created at the first revision of all, and by this very change.
 	change(MinusFile, 8, `"revision":4,"created":2},{`, `"revision":4,"created":1},{`, `"revision":4,"created":4},{`)
 	change(ObservationFile, 11, `"put-back-old"`, `"copy"`, `"put-back-now"`)

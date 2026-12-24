@@ -51,7 +51,7 @@ type Run struct {
 
 // Setting is how minus was told to behave in this run.
 type Setting struct {
-	Flag   string `json:"flag"` // "" or FlagSkipChange
+	Flag   string `json:"flag"` // one of the flags below, or ""
 	Target string `json:"target"`
 	LateUS int64  `json:"late_us"`
 }

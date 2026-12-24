@@ -1,6 +1,7 @@
 package storejudge
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
@@ -89,5 +90,20 @@ func TestJudgedHistoriesMeetTheirLine(t *testing.T) {
 		if !seen[line.Name] {
 			t.Errorf("no history gives %s", line.Name)
 		}
+	}
+}
+
+// etcd checks nothing further after a failed linearization, so with a log that was never read the
+// verdict would look just like a break of linearization.
+func TestAFailedLinearizationNeedsEtcdsLog(t *testing.T) {
+	r := history()
+	r.writer.KeyValue = append(r.writer.KeyValue, lateRead(0, 1))
+	got, err := Judge(r.reports(), r.stored)
+	if err != nil || Expect(got, "linearization") != nil {
+		t.Fatalf("with the log: %v\n%s", err, got)
+	}
+	got, err = Judge(r.reports(), nil)
+	if err == nil || !strings.Contains(err.Error(), "no requests") {
+		t.Errorf("without the log: got %v\n%s", err, got)
 	}
 }

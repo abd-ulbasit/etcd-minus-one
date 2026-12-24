@@ -16,7 +16,7 @@ type Answer struct {
 	OK    bool   `json:"ok"`
 	// Objects is what was shown.
 	Objects Objects `json:"objects"`
-	// Version is the version of the whole list, for a page that is not expired.
+	// Version is the version of the whole list, for a page with ok true. A failed request has none.
 	Version string `json:"version,omitempty"`
 	// Expired says that the page was refused because its history is gone. It is set for a page only.
 	Expired *bool  `json:"expired,omitempty"`
@@ -91,8 +91,8 @@ func (a Answer) checkPage() error {
 		return fmt.Errorf("a page needs expired")
 	case *a.Expired && (a.OK || len(a.Objects) != 0):
 		return fmt.Errorf("an expired page was refused: it has ok false and no objects")
-	case *a.Expired == (a.Version != ""):
-		return fmt.Errorf("a page has a version unless it expired: expired %v, version %q", *a.Expired, a.Version)
+	case a.OK != (a.Version != ""):
+		return fmt.Errorf("a page has a version if it was answered, and only then: ok %v, version %q", a.OK, a.Version)
 	}
 	return nil
 }
