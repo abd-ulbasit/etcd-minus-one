@@ -8,21 +8,33 @@ import (
 )
 
 // checkMessages checks what holds for every run: no message is missing from the log, none
-// overtook another, and none was altered or dropped without the flag saying so.
-func (x index) checkMessages() error {
+// overtook another, and none was altered or dropped without the flag saying so. The one
+// exception: a message the flag marks as moved, in a break, may leave before the change
+// and what is behind it.
+func (x index) checkMessages(rules flagRules, variant Variant, target sightings) error {
 	for _, f := range x.order {
 		var in, out int64 // the latest times in this flow
-		droppedAt := 0    // pos of a message that was dropped because its stream closed
+		var ahead int64   // the latest t_out in front of the change
+		droppedAt := 0    // pos of the first message that was dropped because its stream closed
+		changeAt := 0     // pos of the first message with the change
 		for i, m := range x.flows[f] {
-			err := x.checkMessage(m)
+			if changeAt == 0 && target.carriedBy(m) {
+				changeAt, ahead = m.Pos, out
+			}
+			passes := changeAt != 0 && variant == Break && rules.passes && m.Did == rules.mark
+			floor := out
+			if passes {
+				floor = ahead
+			}
+			err := x.checkMessage(m, rules)
 			switch {
 			case m.Pos != i+1:
 				err = fmt.Errorf("rule: no gap in pos: want pos %d", i+1)
 			case m.TIn < in || (m.TOut != 0 && m.TOut < m.TIn):
 				err = fmt.Errorf("rule: times never go back: t_in %d, t_out %d", m.TIn, m.TOut)
-			case m.TOut != 0 && m.TOut < out:
+			case m.TOut != 0 && m.TOut < floor:
 				err = fmt.Errorf("rule: order on a stream is kept: it left before the one ahead")
-			case m.TOut != 0 && droppedAt != 0:
+			case m.TOut != 0 && droppedAt != 0 && !(passes && droppedAt >= changeAt):
 				err = fmt.Errorf("rule: a message not sent was hidden, or its stream closed: "+
 					"it was sent after pos %d was not", droppedAt)
 			}
@@ -30,9 +42,8 @@ func (x index) checkMessages() error {
 				return fmt.Errorf("stream %d, %s, pos %d: %w", m.Stream, m.Dir, m.Pos, err)
 			}
 			in = m.TIn
-			if m.TOut != 0 {
-				out = m.TOut
-			} else if !hidAll(m) {
+			out = max(out, m.TOut)
+			if m.TOut == 0 && !hidAll(m) && droppedAt == 0 {
 				droppedAt = m.Pos
 			}
 		}
@@ -45,7 +56,7 @@ func hidAll(m record.Message) bool {
 	return m.Did == record.DidHid && m.WatchResponse != nil && len(m.EventsOut) == 0
 }
 
-func (x index) checkMessage(m record.Message) error {
+func (x index) checkMessage(m record.Message, rules flagRules) error {
 	// A watch response that was not decoded could hold the change without anyone seeing it here.
 	isWatch := m.Dir == record.DirResponse && x.opens[m.Stream].Method == methodWatch
 	if isWatch != (m.WatchResponse != nil) {
@@ -54,11 +65,19 @@ func (x index) checkMessage(m record.Message) error {
 	if m.Did != record.DidNothing && !isWatch {
 		return fmt.Errorf("rule: only a watch response can be touched by the flag: did %q", m.Did)
 	}
+	if m.Did != record.DidNothing && m.Did != record.DidHeld && m.Did != rules.mark {
+		return fmt.Errorf("rule: a message has no mark of another row's flag: did %q", m.Did)
+	}
 	if err := x.checkTimes(m); err != nil {
 		return err
 	}
-	if m.Did == record.DidHid {
+	switch m.Did {
+	case record.DidHid:
 		return checkHid(m)
+	case record.DidSwapped, record.DidDoubled:
+		// What these may change depends on the target: the break of their row checks it,
+		// and a twin or a clean run refuses the mark.
+		return nil
 	}
 	return checkUntouched(m)
 }
