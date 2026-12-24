@@ -46,9 +46,10 @@ make mutants    # change the judge one line at a time: a test must notice. Takes
 make help       # every target
 ```
 
-`make row1` prints for each run what etcd's checker says, the three answers, when it healed, and a timeline. `accepted` in the last
-lines means that the run was what it should be, not that Kubernetes did well. The files of each run are in `.lab/row1/`. In a break of 20
-minutes, this shows when the API server's self-check failed:
+`make row1` makes its three runs side by side. For each it prints what etcd's checker says (run A), the answers to the three questions in
+the order of the table (run B), when it healed, and a timeline that counts from the delete. `accepted` in the last lines means that the run
+was what it should be, not that Kubernetes did well. If a run is refused, the command fails. The files of each run are in `.lab/row1/`,
+and `.lab/` takes about 0.8 GB. In a break of 20 minutes, this shows when the API server's self-check failed (the times are UTC):
 
 ```bash
 gzip -dc .lab/row1/break-*/b/apiserver-1.log.gz | grep 'consistency check failed'

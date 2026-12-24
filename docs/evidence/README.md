@@ -21,7 +21,8 @@ lab/fetch.sh rules && go build -o .lab/bin/ ./cmd/verdict
 .lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* docs/evidence/row1/*-* 2>/dev/null | diff - docs/evidence/row1/table.txt
 ```
 
-No output means that the answer is the same. `verdict run FOLDER` tells one run in full.
+No output means that the answer is the same. `verdict run FOLDER` tells one run in full. For a break, etcd's checker also prints the events that
+are missing, as a diff on standard error. That is expected. `verdict agree` wants nine runs of one commit, so it refuses the three of `make row1`.
 `make check` does both again for all nine and fails on any difference ([scripts/evidence.sh](../../scripts/evidence.sh)).
 
 **Against the model.** In the [model](../../specs/README.md), once a progress message ("you are up to date") has moved the client past the
