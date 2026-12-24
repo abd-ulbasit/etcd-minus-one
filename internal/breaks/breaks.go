@@ -1,5 +1,6 @@
-// Package breaks decides what happens to each watch response that etcd sends: which change
-// is cut out of it, and when it may leave.
+// Package breaks decides what happens to the messages between a client and etcd: to each watch
+// response, which change is cut out of it and when it may leave; to a call of the KV service,
+// what is held, changed or asked besides.
 //
 // It exists so that the one broken promise is decided in one place, without a network, where
 // every order of events can be tested. If it were wrong, a run would break something else
@@ -14,6 +15,8 @@ import (
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -35,17 +38,62 @@ func Parse(value string, late time.Duration) (Flag, error) {
 	return Flag{Name: "skip-change", Type: typ, Key: key, Late: late}, nil
 }
 
-// Out is one message to send.
+// Out is what becomes of one watch response.
 type Out struct {
-	Bytes []byte
-	At    time.Time // not before this
-	Did   string    // what the flag did to it: "", "hid" or "held"
+	Bytes []byte    // nil: as it came
+	At    time.Time // not before this. Of those waiting, the one with the earliest At leaves first.
+	Did   string    // what the flag did to it, as the message log says it
+	// Pos is for a response that an earlier Out kept back: the nth one given to this Step,
+	// counted from 1. 0 is the one given now.
+	Pos int
+	// Keep says that the response given now stays until a later Out names it in Pos.
+	Keep bool
 }
 
-// Break is the state shared by all streams: which change was picked, and when.
-// If each stream picked its own, a watch that reconnects could get the change back.
+// Step decides about the next response of one watch. No Out about that response means that
+// nothing of it leaves.
+type Step func(now time.Time, response []byte) ([]Out, error)
+
+// Verdict is what becomes of one message of a call. The zero Verdict passes it on as it came.
+type Verdict struct {
+	Bytes []byte // sent to etcd in place of the request. Never for an answer.
+	// Until is when the request, the answer or the refusal may be passed on, at the earliest.
+	Until time.Time
+	First []Ask // asked of etcd, in this order, before it is passed on
+	// Instead is for a refusal only: etcd is asked this, and the client gets what it answers.
+	Instead *Ask
+}
+
+// Ask is a request that minus makes of etcd on its own.
+type Ask struct {
+	Method  string // of the KV service
+	Request []byte
+	// Check looks at what etcd said. An error ends the program. Without a Check any answer will
+	// do, and a refusal of a First will not.
+	Check func(answers [][]byte, refused error) error
+}
+
+// Call decides about one call of the KV service. A nil function leaves that side alone. The two
+// run on different goroutines.
+type Call struct {
+	Request func(now time.Time, request []byte) (Verdict, error)
+	// Answer is given each answer of etcd, or once, with no bytes, the error it refused with.
+	Answer func(now time.Time, answer []byte, refused error) (Verdict, error)
+}
+
+// Compacted says that etcd refused because the history asked for is gone. The status code alone
+// does not say it: etcd uses OutOfRange also for a revision that is not there yet.
+func Compacted(err error) bool {
+	said, gone := status.Convert(err), status.Convert(rpctypes.ErrGRPCCompacted)
+	return err != nil && said.Code() == gone.Code() && said.Message() == gone.Message()
+}
+
+// Break is what one flag does, and the state its streams share: which change was picked, and
+// when. If each stream picked its own, a watch that reconnects could get the change back.
 type Break struct {
-	flag Flag
+	Watch func() Step              // for one more Watch call. nil: watches are left alone
+	Call  func(method string) Call // for one more call of the KV service. nil: left alone
+	flag  Flag
 
 	mu       sync.Mutex
 	found    bool
@@ -54,7 +102,11 @@ type Break struct {
 }
 
 // New returns a break for one flag.
-func New(f Flag) *Break { return &Break{flag: f} }
+func New(f Flag) *Break {
+	b := &Break{flag: f}
+	b.Watch = func() Step { return b.NewStream().Step }
+	return b
+}
 
 // Stream is the state of one Watch call.
 type Stream struct {

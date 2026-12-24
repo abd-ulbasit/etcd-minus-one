@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/minus"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
@@ -19,11 +20,31 @@ type options struct {
 	flag                   *breaks.Flag // nil without a promise flag
 }
 
+// promise is one flag that breaks a promise. Each takes one value.
+type promise struct {
+	name, usage string
+	read        func(value string, late time.Duration) (breaks.Flag, error)
+}
+
+// promises are the flags of which at most one may be given.
+var promises = []promise{
+	{"skip-change", "hide one change from everybody: TYPE:KEY", breaks.Parse},
+}
+
+// given is a promise flag as the command line has it.
+type given struct {
+	promise
+	value string
+}
+
 // parse reads the command line and refuses anything that would be ignored or half understood:
 // a run that did something else than its command says would end up in the table.
-func parse(args []string) (options, error) {
+func parse(args []string) (options, error) { return parseWith(args, promises) }
+
+// parseWith is parse with the table of promise flags as a value, so that a test can add one.
+func parseWith(args []string, table []promise) (options, error) {
 	var o options
-	var target *string // nil: not given
+	var targets []given
 	var late *time.Duration
 	set := flag.NewFlagSet("minus", flag.ContinueOnError)
 	text := func(into *string, name, standard, usage string) {
@@ -36,10 +57,12 @@ func parse(args []string) (options, error) {
 	text(&o.log, "log", "", "file for the message log; needs -run and -part")
 	text(&o.run, "run", "", "random ID of this run, for the message log")
 	text(&o.part, "part", "", "part of the row, A or B, for the message log")
-	once(set, "skip-change", "hide one change from everybody: TYPE:KEY", func(value string) error {
-		target = &value
-		return nil
-	})
+	for _, p := range table {
+		once(set, p.name, p.usage, func(value string) error {
+			targets = append(targets, given{p, value})
+			return nil
+		})
+	}
 	once(set, "late", "the legal twin: deliver that change this much later instead", func(value string) error {
 		delay, err := time.ParseDuration(value)
 		late = &delay
@@ -51,7 +74,7 @@ func parse(args []string) (options, error) {
 	if set.NArg() > 0 {
 		return o, fmt.Errorf("reading the command line: these arguments would be ignored: %s", strings.Join(set.Args(), " "))
 	}
-	if err := o.readFlag(target, late); err != nil {
+	if err := o.readFlags(targets, late); err != nil {
 		return o, fmt.Errorf("reading the command line: %w", err)
 	}
 	if err := o.checkLog(); err != nil {
@@ -73,26 +96,45 @@ func once(set *flag.FlagSet, name, usage string, keep func(string) error) {
 	})
 }
 
-func (o *options) readFlag(target *string, late *time.Duration) error {
-	var delay time.Duration
+// readFlags wants at most one promise flag: two would break two promises in one run, and the row
+// would not say which of them the verdict is about.
+func (o *options) readFlags(targets []given, late *time.Duration) error {
 	switch {
-	case target == nil && late != nil:
+	case len(targets) > 1:
+		return fmt.Errorf("-%s and -%s: only one promise flag may be set", targets[0].name, targets[1].name)
+	case len(targets) == 0 && late != nil:
 		return errors.New("-late needs a promise flag to delay")
-	case target == nil:
+	case len(targets) == 0:
 		return nil
-	case late == nil: // the break
-	case *late <= 0:
-		return fmt.Errorf("-late %v: the delay of a twin must be above 0", *late)
-	case *late%time.Microsecond != 0:
-		// The log keeps microseconds: a twin of less than one would be logged as the break.
-		return fmt.Errorf("-late %v: the delay must be in whole microseconds, as the log keeps it", *late)
-	default:
-		delay = *late
 	}
-	o.target = *target
-	parsed, err := breaks.Parse(o.target, delay)
+	delay, err := twinDelay(late)
+	if err != nil {
+		return err
+	}
+	o.target = targets[0].value
+	// No key in our runs has a space or a comma. With one, the value is likely two flags in one.
+	if strings.ContainsAny(o.target, " \t\r\n,") {
+		return fmt.Errorf("-%s %q: one value names one thing, without spaces or commas", targets[0].name, o.target)
+	}
+	parsed, err := targets[0].read(o.target, delay)
 	o.flag = &parsed
 	return err
+}
+
+// twinDelay is the delay of the twin, or 0 for the break, which has no -late.
+func twinDelay(late *time.Duration) (time.Duration, error) {
+	switch {
+	case late == nil:
+		return 0, nil
+	case *late <= 0:
+		return 0, fmt.Errorf("-late %v: the delay of a twin must be above 0", *late)
+	case *late%time.Microsecond != 0:
+		// The log keeps microseconds: a twin of less than one would be logged as the break.
+		return 0, fmt.Errorf("-late %v: the delay must be in whole microseconds, as the log keeps it", *late)
+	case *late > minus.HoldLimit:
+		return 0, fmt.Errorf("-late %v: minus holds no message for more than %v", *late, minus.HoldLimit)
+	}
+	return *late, nil
 }
 
 func (o options) checkLog() error {
@@ -115,7 +157,7 @@ func (o options) runLine(commit string) record.Run {
 	if o.flag != nil {
 		setting.Flag, setting.LateUS = o.flag.Name, o.flag.Late.Microseconds()
 	}
-	return record.Run{ID: o.run, Part: o.part, Commit: commit, Setting: setting}
+	return record.Run{ID: o.run, Part: o.part, Commit: commit, Format: record.Format2, Setting: setting}
 }
 
 // commitFrom says which commit this program was built from, as far as Go recorded it.
