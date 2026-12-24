@@ -119,7 +119,7 @@ done
 # What the workflow does with these cannot be run here, so its lines must be exactly these: which jobs
 # wait for which, when each runs, where the answers come from, which commit is checked out, and how
 # many jobs run at once. row1.yml runs one job at a time on a pull request, so this workflow may run
-# four: check, specs, baseline and one of mutants, then row1 in the place of check.
+# four: check, baseline and two of mutants, which wait for specs, then row1 in the place of check.
 want=$(
   cat <<'END'
     types: [opened, synchronize, reopened, ready_for_review]
@@ -133,9 +133,9 @@ want=$(
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.specs != 'false') }}
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
-    needs: changes
+    needs: [changes, specs]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: 2
       - run: make mutants PART="${{ matrix.part }}"
     needs: [changes, check]
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
@@ -240,7 +240,8 @@ plant 'expected lines' sed "s/ \&\& steps.scrub.outcome == 'success'//"
 plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          ref: main" }'
 plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          repository: somebody/fork" }'
 plant 'expected lines' sed 's/^    types: .*/    types: [labeled]/'
-plant 'expected lines' sed 's/&& 1 || 2 }}$/\&\& 2 || 2 }}/'
+plant 'expected lines' sed 's/max-parallel: 2$/max-parallel: 3/'
+plant 'expected lines' sed 's/needs: \[changes, specs\]$/needs: changes/'
 plant 'the job row1' awk '/^  row1:/ { on = 1 } { print } on && /persist-credentials: false/ { print "          ref: main" }'
 plant 'the job row1' sed '/^        timeout-minutes: 8$/d'
 plant 'the job row1' sed 's|^            .lab/row1-raw/$|            .lab/|'

@@ -88,16 +88,18 @@ jobs:
           go-version-file: go.mod
       - run: make baseline
   mutants:
-    needs: changes
+    # After specs, the shortest job, only to keep the number of jobs at once down: see max-parallel.
+    # It also runs when specs failed or was skipped.
+    needs: [changes, specs]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       # Not more than five jobs of this repository run at once (issue 25). A pull request can start
-      # row1.yml too, which then runs one job at a time. So this workflow keeps to four: check, specs,
-      # baseline and one of these, and later row1 in the place of check. A push to main starts only
-      # this workflow. Nothing here can hold two pull requests to one limit.
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      # row1.yml too, which then runs one job at a time. So this workflow keeps to four: check,
+      # baseline and two of these, which start when specs is done, and later row1 in the place of
+      # check. Nothing here can hold two pull requests to one limit.
+      max-parallel: 2
       fail-fast: false
       matrix:
         part: ["part 1 3", "part 2 3", "part 3 3", "fuzz"]
