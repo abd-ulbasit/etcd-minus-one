@@ -13,14 +13,16 @@ for text in table.txt verdicts.txt; do
   [ -s "$row/$text" ] || fail "$row/$text is missing or empty: there is nothing to compare with"
 done
 # A folder that the pattern of the runs does not find would never be judged, and nobody would know.
+# Names that start with a dot count too. No entry and no run at all are then no argument, not a pattern.
+shopt -s dotglob nullglob
 for entry in "$row"/*; do
   case ${entry##*/} in
     table.txt | verdicts.txt) ;;
+    .DS_Store) ;; # macOS leaves it in a folder that Finder has shown
     *-*) [ -f "$entry/want.json" ] || fail "$entry holds no run: it has no want.json" ;;
     *) fail "$entry is neither a run folder (VARIANT-ID) nor one of the two texts" ;;
   esac
 done
-shopt -s nullglob # so that no run at all is no argument, and the judge says so
 runs=("$row"/*-*)
 
 # The alert rules are pinned in lab/fetch.sh. An older download may lie beside them.

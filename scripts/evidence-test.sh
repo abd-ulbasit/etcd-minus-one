@@ -73,6 +73,10 @@ counts() {
   expect fail 'clean-000000000000 holds no run'
   cp -R "$row/clean-4559ae0befcb/." "$row/clean-000000000000/"
   expect fail 'want exactly 9 folders, got 10'
+  # A name that starts with a dot is a folder too.
+  mv "$row/clean-000000000000" "$row/.clean-000000000000"
+  expect fail 'want exactly 9 folders, got 10'
+  mv "$row/.clean-000000000000" "$dir/away/"
   mv "$row"/*-* "$dir/away/"
   expect fail 'want exactly 9 folders, got 0'
 }
@@ -98,6 +102,9 @@ chmod +x "$4"
 GO
   chmod +x "$dir/bin/go"
   export SAID=$dir/bin PATH=$dir/bin:$PATH
+  expect pass
+  # What Finder leaves in a folder it has shown is not a mistake.
+  : >"$row/.DS_Store"
   expect pass
 
   # The same words with a failed exit code are not a pass.
