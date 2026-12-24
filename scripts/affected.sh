@@ -5,8 +5,8 @@
 # rule knows runs everything, and so does an empty list.
 set -euo pipefail
 
-specs='' baseline='' mutants='' files=0
-everything() { specs=1 baseline=1 mutants=1; }
+specs='' baseline='' mutants='' row1='' files=0
+everything() { specs=1 baseline=1 mutants=1 row1=1; }
 unknown() {
   echo "affected.sh: no rule for $1" >&2
   everything
@@ -17,10 +17,13 @@ while IFS= read -r path || [ -n "$path" ]; do
   # The first pattern that matches counts, and * also matches a slash.
   case $path in
     Makefile | .github/workflows/check.yml) everything ;;
-    go.mod | go.sum | internal/*) baseline=1 mutants=1 ;;
-    cmd/* | lab/* | contract/*) baseline=1 ;;
+    go.mod | go.sum | internal/*) baseline=1 mutants=1 row1=1 ;;
+    cmd/* | lab/*) baseline=1 row1=1 ;;
+    contract/*) baseline=1 ;;
     specs/*) specs=1 ;;
     scripts/mutants*) mutants=1 ;;
+    # No job of check.yml uses these beyond make check, which tests them.
+    .github/workflows/row1.yml | scripts/short-runs* | scripts/scrub* | scripts/evidence*) ;;
     docs/*) ;;
     */*) unknown "$path" ;;
     *.md | LICENSE) ;;
@@ -34,3 +37,4 @@ echo check
 [ -z "$specs" ] || echo specs
 [ -z "$baseline" ] || echo baseline
 [ -z "$mutants" ] || echo mutants
+[ -z "$row1" ] || echo row1

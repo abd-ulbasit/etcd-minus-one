@@ -8,6 +8,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 files=$(git diff --name-only --no-renames "$1...$2")
 jobs=$(printf '%s' "$files" | "$here/affected.sh")
 printf 'changed:\n%s\njobs:\n%s\n' "$files" "$jobs" >&2
-for job in specs baseline mutants; do
+for job in specs baseline mutants row1; do
   if grep -qx "$job" <<<"$jobs"; then echo "$job=true"; else echo "$job=false"; fi
 done
