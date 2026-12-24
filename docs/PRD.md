@@ -127,6 +127,55 @@ twice. After each stop the client only tries a get and a list, until both succee
 answer. The pair that succeeds is judged like any other. The time is written down. All questions must be yes on every
 clean run and every legal twin. A break only counts if the log shows that the flag did its work.
 
+### In a whole cluster
+
+In milestone 3 run B is a real cluster with one node, made by [kind](https://kind.sigs.k8s.io/). The node is a container that runs
+the real programs of a node. `minus` sits between the API server and etcd. Run A is made again with the same flag, or in row 7 the
+same steps. What sets it off there:
+
+| Row | Somebody |
+|---|---|
+| 1 | gives a StatefulSet a new template. The hidden change is the one that marks its Pod for deletion |
+| 4 | creates a ConfigMap, then a Pod that mounts it |
+| 5 | gives a Deployment a new template, while somebody else changes its number of replicas |
+| 7 | creates a Pod after the copy was made |
+
+Where an object is changed many times, the flag names the first matching change after a marker object was created.
+
+Question 1 still holds for every `get` and `list` of our client. Other programs write the same objects, so an answer must carry the
+marks of all our confirmed writes, and a version that is not older than the last of them. Two more questions are asked about our small workload:
+
+5. Does the node run exactly the Pods that the confirmed requests ask for, each with the right mark?
+6. Do `get` and `list` agree, and does the node run exactly the Pods that they show as running?
+
+Our client asks in rounds: a list, a get of each object, what the node runs, and the list again. It does so for the Pods and for the
+object that somebody changes in the row. `get` and `list` agree when the get shows the same object in a version that is not older than in the
+list before it and not newer than in the list after it. If one list alone has it, the get may find it or not. The same object means the same name and the same UID, the number Kubernetes
+gives each object. Shown as running means that the phase in the Pod is `Running`. Where the two lists differ, the node may match either.
+
+Question 6 takes the place of question 2, and question 3 is not asked. So no watch of ours is judged in a cluster, and there is no second
+client: other programs write the same objects, so our client cannot know every change a watch should have shown.
+
+Healing is looked for in three steps, one after the other: 20 minutes, then a restart of the API server and 5 minutes, then a restart of
+the kubelet, the program that runs the Pods of a node, and 5 minutes. The API server and the kubelet each keep a copy of their own.
+The questions are answered for each step. Twins and clean runs must be yes in all three.
+`get` and `list` must agree from 30 seconds after the last request was answered, or after a stopped program was ready again. What
+the node runs counts from 3 minutes, in every row and every variant, because programs in a cluster retry at growing intervals.
+The time from which every answer was right is always written down, also an earlier one.
+
+The API server's audit log is on in every run, as a second witness. A run counts only if it and the log of `minus` tell the same story.
+If etcd, `minus`, the API server, the kubelet or the node restarts without being asked, the answer is "cannot judge". The same goes for
+the controller manager and the scheduler, with one exception: they end themselves when they cannot renew their
+[lease for 10 seconds](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/component-base/config/v1alpha1/defaults.go#L41),
+so our own stops of etcd and of the API server can restart them. From such a stop until 3 minutes after its end the row says so
+instead. The second step of healing may therefore start these two afresh as well. A restart of ours that takes more than 3 minutes is "cannot judge" too.
+
+A difference between the node and the lists counts when two rounds in a row of the same step show it for the same Pod, because the kubelet starts a
+container before it reports it. If the last round of a step is alone in showing it, the answer is "cannot judge". Breaks that do not agree in a step are marked and shown one by one.
+
+Who noticed also covers the default alerts that read [kube-state-metrics](https://github.com/kubernetes/kube-state-metrics), a program that
+turns the objects of the API server into metrics. They run in a real Prometheus beside the cluster. If its data has a gap, the run gives no answer about them.
+
 ## Milestones
 
 Weeks assume 20 to 30 hours a week on this project alone, and are a guess.
@@ -136,7 +185,7 @@ Weeks assume 20 to 30 hours a week on this project alone, and are a guess.
 | **0. Baseline** (setup, now) | `make baseline`: a real API server on a real etcd through a proxy that changes nothing, and the list of requests Kubernetes makes | The kinds of requests match the committed list. etcd's checker passes. The model in [specs/](../specs/README.md) passes and catches its three planted breaks | now |
 | **1. One promise, end to end** | Row 1, with its twin and a 20 minute timeline | Run A: etcd's checker names the broken promise, and passes the twin. Run B: at least one of the first three questions is answered no, and all are yes for the twin. Three runs agree | week 1 |
 | **2. All nine, one API server** | The first public table | Every row has three agreeing runs in which the flag did its work, and a twin, or says why not | weeks 2 to 3 |
-| **3. A whole cluster** | Rows 1, 4, 5 and 7 again, with real controllers and nodes: does a deleted Pod keep running, does a rollout stall? | Each effect is seen in the cluster's own objects, not only in our log | weeks 4 to 5 |
+| **3. A whole cluster** | Rows 1, 4, 5 and 7 again, with real controllers and a real node: does a deleted Pod keep running, does a rollout stall? | Every row has three breaks in which the flag did its work, three twins and three clean runs. Each effect is seen in the cluster's own objects and on the node, not only in our log | weeks 4 to 5 |
 | **4. Other stores** | The verdict on kine with SQLite and Postgres | The lost create of kine #861 on Postgres is caught in v0.17.7 and not in v0.17.8, using the forced timing from kine's own test. "Could not reproduce" is an allowed answer for anything that depends on luck | weeks 6 to 7 |
 | **5. Write-up** | One post, and an alert rule for the self-check metric offered upstream | Every number links to a run | week 8 |
 
