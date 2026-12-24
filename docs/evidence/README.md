@@ -11,7 +11,7 @@ Each waits 20 minutes before it restarts the API server. Old history was cleaned
 | `table.txt` | What `verdict agree` says about all nine, and who noticed |
 | `verdicts.txt` | What `verdict run` says about each: the checker's name, the three answers, the timeline |
 | `VARIANT-ID/want.json` | What the run was meant to be, written before it started |
-| `VARIANT-ID/a/` | Run A: the log of `minus`, and what etcd's client sent and saw |
+| `VARIANT-ID/a/` | Run A: the log of `minus`, what etcd's client sent and saw, what etcd stored, and the name the checker gave |
 | `VARIANT-ID/b/` | Run B: the log of `minus`, every answer the client got, the metrics, the two logs of the API server |
 
 To judge them again, from the root of the repository:
@@ -23,13 +23,18 @@ lab/fetch.sh rules && go build -o .lab/bin/ ./cmd/verdict
 
 No output means that the answer is the same. `verdict run FOLDER` tells one run in full.
 
-**Against the model.** In the [model](../../specs/README.md), once a later message has moved the client past the dropped change, its copy is
-wrong. A reconnect does not help, because it starts from where the client is. The API server's own copy did the same: wrong from the
-first `list` on, for 20 minutes. The restart healed it, because a new API server reads everything again. The model has no such step, no
-time and no self-check, so it says nothing about healing or about who notices.
+**Against the model.** In the [model](../../specs/README.md), once a progress message ("you are up to date") has moved the client past the
+dropped change, its copy is wrong until that same object changes again. A reconnect does not help, because it starts from where the
+client is. The API server's own copy went wrong too, from the first `list` after the delete until the restart.
+
+One difference: in our runs the later message was the update of `keep`, another object on the same watch. In the model each watch follows
+one object, so that case is not in it. The restart healed the copy, because a new API server reads everything again. The model has no
+restart, no time and no self-check, so it says nothing about those.
 
 **Against the first measurement** (`drop-delete.txt` below): the same three things. `list` showed the object until the restart, `get` did
-not, and the self-check failed three times. We found no difference.
+not, and the self-check failed three times. Two things differ. The first failed check came about 7 minutes after the delete then, and 4 to
+7 minutes now: the check [waits 5 to 7.5 minutes, chosen at random](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/consistency/checker.go).
+And `keep` was not updated after the delete then.
 
 **When the self-check failed**, counted from the confirmed delete, from `b/apiserver-1.log`:
 
