@@ -60,6 +60,7 @@ done
 rm -rf "$RUN"
 mkdir -p "$RUN"
 echo "$MINUS_PORT $API_PORT" >"$RUN/ports.txt" # apiserver.sh refuses to act under other ports
+echo "$ETCD_PORT $ETCD_PEER_PORT" >"$RUN/etcd-ports.txt" # and etcd.sh under these
 
 # start COMMAND...: run it in the background, at the head of its own process group, so that cleanup can
 # stop it together with everything it started. Ctrl-C then reaches only this script, which does the rest.
@@ -85,37 +86,48 @@ stop_group() {
   { wait "$1" && ended=0 || ended=$?; } 2>/dev/null
   return "$status"
 }
-names=(etcd minus)
-pids=() # in the order started: etcd, minus, then the start of the API server and the command
+pids=()         # what "start" started, in order
+minus=""        # the one of them that is minus
+etcd_started="" # set once etcd has been up
 cleanup() {
-  local status=$? i
+  local status=$? i server
   trap '' HUP INT TERM
-  : >"$RUN/stopping" # from here on apiserver.sh starts nothing
-  # Newest first. The command goes before the API server because it may be restarting it, and then
+  : >"$RUN/stopping" # from here on apiserver.sh and etcd.sh start nothing
+  # Newest first. The command goes before the servers because it may be restarting one, and then
   # whichever server runs after that is the one to stop.
-  for ((i = ${#pids[@]} - 1; i >= 2; i--)); do stop_group "${pids[i]}" || status=1; done
-  # A restart run by hand may still hold the API server's lock. It sees "stopping" and gives up.
-  for _ in $(seq 1000); do kill -0 "$(readlink "$RUN/apiserver.lock")" 2>/dev/null || break; sleep 0.1; done
-  rm -f "$RUN/apiserver.lock" # nobody alive holds it, or it has had 100s and more
+  for ((i = ${#pids[@]} - 1; i >= 0; i--)); do
+    [ "${pids[i]}" = "$minus" ] || stop_group "${pids[i]}" || status=1
+  done
+  # A call run by hand may still hold a server's lock. It sees "stopping" and starts nothing.
+  for server in apiserver etcd; do
+    for _ in $(seq 1000); do kill -0 "$(readlink "$RUN/$server.lock")" 2>/dev/null || break; sleep 0.1; done
+    rm -f "${RUN:?}/${server:?}.lock" # nobody alive holds it, or it has had 100s and more
+  done
   # A wanted stop removes the pid file, so a number left there without its process is a server that died.
   if [ -f "$RUN/apiserver.pid" ] && ! kill -0 "$(cat "$RUN/apiserver.pid")" 2>/dev/null; then
     echo "kube-apiserver ended before the run did" >&2
     [ "$status" -ne 0 ] || status=1
   fi
   "$ROOT/lab/apiserver.sh" stop || status=1
-  # etcd and minus must have lasted until now, and minus, which exits 0 on SIGTERM, must end well:
+  # minus and etcd must have lasted until now, and minus, which exits 0 on SIGTERM, must end well:
   # without them, or without the end line of its log, the run proves nothing.
-  for ((i = ${#pids[@]} < 2 ? ${#pids[@]} - 1 : 1; i >= 0; i--)); do
-    if ! kill -0 "${pids[i]}" 2>/dev/null; then
-      echo "${names[i]} ended before the run did" >&2
+  if [ -n "$minus" ]; then
+    if ! kill -0 "$minus" 2>/dev/null; then
+      echo "minus ended before the run did" >&2
       [ "$status" -ne 0 ] || status=1
     fi
-    stop_group "${pids[i]}" || status=1
-    if [ "${names[i]}" = minus ] && [ "$ended" -ne 0 ]; then
+    stop_group "$minus" || status=1
+    if [ "$ended" -ne 0 ]; then
       echo "minus ended with status $ended" >&2
       [ "$status" -ne 0 ] || status=1
     fi
-  done
+  fi
+  # No pid file: etcd.sh stopped it, or a later start failed. A dead etcd is for "stop" to say.
+  if [ -n "$etcd_started" ] && [ ! -f "$RUN/etcd.pid" ]; then
+    echo "etcd was stopped and not started again before the run ended" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
+  "$ROOT/lab/etcd.sh" stop || [ "$status" -ne 0 ] || status=1
   rm "$lock"
   [ "$status" -eq 0 ] || echo "failed: logs are in .lab/$RUN_NAME" >&2
   exit "$status"
@@ -124,12 +136,8 @@ trap cleanup EXIT
 
 (cd "$ROOT" && go build -o "$RUN/minus" ./cmd/minus)
 
-# Ready means that our own server says in its own log that it listens. An answer on the port alone
-# may come from another run's server, started at the same moment, while ours fails to bind.
-# The limit on curl: an etcd that waits for its data folder, because another one has it open, takes a
-# request and never answers. A run on GitHub hung like that and was cancelled after 17 minutes:
-# https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51473102197
-etcd_up() { grep -q '"ready to serve client requests"' etcd.log && curl -fsS --max-time 5 "http://127.0.0.1:$ETCD_PORT/health"; }
+# Ready means that our own server says in its own log that it listens (etcd.sh does the same). An
+# answer on the port alone may come from another run's server, started while ours fails to bind.
 # The whole line: when minus cannot bind, its error says "listening on ..." too.
 minus_up() { grep -qE 'listening on [0-9.]+:[0-9]+$' minus.log; }
 
@@ -148,17 +156,17 @@ wait_for() {
   exit 1
 }
 
-# The servers run inside the run folder and are named from there, because etcd logs its command line:
-# full paths would put a home folder into logs that we may publish.
+# In the background, like the other starts, so that a signal reaches the traps at once.
+start "$ROOT/lab/etcd.sh" start
+wait $!
+etcd_started=1
+
+# minus runs inside the run folder and is named from there, so that no full path, and with it no home
+# folder, gets into logs that we may publish.
 here=$PWD
 cd "$RUN"
-start "../${BIN##*/}/etcd" --data-dir=etcd-data \
-  --listen-client-urls="http://127.0.0.1:$ETCD_PORT" --advertise-client-urls="http://127.0.0.1:$ETCD_PORT" \
-  --listen-peer-urls="http://127.0.0.1:$ETCD_PEER_PORT" --initial-advertise-peer-urls="http://127.0.0.1:$ETCD_PEER_PORT" \
-  --initial-cluster="default=http://127.0.0.1:$ETCD_PEER_PORT" >etcd.log 2>&1
-wait_for etcd etcd_up
-
 start ./minus "${minus_args[@]}" >minus.log 2>&1
+minus=${pids[${#pids[@]} - 1]}
 wait_for minus minus_up
 cd "$here"
 
