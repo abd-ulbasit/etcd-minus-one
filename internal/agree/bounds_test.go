@@ -22,13 +22,6 @@ func observed(lines ...record.ObservationLine) record.Observation {
 	return record.Observation{Lines: lines}
 }
 
-func TestTheDeleteMayBeTheFirstWrite(t *testing.T) {
-	t.Parallel()
-	if _, ok := ghostDelete(observed(write(record.OpDelete, "ghost", "", 39, 40))); !ok {
-		t.Error("not found")
-	}
-}
-
 // The delete is asked for at second 39.
 func TestAnswersAskedWithTheDeleteAreNotBeforeIt(t *testing.T) {
 	t.Parallel()
@@ -110,8 +103,8 @@ func TestWantThatIsNull(t *testing.T) {
 func TestUnknownRowAsksNothingOfTheFlag(t *testing.T) {
 	t.Parallel()
 	f := good(fired.Break, "id1")
-	f.want = `{"row":2,"variant":"break","run":"id1"}`
-	run := refused(t, f.write(t), "unknown row 2")
+	f.want = `{"row":10,"variant":"break","run":"id1"}`
+	run := refused(t, f.write(t), "unknown row 10")
 	if reasons := strings.Join(run.Refusals, " "); strings.Contains(reasons, "the flag") {
 		t.Errorf("got %q", reasons)
 	}
@@ -153,7 +146,7 @@ func TestEdgesOfTheLength(t *testing.T) {
 		"a clean-up as the restart began":        {at(940), at(1240)},
 	} {
 		f := &files{Folder: &runfolder.Folder{Observation: observation(fired.Clean, "id1", 1240)},
-			flagB: &fired.Report{Compactions: cleanups}}
+			change: write(record.OpDelete, "ghost", "", 39, 40), flagB: &fired.Report{Compactions: cleanups}}
 		var a Agreement
 		a.checkLength(Run{files: f})
 		if len(a.Refusals) > 0 {

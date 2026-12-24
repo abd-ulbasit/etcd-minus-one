@@ -360,10 +360,12 @@ func TestTheMetricsCanBeJudged(t *testing.T) {
 		return "I" + at.UTC().Format("0102 15:04:05.000000") + "       1 a.go:1] up\n"
 	}
 	log := line(time.Now().Add(-time.Hour)) + line(time.Now().Add(time.Hour))
-	if _, err := noticed.Signals(o, m, strings.NewReader(log)); err != nil {
+	restart := restartOf(t, o)
+	deleted := slices.IndexFunc(o.Writes(), func(w record.Write) bool { return w.Op == record.OpDelete })
+	window := noticed.Window{Change: record.OpDelete, From: o.Writes()[deleted].Start, To: restart.Start}
+	if _, err := noticed.Signals(o.Run.ID, window, m, strings.NewReader(log)); err != nil {
 		t.Error(err)
 	}
-	restart := restartOf(t, o)
 	after := 0
 	for _, line := range m.Lines {
 		if line.T > restart.Start && line.T < restart.Ready {

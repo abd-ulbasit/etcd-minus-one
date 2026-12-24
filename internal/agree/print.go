@@ -22,15 +22,15 @@ func (r Run) String() string {
 	fmt.Fprintf(&b, "row %d, %s\nrun %s, commit %s\n", f.row.Number, f.Variant, f.ID, strings.Join(commits, " and "))
 	if r.judged {
 		fmt.Fprintf(&b, "etcd's checker says %s\n", r.etcd)
-		for i, answer := range []questions.Result{r.answers.Confirmed, r.answers.Agreement, r.answers.InOrder} {
+		for i, answer := range asked(r.answers) {
 			fmt.Fprintf(&b, "question %d: %s", i+1, answer.Verdict)
 			if answer.Reason != "" {
 				fmt.Fprintf(&b, ": %s", answer.Reason)
 			}
 			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "%s\ntimeline, from the confirmed delete:\n%s\n",
-			healing(r.answers, r.healedAfter), strings.Join(r.timeline, "\n"))
+		fmt.Fprintf(&b, "%s\ntimeline, from the confirmed %s:\n%s\n",
+			healing(r.answers, r.healedAfter, f.change.Op), f.change.Op, strings.Join(r.timeline, "\n"))
 	} else {
 		b.WriteString("not judged\n")
 	}
@@ -43,16 +43,16 @@ func (r Run) String() string {
 	return b.String()
 }
 
-func healing(answers questions.Report, after time.Duration) string {
+func healing(answers questions.Report, after time.Duration, change string) string {
 	switch h := answers.Healed; h.How {
 	case questions.Alone, questions.ByRestart:
-		return fmt.Sprintf("healed %s: all rounds are right from round %d on, %s after the confirmed delete",
-			h.How, h.Round, after)
+		return fmt.Sprintf("healed %s: all rounds are right from round %d on, %s after the confirmed %s",
+			h.How, h.Round, after, change)
 	case questions.Never:
 		return "not healed: the last round is still wrong"
 	}
 	// Healed is also empty when some of it could not be judged.
-	for _, a := range []questions.Result{answers.Confirmed, answers.Agreement, answers.InOrder} {
+	for _, a := range asked(answers) {
 		if a.Verdict == questions.CannotJudge {
 			return "healing: cannot say"
 		}

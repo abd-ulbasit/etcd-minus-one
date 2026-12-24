@@ -20,12 +20,11 @@ type moment struct {
 	what string
 }
 
-// timeline tells what happened, each line with the time since the confirmed delete. Every time
+// timeline tells what happened, each line with the time since the confirmed change. Every time
 // is from the files. The times of minus and of the client are from clocks of one machine.
 func timeline(f *files, report fired.Report, healed questions.Healed) []string {
-	deleted, _ := ghostDelete(f.Observation)
 	moments := []moment{
-		{deleted.End, "delete confirmed"},
+		{f.change.End, f.change.Op + " confirmed"},
 		{report.FirstSeen, "first seen by minus"},
 	}
 	moments = append(moments, hiddenOrDelivered(f.LogB, report)...)
@@ -38,13 +37,13 @@ func timeline(f *files, report fired.Report, healed questions.Healed) []string {
 	slices.SortStableFunc(moments, func(a, b moment) int { return cmp.Compare(a.t, b.t) })
 	var lines []string
 	for _, m := range moments {
-		lines = append(lines, fmt.Sprintf("%12s  %s", sinceDelete(deleted, m.t), m.what))
+		lines = append(lines, fmt.Sprintf("%12s  %s", sinceChange(f.change, m.t), m.what))
 	}
 	return lines
 }
 
-func sinceDelete(deleted record.Write, t int64) time.Duration {
-	return (time.Duration(t-deleted.End) * time.Microsecond).Round(time.Millisecond)
+func sinceChange(change record.Write, t int64) time.Duration {
+	return (time.Duration(t-change.End) * time.Microsecond).Round(time.Millisecond)
 }
 
 // roundStart is when the first answer of a round was asked for, or 0 when there is no such round.

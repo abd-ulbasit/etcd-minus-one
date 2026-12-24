@@ -20,12 +20,14 @@ import (
 	"slices"
 )
 
-// Note says in a report what was looked at.
-const Note = "Signals are counters that grew and warning or error lines of the API server's log, " +
-	"between the delete and the restart. Only counters named _total or _count are looked at. " +
-	"Gauges are not looked at, because they go up and down in healthy runs. What grew after the " +
-	"last reading of the metrics before the restart is lost. Alerts that read a metric only " +
-	"through a recording rule are not listed."
+// Note says in a report what was looked at. change is what the row's change does.
+func Note(change string) string {
+	return "Signals are counters that grew and warning or error lines of the API server's log, " +
+		"between the " + change + " and the restart. Only counters named _total or _count are looked at. " +
+		"Gauges are not looked at, because they go up and down in healthy runs. What grew after the " +
+		"last reading of the metrics before the restart is lost. Alerts that read a metric only " +
+		"through a recording rule are not listed."
+}
 
 // The kinds of a signal.
 const (
@@ -43,21 +45,22 @@ type Signal struct {
 // Set is the signals one run raised.
 type Set map[Signal]bool
 
-// The design compares so many runs. With fewer, "in every break and in no other run" says less.
+// The design compares three runs of each variant. With fewer, "in every break and in no other run"
+// says less.
 const (
-	breakRuns = 3
-	otherRuns = 6
+	runsPerVariant = 3
+	otherRuns      = 2 * runsPerVariant // the twins and the clean runs
 )
 
-// Row is a signal that was more frequent in breaks than in other runs.
+// Row is a signal that was more frequent in the breaks than in the twins and than in the clean runs.
 type Row struct {
 	Signal
-	Breaks int // of the 3 breaks, how many raised it
-	Others int // of the 6 twin and clean runs, how many raised it
+	Breaks       int // of the 3 breaks, how many raised it
+	Twins, Clean int // the same of the 3 twins and of the 3 clean runs
 }
 
 // Noticed says that every break raised the signal and no other run did.
-func (r Row) Noticed() bool { return r.Breaks == breakRuns && r.Others == 0 }
+func (r Row) Noticed() bool { return r.Breaks == runsPerVariant && r.Twins+r.Clean == 0 }
 
 func (r Row) String() string {
 	name := r.Name
@@ -68,21 +71,23 @@ func (r Row) String() string {
 	if r.Noticed() {
 		text += "noticed: "
 	}
-	return text + fmt.Sprintf("%d of %d breaks, %d of %d other runs", r.Breaks, breakRuns, r.Others, otherRuns)
+	return text + fmt.Sprintf("%d of %d breaks, %d of %d other runs",
+		r.Breaks, runsPerVariant, r.Twins+r.Clean, otherRuns)
 }
 
-// Compare lists the signals that a larger share of the breaks raised than of the other runs.
-func Compare(breaks, others []Set) ([]Row, error) {
-	if len(breaks) != breakRuns || len(others) != otherRuns {
-		return nil, fmt.Errorf("comparing runs: got %d breaks and %d other runs, want %d and %d",
-			len(breaks), len(others), breakRuns, otherRuns)
+// Compare lists the signals that more of the breaks raised than of the twins, and more than of the
+// clean runs. Twins and clean runs are not one group: in row 7 a clean run has no outage, so what the
+// outage raises in every twin would look like a signal of the break.
+func Compare(breaks, twins, clean []Set) ([]Row, error) {
+	if len(breaks) != runsPerVariant || len(twins) != runsPerVariant || len(clean) != runsPerVariant {
+		return nil, fmt.Errorf("comparing runs: got %d breaks, %d twins and %d clean runs, want %d of each",
+			len(breaks), len(twins), len(clean), runsPerVariant)
 	}
-	inBreaks, inOthers := count(breaks), count(others)
+	inBreaks, inTwins, inClean := count(breaks), count(twins), count(clean)
 	var rows []Row
 	for signal, n := range inBreaks {
-		// The shares n/3 and inOthers/6, compared without dividing.
-		if n*otherRuns > inOthers[signal]*breakRuns {
-			rows = append(rows, Row{Signal: signal, Breaks: n, Others: inOthers[signal]})
+		if n > inTwins[signal] && n > inClean[signal] {
+			rows = append(rows, Row{Signal: signal, Breaks: n, Twins: inTwins[signal], Clean: inClean[signal]})
 		}
 	}
 	slices.SortFunc(rows, func(a, b Row) int {
