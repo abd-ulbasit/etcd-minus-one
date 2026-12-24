@@ -14,6 +14,18 @@ func fuzz(f *testing.F, file File) {
 			f.Add([]byte(edited(f, file, c.line, c.old, c.new)))
 		}
 	}
+	// Format 2: the good file, and each way it or a file of format 1 is broken.
+	f.Add([]byte(join(goodLines2(file))))
+	for _, e := range brokenIn2 {
+		if e.file == file {
+			f.Add([]byte(editedIn(f, goodLines2(file), e.line, e.old, e.new)))
+		}
+	}
+	for _, e := range newInFormat1 {
+		if e.file == file {
+			f.Add([]byte(editedIn(f, goodLines(file), e.line, e.old, e.new)))
+		}
+	}
 	firstLine, body := everyKind[file]()
 	f.Add(write(f, file, firstLine, body))
 	f.Fuzz(func(t *testing.T, data []byte) {

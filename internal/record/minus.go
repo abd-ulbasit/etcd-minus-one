@@ -3,8 +3,6 @@ package record
 import (
 	"encoding/json"
 	"fmt"
-
-	"google.golang.org/grpc/codes"
 )
 
 // The values of the fields of minus.jsonl.
@@ -15,6 +13,11 @@ const (
 	DidNothing = ""
 	DidHid     = "hid"
 	DidHeld    = "held"
+	// The four below are in format 2 only.
+	DidSwapped  = "swapped"
+	DidDoubled  = "doubled"
+	DidOvertook = "overtook"
+	DidAltered  = "altered"
 
 	EventPut    = "PUT"
 	EventDelete = "DELETE"
@@ -48,6 +51,8 @@ type Open struct {
 	Stream int    `json:"stream"`
 	Method string `json:"method"`
 	T      int64  `json:"t"`
+	// For is the stream this call of minus's own belongs to, 0 for a call of the client. Format 2 only.
+	For int `json:"for,omitempty"`
 }
 
 // Message is one message as minus got it and as it sent it on.
@@ -60,6 +65,9 @@ type Message struct {
 	HashIn  string `json:"hash_in"`
 	HashOut string `json:"hash_out"` // "" when the message was not sent on
 	Did     string `json:"did"`
+	// CallIn and CallOut are the call as it came in and as it was sent on. Format 2 only, see checkCalls.
+	CallIn  *Call `json:"call_in,omitempty"`
+	CallOut *Call `json:"call_out,omitempty"`
 	// WatchResponse is nil for every other message, so check it before reading its fields.
 	*WatchResponse
 }
@@ -77,6 +85,9 @@ type Event struct {
 	Type     string `json:"type"`
 	Key      string `json:"key"`
 	Revision int64  `json:"revision"`
+	// Created is the revision at which the key was created, 0 for a delete. It is a create when
+	// Created equals Revision. Format 2 only.
+	Created Number `json:"created,omitzero"`
 }
 
 // Events is written as [] when there are none: null would read as "not recorded".
@@ -89,32 +100,26 @@ func (e Events) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]Event(e))
 }
 
-// Close says how a stream ended.
-type Close struct {
-	Stream int    `json:"stream"`
-	Status string `json:"status"` // the name of a gRPC code, such as "OK"
-	T      int64  `json:"t"`
-}
-
 func (Open) kind() string    { return "open" }
 func (Message) kind() string { return "message" }
-func (Close) kind() string   { return "close" }
 
 func (Open) inLog()    {}
 func (Message) inLog() {}
-func (Close) inLog()   {}
 
 func (o *Open) UnmarshalJSON(data []byte) error {
 	type plain Open
-	_, err := strict(data, (*plain)(o), []string{"stream", "method", "t"})
-	return err
+	found, err := strict(data, (*plain)(o), []string{"stream", "method", "t"}, "for")
+	if err != nil {
+		return err
+	}
+	return refuseEmpty(found, "for")
 }
 
 func (m *Message) UnmarshalJSON(data []byte) error {
 	type plain Message
 	watch := []string{"watch", "revision", "events_in", "events_out"}
 	required := []string{"stream", "dir", "pos", "t_in", "t_out", "hash_in", "hash_out", "did"}
-	found, err := strict(data, (*plain)(m), required, watch...)
+	found, err := strict(data, (*plain)(m), required, append([]string{"call_in", "call_out"}, watch...)...)
 	if err != nil {
 		return err
 	}
@@ -123,21 +128,20 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 
 func (e *Event) UnmarshalJSON(data []byte) error {
 	type plain Event
-	_, err := strict(data, (*plain)(e), []string{"type", "key", "revision"})
+	_, err := strict(data, (*plain)(e), []string{"type", "key", "revision"}, "created")
 	return err
 }
 
-func (c *Close) UnmarshalJSON(data []byte) error {
-	type plain Close
-	_, err := strict(data, (*plain)(c), []string{"stream", "status", "t"})
-	return err
-}
-
-func (o Open) check() error {
+func (o Open) check(v2 bool) error {
+	if o.For != 0 {
+		if err := first(inFormat2(v2, "for", true), atLeast1("for", int64(o.For))); err != nil {
+			return err
+		}
+	}
 	return first(atLeast1("stream", int64(o.Stream)), notEmpty("method", o.Method), timeSet("t", o.T))
 }
 
-func (m Message) check() error {
+func (m Message) check(v2 bool) error {
 	if (m.TOut == 0) != (m.HashOut == "") || m.TOut < 0 {
 		return fmt.Errorf("t_out %d and hash_out %q: a message has both, or was not sent and has neither", m.TOut, m.HashOut)
 	}
@@ -145,9 +149,12 @@ func (m Message) check() error {
 		if m.Dir != DirResponse {
 			return fmt.Errorf("only a response has watch fields: dir %q", m.Dir)
 		}
-		if err := m.WatchResponse.check(); err != nil {
+		if err := m.WatchResponse.check(v2); err != nil {
 			return err
 		}
+	}
+	if !v2 && (m.CallIn != nil || m.CallOut != nil) {
+		return inFormat2(v2, "call_in and call_out", true)
 	}
 	return first(
 		atLeast1("stream", int64(m.Stream)),
@@ -156,18 +163,18 @@ func (m Message) check() error {
 		timeSet("t_in", m.TIn),
 		notEmpty("hash_in", m.HashIn),
 		utf8Text("hash_out", m.HashOut),
-		oneOf("did", m.Did, DidNothing, DidHid, DidHeld))
+		oneOfIn(v2, "did", m.Did, []string{DidNothing, DidHid, DidHeld},
+			DidSwapped, DidDoubled, DidOvertook, DidAltered))
 }
 
 // A header revision of 0 is real: etcd 3.7.5 sends it when it cancels a watch from a compacted revision.
-func (w WatchResponse) check() error {
+func (w WatchResponse) check(v2 bool) error {
 	if w.Revision < 0 {
 		return fmt.Errorf("revision %d is below 0", w.Revision)
 	}
 	for _, events := range []Events{w.EventsIn, w.EventsOut} {
 		for _, e := range events {
-			if err := first(oneOf("event type", e.Type, EventPut, EventDelete),
-				notEmpty("key", e.Key), atLeast1("event revision", e.Revision)); err != nil {
+			if err := e.check(v2); err != nil {
 				return err
 			}
 		}
@@ -175,15 +182,18 @@ func (w WatchResponse) check() error {
 	return nil
 }
 
-func (c Close) check() error {
-	return first(atLeast1("stream", int64(c.Stream)), grpcCode(c.Status), timeSet("t", c.T))
-}
-
-func grpcCode(name string) error {
-	for code := codes.OK; code <= codes.Unauthenticated; code++ {
-		if code.String() == name {
-			return nil
-		}
+func (e Event) check(v2 bool) error {
+	if err := first(oneOf("event type", e.Type, EventPut, EventDelete), notEmpty("key", e.Key),
+		atLeast1("event revision", e.Revision), inFormat2(v2, "created", e.Created.Set)); err != nil {
+		return err
 	}
-	return fmt.Errorf("status %q is not the name of a gRPC code", name)
+	switch created := e.Created.N; {
+	case !v2:
+		return nil
+	case e.Type == EventDelete && created != 0:
+		return fmt.Errorf("created %d on a delete: it must be 0", created)
+	case e.Type == EventPut && (created < 1 || created > e.Revision):
+		return fmt.Errorf("created %d on a put at revision %d", created, e.Revision)
+	}
+	return nil
 }

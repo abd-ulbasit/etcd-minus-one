@@ -229,7 +229,7 @@ func TestExpectWantsExactlyThat(t *testing.T) {
 		{Result{Passed, Passed, NotRun, Passed, "not run"}, "pass", false},
 		{Result{Passed, Passed, NotRun, Passed, "pass"}, "pass", false},
 		{Result{}, "", false},
-		{watchFailed("Ordered"), "Ordered", false},
+		{watchFailed("Atomic"), "Atomic", false},
 	} {
 		if err := Expect(c.got, c.want); (err == nil) != c.ok {
 			t.Errorf("Expect(%+v, %q): got %v, want ok=%v", c.got, c.want, err, c.ok)
@@ -238,6 +238,10 @@ func TestExpectWantsExactlyThat(t *testing.T) {
 }
 
 func TestStringSaysWhatDidNotRun(t *testing.T) {
+	stopped := Result{Passed, Failed, NotRun, NotRun, "linearization"}.String()
+	if want := "checks not run after linearization: watch, serializable"; !strings.Contains(stopped, want) {
+		t.Errorf("want %q in:\n%s", want, stopped)
+	}
 	got := watchFailed("Reliable").String()
 	for _, want := range []string{"name: Reliable", "watch: failed", "watch checks not run after Reliable: PrevKV"} {
 		if !strings.Contains(got, want) {
