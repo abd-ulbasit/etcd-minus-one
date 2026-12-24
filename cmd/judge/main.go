@@ -128,7 +128,7 @@ func main() {
 	endpoint := flag.String("endpoint", "127.0.0.1:21791", "address of etcd, or of minus in front of it")
 	dataDir := flag.String("data-dir", "", "etcd's data folder, which must start empty")
 	var o options
-	flag.StringVar(&o.expect, "expect", "pass", "the verdict to exit 0 on: pass or Reliable")
+	flag.StringVar(&o.expect, "expect", "pass", "the verdict to exit 0 on: pass, Ordered, Unique, Bookmarkable, Reliable or linearization")
 	flag.StringVar(&o.save, "save", "", "new or empty folder to save what was judged")
 	flag.StringVar(&o.load, "load", "", "judge a saved folder again instead of running traffic")
 	flag.StringVar(&o.runID, "run", "", "ID of this run, written into the saved result")

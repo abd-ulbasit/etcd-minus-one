@@ -23,7 +23,7 @@ func TestRunRefusesBadFlagsBeforeItDoesAnything(t *testing.T) {
 		options options
 		want    string
 	}{
-		{options{expect: "Ordered"}, "cannot expect"},
+		{options{expect: "Atomic"}, "cannot expect"},
 		{options{expect: "pass", save: "out"}, "-run"},
 		{options{expect: "pass", load: "in", save: "out", runID: "1"}, "-load"},
 		{options{expect: "pass", load: "no-such-folder"}, "no-such-folder"},

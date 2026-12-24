@@ -34,7 +34,10 @@ type Result struct {
 	Name                                            string
 }
 
-const passName = "pass"
+const (
+	passName          = "pass"
+	linearizationName = "linearization" // also the name of the part of etcd's verdict
+)
 
 var passed = Result{Passed, Passed, Passed, Passed, passName}
 
@@ -57,6 +60,11 @@ func Judge(reports []report.ClientReport, stored []model.EtcdRequest) (result Re
 	// The same for the serializable check: without a read at an older revision it loops over nothing.
 	if checked.Serializable.Status == validate.Success && !readOlder(reports) {
 		checked.Serializable.Status = validate.Unknown
+	}
+	// etcd stops after a failed linearization. With a log that was never read, the verdict would then look
+	// just like a break. Any other verdict shows the empty log as checks that did not run.
+	if len(stored) == 0 && checked.Linearization.Status == validate.Failure {
+		return Result{}, fmt.Errorf("judging linearization: etcd's log has no requests")
 	}
 	return read(checked)
 }
@@ -181,23 +189,34 @@ func watchName(message string) (string, error) {
 	return "", fmt.Errorf("reading etcd's watch verdict: unknown message %q", message)
 }
 
-// CheckExpectation refuses anything but the two verdicts a run of this project can ask for.
-func CheckExpectation(want string) error {
-	if want != passName && want != "Reliable" {
-		return fmt.Errorf(`cannot expect %q: want "pass" or "Reliable"`, want)
+// wantedResult is the whole verdict that a row of the table asks for, by its name. The list is written
+// out here and not read from internal/rows: a test checks that both know the same names.
+func wantedResult(want string) (Result, error) {
+	switch want {
+	case passName:
+		return passed, nil
+	case "Ordered", "Unique", "Bookmarkable", "Reliable":
+		return Result{Passed, Passed, Failed, Passed, want}, nil
+	case linearizationName:
+		// etcd runs no further check after this one failed, so "not run" is wanted here and nowhere else.
+		return Result{Passed, Failed, NotRun, NotRun, want}, nil
 	}
-	return nil
+	return Result{}, fmt.Errorf(`cannot expect %q: want "pass", "Ordered", "Unique", "Bookmarkable", `+
+		`"Reliable" or %q`, want, linearizationName)
 }
 
-// Expect returns nil only if the verdict is exactly the wanted one. For "Reliable" that means the watch
-// check failed with that name and every other part passed. The exit code of cmd/judge comes from here.
+// CheckExpectation refuses any verdict that no row of this project can ask for.
+func CheckExpectation(want string) error {
+	_, err := wantedResult(want)
+	return err
+}
+
+// Expect returns nil only if the verdict is exactly the wanted one, in all four checks and in the name.
+// The exit code of cmd/judge comes from here.
 func Expect(got Result, want string) error {
-	if err := CheckExpectation(want); err != nil {
+	exact, err := wantedResult(want)
+	if err != nil {
 		return err
-	}
-	exact := passed
-	if want != passName {
-		exact.Watch, exact.Name = Failed, want
 	}
 	if got != exact {
 		return fmt.Errorf("expected %q, but etcd's checker gave:\n%s", want, got)
@@ -209,6 +228,9 @@ func Expect(got Result, want string) error {
 func (r Result) String() string {
 	text := fmt.Sprintf("name: %s\n  assumptions: %s\n  linearization: %s\n  watch: %s\n  serializable: %s",
 		r.Name, r.Assumptions, r.Linearization, r.Watch, r.Serializable)
+	if r.Linearization == Failed {
+		return text + "\n  checks not run after linearization: watch, serializable"
+	}
 	if r.Watch != Failed {
 		return text
 	}
