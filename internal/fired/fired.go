@@ -12,6 +12,10 @@
 // The change held in rows 2 and 4 may be marked "held", and in row 4 it must be, while each
 // message that passed it is marked "overtook". In row 4 no watch is sent the change before the
 // delay of the row has gone by since minus first saw it.
+//
+// Rows 5, 6 and 9 mark one message of one call. An altered request is marked "altered": in the
+// break of rows 5 and 9. A held message is marked "held": the request in the twin of row 5,
+// the answer in the twins of rows 6 and 9.
 package fired
 
 import (
@@ -54,6 +58,9 @@ type Want struct {
 }
 
 // Report is what an accepted log says. Times are those of the log, microseconds since 1970.
+// For rows 5, 6 and 9, Revision and FirstSeen are those of one write of the key, and Got is
+// empty: in row 5 the update that was confirmed during the hold, or in a clean run the first
+// after the create; in row 6 the create; in row 9 the update the read was to show.
 type Report struct {
 	Revision    int64 // of the target: hidden, held, or in a clean run just seen
 	FirstSeen   int64 // when minus first got it
@@ -103,7 +110,7 @@ func check(log record.Log, flag string, target sightings, want Want) (Report, er
 	if err := checkSetting(log.Run.Setting, flag, want); err != nil {
 		return Report{}, err
 	}
-	if err := checkNothingOfItsOwn(log); err != nil {
+	if err := checkNothingOfItsOwn(log, rules.own && want.Variant == Break); err != nil {
 		return Report{}, err
 	}
 	index, err := indexLog(log)
@@ -112,6 +119,9 @@ func check(log record.Log, flag string, target sightings, want Want) (Report, er
 	}
 	if err := index.checkMessages(rules, want.Variant, target); err != nil {
 		return Report{}, err
+	}
+	if rules.calls != nil {
+		return rules.calls(index, want.Variant, target.key, want.hold.Microseconds())
 	}
 	seen, err := index.find(target.typ, target.key)
 	if err != nil {

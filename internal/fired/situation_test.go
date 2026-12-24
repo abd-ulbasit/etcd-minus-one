@@ -62,7 +62,7 @@ func TestCheckRowRefuses(t *testing.T) {
 		format  int
 		rule    string
 	}{
-		"a row that is not checked yet": {5, Clean, record.Format2, "not checked yet"},
+		"a row that is not checked yet": {8, Clean, record.Format2, "not checked yet"},
 		"row 7":                         {7, Clean, record.Format2, "not checked yet"},
 		"an unknown variant":            {2, "row", record.Format2, "break, twin or clean"},
 		"format 1":                      {2, Clean, 0, "in format 2"},

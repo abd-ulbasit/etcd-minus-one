@@ -19,6 +19,12 @@ type flagRules struct {
 	// nil where the held change alone is the situation.
 	waits    func(s sightings, held, later record.Message, after []record.Message) bool
 	waitsFor string // the same in words
+
+	// calls judges a row about single calls, in all three variants. It is nil for a row about
+	// watches, and all above but mark is then unused.
+	calls func(x index, variant Variant, key string, late int64) (Report, error)
+	marks map[Variant]callMark // what a variant may mark on a message of a call
+	own   bool                 // the break may make a call of its own
 }
 
 func rulesOf(flag string) (flagRules, bool) {
@@ -30,6 +36,12 @@ func rulesOf(flag string) (flagRules, bool) {
 		record.FlagDoubleChange: {mark: record.DidDoubled, breaks: checkDouble},
 		record.FlagEarlyProgress: {mark: record.DidOvertook, passes: true, breaks: checkEarly, holds: true,
 			waits: progressBehind, waitsFor: "progress at or above its revision"},
+		record.FlagDropCondition: {calls: checkConditional, marks: map[Variant]callMark{
+			Break: {record.DirRequest, record.DidAltered}, Twin: {record.DirRequest, record.DidHeld}}},
+		record.FlagLoseWrite: {mark: record.DidHid, calls: checkLost, own: true, marks: map[Variant]callMark{
+			Twin: {record.DirResponse, record.DidHeld}}},
+		record.FlagStaleRead: {calls: checkStale, marks: map[Variant]callMark{
+			Break: {record.DirRequest, record.DidAltered}, Twin: {record.DirResponse, record.DidHeld}}},
 	}[flag]
 	return rules, known
 }
@@ -92,13 +104,14 @@ func checkHeldFromChange(x index, seen sightings) error {
 	return nil
 }
 
-// checkNothingOfItsOwn refuses what only the flags for single calls may do: a call that
-// minus makes itself, and an answer of etcd that it holds or replaces.
-func checkNothingOfItsOwn(log record.Log) error {
+// checkNothingOfItsOwn refuses what only some flags for single calls may do: a call that minus
+// makes itself, unless own says the run may have one, and an answer of etcd that it holds or
+// replaces on the close line.
+func checkNothingOfItsOwn(log record.Log, own bool) error {
 	for _, line := range log.Lines {
 		switch l := line.(type) {
 		case record.Open:
-			if l.For != 0 {
+			if l.For != 0 && !own {
 				return fmt.Errorf("rule: minus makes no call of its own for this flag: stream %d", l.Stream)
 			}
 		case record.Close:
