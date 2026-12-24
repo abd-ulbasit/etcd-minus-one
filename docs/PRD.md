@@ -1,6 +1,7 @@
 # etcd minus one: what we are building
 
 Status: accepted by the owner on 2026-12-23. Being built, one milestone at a time.
+Three points of milestone 3 were changed later, with the owner's yes: see [Decisions](#decisions).
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
 ## In one minute
@@ -155,6 +156,8 @@ gives each object. Shown as running means that the phase in the Pod is `Running`
 
 Question 6 takes the place of question 2, and question 3 is not asked. So no watch of ours is judged in a cluster, and there is no second
 client: other programs write the same objects, so our client cannot know every change a watch should have shown.
+Milestone 3 therefore does not show directly whether a watch missed a change, got one twice or got them in another order. It shows what
+the cluster made of it. The table and the README have to say so. On one API server, question 3 asks it directly.
 
 Healing is looked for in three steps, one after the other: 20 minutes, then a restart of the API server and 5 minutes, then a restart of
 the kubelet, the program that runs the Pods of a node, and 5 minutes. The API server and the kubelet each keep a copy of their own.
@@ -239,6 +242,12 @@ Taken by the owner on 2026-12-23.
 1. **We do not build our own store.**
 2. **The repository is public from the start,** so that runs on GitHub are free.
 3. **kine is the second store.** Its rules for AI help are strict: say so in the pull request, no AI co-author line in commits, keep reports short, and the owner answers reviewers personally, without AI. So nothing is sent there without the owner.
+
+Taken by the owner on 2026-12-25, for milestone 3. Each one asks for less than the plan of 2026-12-23, or forgives something.
+
+4. **One real node instead of several.** None of the four rows needs a second one, and each one more costs memory.
+5. **No watch of our own is judged in a cluster, and there is no second client.** Other programs write the same objects. So milestone 3 does not show missed watch events directly, and its results say so.
+6. **What the node runs counts from 3 minutes after a step, and a difference between it and the lists needs two rounds in a row.** Programs in a cluster retry at growing intervals, and the kubelet starts a container before it reports it.
 
 ## Evidence
 
