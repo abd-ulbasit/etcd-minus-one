@@ -1,6 +1,7 @@
 package fired
 
 import (
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,6 +46,9 @@ func TestRow1InFormat2(t *testing.T) {
 		}
 	}
 }
+
+// format2 is inFormat2 as an edit.
+func format2(l *record.Log) { *l = inFormat2(*l) }
 
 // inFormat2 gives a format 1 log what format 2 adds: the revision at which each key was
 // created, the call of each unary message and how etcd ended each stream.
@@ -106,6 +110,7 @@ func refusesRows(t *testing.T, cases []planted) {
 	for _, c := range cases {
 		l := goodRows[c.row][c.variant]()
 		c.edit(&l)
+		mustBeWritable(t, c.name, l)
 		report, err := CheckRow(l, row(c.row), c.variant)
 		if err == nil || !strings.Contains(err.Error(), c.rule) {
 			t.Errorf("%s: want refusal by %q, got %v", c.name, c.rule, err)
@@ -121,9 +126,26 @@ func accepts(t *testing.T, cases []planted) {
 	for _, c := range cases {
 		l := goodRows[c.row][c.variant]()
 		c.edit(&l)
+		mustBeWritable(t, c.name, l)
 		if _, err := CheckRow(l, row(c.row), c.variant); err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+}
+
+// ended is closedAt in format 2, which also says how etcd ended the stream.
+func ended(stream int, t float64) record.Close {
+	c := closedAt(stream, t)
+	c.Ending = &record.Ending{TIn: c.T, StatusIn: c.Status}
+	return c
+}
+
+// mustBeWritable says that minus could write the edited log: a refusal of another file proves
+// nothing about a run, and an accepted one must be a file that can be read.
+func mustBeWritable(t *testing.T, name string, l record.Log) {
+	t.Helper()
+	if err := writeTo(io.Discard, l); err != nil {
+		t.Errorf("%s: minus could not write this log: %v", name, err)
 	}
 }
 

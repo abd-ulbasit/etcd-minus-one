@@ -1,6 +1,7 @@
 package fired
 
 import (
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -20,16 +21,7 @@ func write(t testing.TB, l record.Log) []byte {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	w, err := record.NewWriter(file, record.MinusFile, l.Run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range l.Lines {
-		if err := w.Add(line); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := w.End(); err != nil {
+	if err := writeTo(file, l); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -37,6 +29,20 @@ func write(t testing.TB, l record.Log) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// writeTo fails where the writer of minus refuses a line of the log.
+func writeTo(out io.Writer, l record.Log) error {
+	w, err := record.NewWriter(out, record.MinusFile, l.Run)
+	if err != nil {
+		return err
+	}
+	for _, line := range l.Lines {
+		if err := w.Add(line); err != nil {
+			return err
+		}
+	}
+	return w.End()
 }
 
 func TestGoodLogsAreRealFiles(t *testing.T) {

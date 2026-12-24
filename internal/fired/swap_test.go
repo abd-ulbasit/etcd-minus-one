@@ -10,7 +10,7 @@ func TestSwapBreakRules(t *testing.T) {
 	swapped, both2 := record.DidSwapped, "got them swapped"
 	// inOrder is watch 2 as it would be with no flag at all.
 	inOrder := replace(2, 3, answer(2, 3, 5.3, 6, updated, between, deleted))
-	noBoth := both(drop(2, 3), add(closedAt(1, 6)), change(1, 3, unsent), change(1, 5, unsent))
+	noBoth := both(drop(2, 3), add(ended(1, 6)), change(1, 3, unsent), change(1, 5, unsent))
 	refusesRows(t, []planted{
 		{"one of two watches got the old order", 2, Break, inOrder, both2},
 		{"marked but left in order", 2, Break, both(arrives(1, 3, 5, 5.2), arrives(1, 4, 5.2, 5.21)), both2},
@@ -22,6 +22,12 @@ func TestSwapBreakRules(t *testing.T) {
 			replace(1, 4, marked(sentAt(answer(1, 4, 5.2, 6, notOurs), 5.21), swapped)),
 			replace(2, 3, answer(2, 3, 5.3, 6, updated))), "the next change of the key was seen"},
 		{"no watch was sent both", 2, Break, noBoth, "a watch was sent both changes"},
+		// One watch of the stream got only the update, the other only the delete.
+		{"two watches of a stream got one change each", 2, Break, both(drop(2, 3), drop(2, 2),
+			replace(1, 3, watchID(marked(sentAt(answer(1, 3, 5, 5, updated), 5.22), swapped), 1)),
+			replace(1, 4, answer(1, 4, 5.1, 5, updated)), change(1, 4, unsent),
+			replace(1, 5, marked(sentAt(answer(1, 5, 5.2, 6, deleted), 5.21), swapped)),
+			add(ended(1, 5.3))), "a watch was sent both changes"},
 		{"another message swapped", 2, Break, did(1, 5, swapped), "only the change and the next one"},
 		{"the change itself overtaken by an unmarked one", 2, Break, did(1, 4, ""), "order on a stream"},
 		{"passed what was ahead of the change", 2, Break,
@@ -49,7 +55,7 @@ func TestSwapBreakRules(t *testing.T) {
 		{"a later change of the key left early too", 2, Break,
 			both(nextWith(7, deleted, change2(record.EventPut, ghost, 7, 7)), drop(1, 5)), "nothing else moved"},
 		{"passed a message that was lost", 2, Break, both(arrives(1, 2, 4.5, 4.5), change(1, 2, unsent),
-			drop(1, 5), add(closedAt(1, 6.5))), "it was sent after pos"},
+			drop(1, 5), add(ended(1, 6.5))), "it was sent after pos"},
 	})
 }
 
@@ -59,7 +65,7 @@ func TestSwapBreakThatPasses(t *testing.T) {
 		// Watch 1 of the stream loses the change as the stream closes. Watch 2, on the same stream,
 		// got both changes swapped in one message, and that one is still read.
 		{"a swap behind a message that was lost", 2, Break, both(drop(2, 3), drop(2, 2), drop(1, 4),
-			drop(1, 5), change(1, 3, unsent), add(closedAt(1, 6), watchID(marked(sentAt(answer(1, 4, 5.3, 6,
+			drop(1, 5), change(1, 3, unsent), add(ended(1, 6), watchID(marked(sentAt(answer(1, 4, 5.3, 6,
 				updated, deleted), 5.31), record.DidSwapped, deleted, updated), 1))), ""},
 		// The next change moved ahead of the change and of what etcd sent between them.
 		{"something came between the two", 2, Break,
@@ -67,11 +73,11 @@ func TestSwapBreakThatPasses(t *testing.T) {
 		{"both left in the same microsecond", 2, Break,
 			both(arrives(1, 3, 5, 5.21), arrives(1, 4, 5.2, 5.21)), ""},
 		{"a message was never sent on the only stream", 2, Break, both(drop(2, 3),
-			change(1, 5, unsent), add(closedAt(1, 6.5))), ""},
+			change(1, 5, unsent), add(ended(1, 6.5))), ""},
 		{"what is behind is marked held", 2, Break, did(1, 5, record.DidHeld), ""},
 		{"the stream closed between the two", 2, Break, both(change(1, 3, unsent),
-			change(1, 5, unsent), add(closedAt(1, 6))), ""},
-		{"an unsent message kept its mark", 2, Break, both(add(closedAt(2, 6)), change(2, 3, unsent),
+			change(1, 5, unsent), add(ended(1, 6))), ""},
+		{"an unsent message kept its mark", 2, Break, both(add(ended(2, 6)), change(2, 3, unsent),
 			out(2, 3)), ""},
 	})
 }
@@ -90,7 +96,7 @@ func TestSwapTwinRules(t *testing.T) {
 			change2(record.EventPut, ghost, 8, 8)), 8)), replace(1, 4,
 			sentAt(answer(1, 4, 5.2, 9, change2(record.EventDelete, ghost, 9, 0)), 7.001))), waited},
 		{"the second change was never sent", 2, Twin,
-			both(change(1, 4, unsent), add(closedAt(1, 7.5))), waited},
+			both(change(1, 4, unsent), add(ended(1, 7.5))), waited},
 		{"held for 1.9 seconds", 2, Twin, both(arrives(1, 3, 5, 6.9), arrives(1, 4, 5.2, 6.9)), "the first watch"},
 		{"held for 3.1 seconds", 2, Twin, both(arrives(1, 3, 5, 8.1), arrives(1, 4, 5.2, 8.1)),
 			"sent less than 3s"},

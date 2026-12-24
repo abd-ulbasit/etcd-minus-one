@@ -28,7 +28,7 @@ func TestDoubleBreakRules(t *testing.T) {
 			"only the change is doubled"},
 		{"doubled, bytes unchanged", 3, Break,
 			change(1, 2, func(m *record.Message) { m.HashOut = m.HashIn }), "changes the bytes"},
-		{"no watch was sent it", 3, Break, both(add(closedAt(1, 3), closedAt(2, 3)),
+		{"no watch was sent it", 3, Break, both(add(ended(1, 3), ended(2, 3)),
 			change(1, 2, unsent), change(1, 3, unsent), change(2, 2, unsent)), "a watch was sent the change"},
 		{"held as well", 3, Break, did(1, 3, record.DidHeld), "nothing is held"},
 		{"a swap as well", 3, Break, did(1, 3, record.DidSwapped), "another row's flag"},
@@ -46,8 +46,10 @@ func TestDoubleBreakRules(t *testing.T) {
 
 func TestDoubleBreakThatPasses(t *testing.T) {
 	accepts(t, []planted{
+		{"two watches of one stream", 3, Break, both(drop(2, 2), replace(1, 3, watchID(
+			marked(answer(1, 3, 2.1, 4, created), record.DidDoubled, created, created), 1))), ""},
 		{"an unsent doubled message", 3, Break,
-			both(add(closedAt(2, 3)), change(2, 2, unsent), out(2, 2)), ""},
+			both(add(ended(2, 3)), change(2, 2, unsent), out(2, 2)), ""},
 	})
 }
 
