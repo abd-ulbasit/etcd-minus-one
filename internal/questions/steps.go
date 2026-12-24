@@ -54,14 +54,18 @@ func (r *run) findSteps() error {
 	return nil
 }
 
-// take finds the next write of ghost of this kind. The first one found is the row's change.
+// take wants the next write of ghost to be of this kind: one that is passed over would move the row's
+// change, which is the first one found here, to a later write.
 func (r *run) take(ghosts *[]record.Write, op string) (record.Write, error) {
 	i := slices.IndexFunc(*ghosts, func(w record.Write) bool { return w.Op == op })
 	if i < 0 {
 		return record.Write{}, fmt.Errorf("ghost was never %s", didTo[op])
 	}
-	w := (*ghosts)[i]
-	*ghosts = (*ghosts)[i+1:]
+	w := (*ghosts)[0]
+	if i > 0 {
+		return record.Write{}, fmt.Errorf("ghost was %s at %d, where the row has it %s", didTo[w.Op], w.Start, didTo[op])
+	}
+	*ghosts = (*ghosts)[1:]
 	if r.change.Op == "" {
 		r.change = w
 	}

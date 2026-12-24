@@ -229,6 +229,15 @@ func TestSteps(t *testing.T) {
 	})
 }
 
+// The row's change is the first change of ghost: another one before a step is not passed over. Row 2
+// updates ghost before the delete, which row 1 does not.
+func TestAnotherWriteBeforeTheStep(t *testing.T) {
+	report := JudgeRow(play(2), rows.All()[0])
+	if judged(report) != cannot || !strings.Contains(report.Confirmed.Reason, "updated at") {
+		t.Errorf("%+v", report)
+	}
+}
+
 // A step that nothing here looks for must not pass as done.
 func TestUnknownStep(t *testing.T) {
 	row := rows.Row{Number: 1, Steps: []rows.Step{rows.Delete, "dance"}}
