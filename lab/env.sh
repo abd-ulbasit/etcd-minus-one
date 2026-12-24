@@ -45,5 +45,10 @@ API_PORT=${API_PORT:-$api_base}
 export KUBECONFIG=$RUN/kubeconfig
 export KUBECACHEDIR=$RUN/kube-cache # kubectl would otherwise write under the home folder
 
+# take_lock FILE: make FILE, or fail if it is there. bash makes it in one step, so of two callers at the
+# same moment one gets it. "mkdir" does not promise that: the one of Ubuntu 26.04 (uutils 0.10.0) looks
+# first and creates second, and often told both callers of lab/test-lock.sh that it made the folder.
+take_lock() { (set -C; : >"$1") 2>/dev/null; }
+
 # port_in_use PORT: does something on localhost answer there?
 port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }

@@ -121,6 +121,9 @@ free() { # PORT_BASE: nothing may be left on its four ports
 free "$ports"
 free $((ports + 4))
 
+# shellcheck source=lab/test-lock.sh
+source "$ROOT/lab/test-lock.sh" # take_lock of lab/env.sh
+
 # said TEXT: what ran last failed for this reason, and not for some other one.
 said() { grep -qE -- "$1" "$T/out" || { cat "$T/out" >&2; fail "the output does not say: $1"; }; }
 
@@ -145,9 +148,9 @@ refused 2 "RUN_ID=a b"
 refused 2 MINUS_FLAGS=
 refused 2 MINUS_FLAGS=-listen=127.0.0.1:1
 refused 2 "MINUS_FLAGS=-skip-change='x'"
-mkdir -p "$LAB/test-refused.lock" # as taken by a run that has not yet written anything
+mkdir -p "$LAB" && : >"$LAB/test-refused.lock" # as taken by a run that has not yet written anything
 refused 1 RUN_NAME=test-refused "another run is using"
-rmdir "$LAB/test-refused.lock"
+rm "$LAB/test-refused.lock"
 
 # shellcheck source=lab/test-stop.sh
 source "$ROOT/lab/test-stop.sh" # lab/apiserver.sh stop
@@ -219,9 +222,8 @@ taken() { # PORT NAME: the server NAME, whose port is taken, must not count as r
 taken "$ports" etcd
 taken $((ports + 1)) minus
 
-# A request to etcd that gets no answer must not hold up the run. A run on GitHub hung and was
-# cancelled after 18 minutes, with the curl that asks etcd still running:
-# https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51473102197
+# A request to etcd that gets no answer must not hold up the run, as it once did for 17 minutes: see
+# etcd_up in run.sh.
 # For the first request etcd is frozen: the system takes the connection and nothing answers, so curl
 # must give up by itself (status 28). Without a short limit it is not even sent: it might never end.
 cat >"$T/bin/curl" <<'EOF'
@@ -263,10 +265,11 @@ said "etcd did not become ready"
 [ "$(wc -l <"$T/tries")" -le 10 ] || fail "run.sh counts tries, not seconds, while it waits for etcd"
 free "$ports"
 
-# together WANT NAME BASE NAME BASE: two runs started at once. WANT of them get as far as their
-# command: both when they share nothing, one when they share a folder or ports.
+# together REFUSAL NAME BASE NAME BASE: two runs started at once. Without a REFUSAL both get as far as
+# their command, because they share nothing. Otherwise one does, and the other says REFUSAL.
 together() {
-  local want=$1 a b passed=0
+  local refusal=$1 want=2 a b passed=0
+  [ -z "$refusal" ] || want=1
   shift
   rm -f "$T"/in.* "$T/release"
   RUN_NAME=$1 PORT_BASE=$2 RUN_ID=test-a "$ROOT/lab/run.sh" etcd "$self" hold >"$T/a" 2>&1 & a=$!
@@ -280,12 +283,13 @@ together() {
   wait "$b" && passed=$((passed + 1))
   cat "$T/a" "$T/b" >"$T/out"
   [ "$passed" -eq "$want" ] || { cat "$T/out" >&2; fail "$passed of the runs $1:$2 and $3:$4 passed, want $want"; }
-  [ "$want" -eq 2 ] || said "another run is using|is already in use|did not become ready"
+  # The reason counts: two runs in one folder also end with one that passes, and one that never gets ready.
+  [ -z "$refusal" ] || said "$refusal"
   free "$2"
   free "$4"
 }
-together 2 test-one "$ports" test-two $((ports + 4))
-together 1 test-one "$ports" test-one $((ports + 4))
-together 1 test-one "$ports" test-two "$ports"
+together "" test-one "$ports" test-two $((ports + 4))
+together "another run is using" test-one "$ports" test-one $((ports + 4))
+together "is already in use|did not become ready" test-one "$ports" test-two "$ports"
 rm -rf "$LAB"/test-{api,dies,exit,one,taken,two}
 echo "lab/test.sh: pass"
