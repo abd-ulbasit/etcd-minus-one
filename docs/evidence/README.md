@@ -22,6 +22,7 @@ lab/fetch.sh rules && go build -o .lab/bin/ ./cmd/verdict
 ```
 
 No output means that the answer is the same. `verdict run FOLDER` tells one run in full.
+`make check` does both again for all nine and fails on any difference ([scripts/evidence.sh](../../scripts/evidence.sh)).
 
 **Against the model.** In the [model](../../specs/README.md), once a progress message ("you are up to date") has moved the client past the
 dropped change, its copy is wrong until that same object changes again. A reconnect does not help, because it starts from where the

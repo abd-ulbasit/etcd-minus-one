@@ -39,6 +39,8 @@ expect 'check' scripts/short-runs-test.sh
 expect 'check' scripts/short-runs-row1.yml
 expect 'check' scripts/scrub.sh
 expect 'check' scripts/scrub-test.sh
+expect 'check' scripts/evidence.sh
+expect 'check' scripts/evidence-test.sh
 expect 'check' docs/PRD.md
 expect 'check' docs/evidence/run/a.log
 expect 'check' README.md
@@ -274,15 +276,15 @@ sed 's/row1.sh break twin$/row1.sh twin/' Makefile >"$tmp/Makefile"
 # make check is what runs the tests of the scripts, this one too, so what it runs is pinned.
 # checks FILE: what "make check" runs.
 checks() { sed -n 's/^check: \(.*\) ##.*/\1/p' "$1"; }
-all_checks='fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text'
+all_checks='fmt vet test coverage-test affected-test short-runs-test scrub-test evidence evidence-test shellcheck check-text'
 [ "$(checks Makefile)" = "$all_checks" ] || { echo "affected-test.sh: make check must run: $all_checks" >&2 && failed=1; }
-for t in short-runs-test scrub-test; do
+for t in short-runs-test scrub-test evidence evidence-test; do
   sed "/^check:/s/ $t//" Makefile >"$tmp/Makefile"
   [ "$(checks "$tmp/Makefile")" != "$all_checks" ] || { echo "affected-test.sh: a make check without $t was not seen" >&2 && failed=1; }
 done
 
 # The targets that test a script or the text have its name, and run it and nothing else.
-for t in coverage-test affected-test short-runs-test scrub-test check-text; do
+for t in coverage-test affected-test short-runs-test scrub-test evidence evidence-test check-text; do
   [ "$(recipe "$t" Makefile)" = "scripts/$t.sh" ] || { echo "affected-test.sh: make $t must run scripts/$t.sh" >&2 && failed=1; }
   sed "s|^\(	\)scripts/$t.sh$|\1-scripts/$t.sh|" Makefile >"$tmp/Makefile"
   [ "$(recipe "$t" "$tmp/Makefile")" != "scripts/$t.sh" ] || { echo "affected-test.sh: a make $t that ignores a failure was not seen" >&2 && failed=1; }

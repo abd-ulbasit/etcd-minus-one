@@ -39,7 +39,7 @@ compiler, for the race detector.
 ```bash
 make row1-quick # row 1 in about 5 minutes: break and twin, 2 minutes before the restart. Too short to count.
 make row1       # row 1 in about 25 minutes: break, twin and clean, 20 minutes before the restart
-make check      # formatting, vet, tests, shellcheck, text rules. No cluster.
+make check      # formatting, vet, tests, shellcheck, text rules, and the committed runs judged again. No cluster.
 make baseline   # real kube-apiserver and etcd on localhost, through a proxy that changes nothing
 make specs      # check the model. Also needs Java 21 and Node 22, or newer.
 make mutants    # change the judge one line at a time: a test must notice. Takes long, CI runs it in parts.
