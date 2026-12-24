@@ -100,11 +100,19 @@ func followed(writes []record.Write, w record.Write, ends func(record.Write) boo
 
 // wrongMarks is the rule of the marks for an object that is shown. It has the mark of its last
 // confirmed create and of every update confirmed since. It may have the mark of any write that had
-// begun, but none from before a confirmed delete.
+// begun, but none from before a confirmed delete. An answer may also overlap a delete and the create
+// after it: then the version tells which of the two objects is shown.
 func wrongMarks(writes []record.Write, object record.Object, start, end int64) string {
 	deleted := func(v record.Write) bool { return v.Op == record.OpDelete && v.End < start }
-	// After a later create had begun, the object shown may be the new one.
-	gone := func(v record.Write) bool { return deleted(v) || v.Op == record.OpCreate && v.Start < end }
+	// After a later create had begun, the object shown may be the new one. It is not if its version is
+	// of a write from before that create.
+	renewed := func(v record.Write) bool {
+		old := func(s record.Write) bool {
+			return s.Name == v.Name && s.Version == object.Version && beganAfter(v, s)
+		}
+		return v.Op == record.OpCreate && v.Start < end && !slices.ContainsFunc(writes, old)
+	}
+	gone := func(v record.Write) bool { return deleted(v) || renewed(v) }
 	may := map[string]bool{}
 	for _, w := range writes {
 		if w.Name != object.Name || w.Mark == "" {

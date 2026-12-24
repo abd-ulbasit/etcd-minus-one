@@ -10,7 +10,8 @@ import (
 )
 
 // play makes a good run of format 2 of one row. The row's steps are around second 41. In every row
-// the second client opens at 50.5 and keep is updated at 51. A write takes effect when it ends.
+// the second client asks two gets and a list from 50.2, opens at 50.5, and keep is updated at 51. A
+// write takes effect when it ends.
 // Row 7 is the twin: etcd is stopped from 10 to 14 and from 45 to 50.
 
 var stepsOf = map[int][]record.Write{
@@ -124,8 +125,13 @@ func play(number int, extra ...record.Write) record.Observation {
 		}
 	}
 	if number == 9 {
+		// The get is the next request after the update: no round in between.
 		p.ask(0, "ghost", 42.2)
+		pauses = [][2]float64{{42.5, 42.5}}
 	}
+	p.ask(0, "keep", 50.2)
+	p.ask(0, "ghost", 50.3)
+	p.ask(0, "", 50.4)
 	p.watch(1, 7, 211)
 	p.rounds(8, 102, 1, pauses)
 	p.rounds(113, 203, 10, nil)

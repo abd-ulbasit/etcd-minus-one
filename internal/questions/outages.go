@@ -58,15 +58,43 @@ func (r *run) checkOutage(o record.Outage, ended int64) error {
 	return r.checkPair(o.Ready)
 }
 
-// checkPair wants the first two answers from ready on to be the get and the list that ended the
-// outage. They are outside the rounds, and judged like any other answer.
+// checkPair wants the first two answers from ready on to be the get of ghost and the list that ended
+// the outage. They are outside the rounds, and judged like any other answer. They are done before
+// anything else happens: else they may be the pair of a later outage, and this one's is missing.
 func (r *run) checkPair(ready int64) error {
-	next := slices.DeleteFunc(slices.Clone(r.answers), func(a record.Answer) bool { return a.Start < ready })
-	slices.SortStableFunc(next, func(a, b record.Answer) int { return cmp.Compare(a.Start, b.Start) })
-	if len(next) >= 2 && next[0].Round == 0 && next[1].Round == 0 {
-		if how := next[0].How + " " + next[1].How; how == "get list" || how == "list get" {
-			return nil
-		}
+	next := r.answersFrom(ready)
+	if len(next) >= 2 && isPair(next[0], next[1]) && max(next[0].End, next[1].End) <= r.nextAfter(ready) {
+		return nil
 	}
 	return errors.New("no get and list right after it")
+}
+
+// answersFrom is the answers asked at t or later, in the order they were asked.
+func (r *run) answersFrom(t int64) []record.Answer {
+	next := slices.DeleteFunc(slices.Clone(r.answers), func(a record.Answer) bool { return a.Start < t })
+	slices.SortStableFunc(next, func(a, b record.Answer) int { return cmp.Compare(a.Start, b.Start) })
+	return next
+}
+
+func isPair(a, b record.Answer) bool {
+	if a.How == record.HowList {
+		a, b = b, a
+	}
+	return a.Round == 0 && b.Round == 0 && a.How == record.HowGet && a.Name == ghost && b.How == record.HowList
+}
+
+// nextAfter is when the next write, stop or restart from ready on begins.
+func (r *run) nextAfter(ready int64) int64 {
+	next := r.restart.Start
+	for _, w := range r.writes {
+		if w.Start >= ready {
+			next = min(next, w.Start)
+		}
+	}
+	for _, o := range r.outages {
+		if o.Start >= ready {
+			next = min(next, o.Start)
+		}
+	}
+	return next
 }

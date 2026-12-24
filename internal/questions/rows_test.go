@@ -67,7 +67,12 @@ func unchanged(*record.Observation) {}
 func TestEveryRowsGoodRun(t *testing.T) {
 	for number := 1; number <= 9; number++ {
 		report := judgeRow(t, number, play(number))
-		if judged(report) != allYes || report.Healed != (Healed{}) {
+		// Row 8 is about page two, and pages are not judged yet (#71).
+		if number == 8 {
+			if judged(report) != cannot || !strings.Contains(report.Confirmed.Reason, "pages are not judged yet") {
+				t.Errorf("row 8: %+v", report)
+			}
+		} else if judged(report) != allYes || report.Healed != (Healed{}) {
 			t.Errorf("row %d: %+v", number, report)
 		}
 	}
@@ -208,11 +213,28 @@ func TestSteps(t *testing.T) {
 		{"no delete in row 2", 2, drop(writeAt(41.5)), `ghost was never deleted`},
 		{"no create in row 3", 3, drop(writeAt(41)), `not both created`},
 		{"row 9 without its get", 9, drop(lone(42.2)), `no get of ghost right after`},
+		{"row 9: a round between the update and the get", 9,
+			change(lone(42.2), func(a *record.Answer) { a.Start, a.End = at(43.5), at(43.6) }), `no get of ghost right after`},
+		{"row 9: the next request is a get of keep", 9, change(lone(42.2), func(a *record.Answer) {
+			a.Name, a.Objects = "keep", only(a.Objects, "keep")
+		}), `no get of ghost right after`},
+		{"row 9: the next get of ghost is one of a round", 9,
+			change(lone(42.2), func(a *record.Answer) { a.Round = 35 }), `no get of ghost right after`},
+		{"row 9: nothing is asked after the update", 9,
+			drop(func(a record.Answer) bool { return a.Start >= at(42) }), `no get of ghost right after`},
 		{"row 9: the get is asked before the update ended", 9,
 			change(lone(42.2), func(a *record.Answer) { a.Start = at(41.9) }), `no get of ghost right after`},
 		{"row 9: the second client opens during the get", 9,
 			change(lone(42.2), func(a *record.Answer) { a.End = at(50.6) }), `before the last step`},
 	})
+}
+
+// A step that nothing here looks for must not pass as done.
+func TestUnknownStep(t *testing.T) {
+	row := rows.Row{Number: 1, Steps: []rows.Step{rows.Delete, "dance"}}
+	if report := JudgeRow(play(1), row); judged(report) != cannot || !strings.Contains(report.Confirmed.Reason, `"dance"`) {
+		t.Errorf("%+v", report)
+	}
 }
 
 func TestHoles(t *testing.T) {
@@ -233,6 +255,33 @@ func TestHoles(t *testing.T) {
 	o.Run.Format = 0
 	if report := judgeRow(t, 2, o); !strings.Contains(report.Confirmed.Reason, "format 1 is judged for row 1 only") {
 		t.Errorf("%+v", report)
+	}
+}
+
+// An answer that overlaps the delete and the new create may show the old object or the new one. The
+// old one must still have its own marks.
+func TestMarksOfTheOldObjectBesideANewCreate(t *testing.T) {
+	writes := []record.Write{
+		write(record.OpCreate, "ghost", "11", 1, 2), write(record.OpUpdate, "ghost", "12", 3, 4),
+		write(record.OpDelete, "ghost", "", 41, 42), write(record.OpCreate, "ghost", "15", 43.4, 43.6),
+	}
+	writes[0].Mark, writes[1].Mark, writes[3].Mark = "w1", "w2", "w3"
+	for name, c := range map[string]struct {
+		version string
+		marks   []string
+		ok      bool
+	}{
+		"old, with its marks":            {"12", []string{"w1", "w2"}, true},
+		"old, without its marks":         {"12", []string{}, false},
+		"old, without the create's mark": {"12", []string{"w2"}, false},
+		"new, with its mark":             {"15", []string{"w3"}, true},
+		"new, without its mark":          {"15", []string{}, true}, // the create is not confirmed yet
+	} {
+		object := record.Object{Name: "ghost", Version: c.version, Marks: c.marks}
+		shows := Wrong(writes, record.Answer{Start: at(41.95), End: at(43.5), How: record.HowList, Objects: record.Objects{object}})
+		if (shows == "") != c.ok {
+			t.Errorf("%s: %q", name, shows)
+		}
 	}
 }
 

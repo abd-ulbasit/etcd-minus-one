@@ -34,6 +34,11 @@ func (r *run) findSteps() error {
 			err = r.putBack()
 		case rows.Get:
 			err = r.getAfter()
+		case rows.PageOne:
+			// The row is about page two, and nothing here looks for either page yet.
+			err = fmt.Errorf("row %d: pages are not judged yet", r.row.Number)
+		default:
+			err = fmt.Errorf("row %d has the step %q, which is not looked for", r.row.Number, step)
 		}
 		if err != nil {
 			return err
@@ -88,14 +93,13 @@ func (r *run) putBack() error {
 	return nil
 }
 
-// getAfter ends with the get of ghost that the client asks right after its update.
+// getAfter ends with the get of ghost that the client asks right after its update. It is the next
+// request of all: the second client asks a get of ghost too, later, and that one does not count.
 func (r *run) getAfter() error {
-	i := slices.IndexFunc(r.answers, func(a record.Answer) bool {
-		return a.Round == 0 && a.How == record.HowGet && a.Name == ghost && a.Start >= r.lastStep
-	})
-	if i < 0 {
+	next := r.answersFrom(r.lastStep)
+	if len(next) == 0 || next[0].Round != 0 || next[0].How != record.HowGet || next[0].Name != ghost {
 		return errors.New("there is no get of ghost right after its update")
 	}
-	r.lastStep = r.answers[i].End
+	r.lastStep = next[0].End
 	return nil
 }

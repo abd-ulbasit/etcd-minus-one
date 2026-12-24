@@ -20,6 +20,8 @@ func TestSecondClient(t *testing.T) {
 		{"it opened before the change", 1, opened(40), `before the last step`},
 		{"it opened as the last step ended", 1, opened(42), `before the last step`},
 		{"before the delete in row 2", 2, opened(41.45), `before the last step`},
+		// Update A started first and ends last, at 43. B ended at 42.
+		{"while the held update of row 5 is under way", 5, opened(42.5), `before the last step`},
 		{"before the put-back in row 7", 7, opened(44), `before the last step`},
 		{"after the update of keep", 1, opened(51.2), `too late`},
 		{"as the update of keep starts", 1, opened(51), `too late`},
