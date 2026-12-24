@@ -22,6 +22,7 @@ lab/fetch.sh rules && go build -o .lab/bin/ ./cmd/verdict
 ```
 
 No output means that the answer is the same. `verdict run FOLDER` tells one run in full.
+`make check` does both again for all nine and fails on any difference ([scripts/evidence.sh](../../scripts/evidence.sh)).
 
 **Against the model.** In the [model](../../specs/README.md), once a later message has moved the client past the dropped change, its copy is
 wrong. A reconnect does not help, because it starts from where the client is. The API server's own copy did the same: wrong from the

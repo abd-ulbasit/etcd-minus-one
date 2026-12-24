@@ -5,7 +5,7 @@ SHELL := /usr/bin/env bash
 help: ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-check: fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text ## all the cheap checks, no cluster needed
+check: fmt vet test coverage-test affected-test short-runs-test scrub-test evidence evidence-test shellcheck check-text ## all the cheap checks, no cluster needed
 
 fmt: ## fail if gofmt would change a Go file
 	@out=$$(gofmt -l .) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
@@ -27,6 +27,12 @@ short-runs-test: ## check the script that judges the short runs of row1.yml
 
 scrub-test: ## check what is taken out of the files of a failed run before the upload
 	scripts/scrub-test.sh
+
+evidence: ## judge the committed runs again: a change to the judge must not change a published answer
+	scripts/evidence.sh
+
+evidence-test: ## check that judging the committed runs again fails when it must
+	scripts/evidence-test.sh
 
 shellcheck: ## check the shell scripts
 	@lab/fetch.sh shellcheck
@@ -58,4 +64,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help row1-quick row1 check fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help row1-quick row1 evidence evidence-test check fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean
