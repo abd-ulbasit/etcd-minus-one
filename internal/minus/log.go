@@ -3,11 +3,13 @@ package minus
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"log"
 	"sync/atomic"
 	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -26,13 +28,16 @@ const (
 
 // message is one message on its way through: what came in, and what is to leave and when.
 type message struct {
-	line   record.Message // what is known when it comes in
-	watch  bool           // a watch response
-	in     []byte
-	out    []byte
-	at     time.Time // not before this
-	hidden bool      // nothing is to leave
-	did    string    // what the flag did to it
+	line    record.Message // what is known when it comes in
+	method  string         // of its stream, for the fields of a call
+	watch   bool           // a watch response
+	in      []byte
+	out     []byte
+	arrived time.Time
+	at      time.Time // not before this
+	hidden  bool      // nothing is to leave
+	lost    bool      // still kept back when the stream was over
+	did     string    // what the flag did to it
 }
 
 // decided applies what package breaks said. No message back means that all of it was hidden.
@@ -41,7 +46,10 @@ func (m message) decided(outs []breaks.Out) message {
 		m.hidden, m.did = true, record.DidHid
 		return m
 	}
-	m.out, m.at, m.did = outs[0].Bytes, outs[0].At, outs[0].Did
+	m.at, m.did = outs[0].At, outs[0].Did
+	if outs[0].Bytes != nil {
+		m.out = outs[0].Bytes
+	}
 	return m
 }
 
@@ -50,6 +58,7 @@ type messageLog struct {
 	out     *record.Writer
 	clock   record.Clock
 	streams atomic.Int64
+	format2 bool // the log has the fields that format 2 added
 }
 
 func (l *messageLog) add(line record.Line) {
@@ -61,15 +70,28 @@ func (l *messageLog) add(line record.Line) {
 	}
 }
 
-// open writes the open line of a new stream and returns its number.
-func (l *messageLog) open(method string) int {
+// open writes the open line of a new stream and returns its number. of is the client's stream
+// that a call of minus's own belongs to, 0 for a call of the client.
+func (l *messageLog) open(method string, of int) int {
 	id := int(l.streams.Add(1))
-	l.add(record.Open{Stream: id, Method: method, T: l.clock.Now()})
+	l.add(record.Open{Stream: id, Method: method, T: l.clock.Now(), For: of})
 	return id
 }
 
-func (l *messageLog) close(id int, ended error) {
-	l.add(record.Close{Stream: id, Status: status.Code(ended).String(), T: l.clock.Now()})
+func (l *messageLog) close(id int, sent error, ending *record.Ending) {
+	line := record.Close{Stream: id, Status: code(sent), T: l.clock.Now()}
+	if l.format2 {
+		line.Ending = ending
+	}
+	l.add(line)
+}
+
+// code names how a stream ended. A read of a stream that ended well says EOF.
+func code(ended error) string {
+	if ended == io.EOF {
+		return codes.OK.String()
+	}
+	return status.Code(ended).String()
 }
 
 // received notes a message as it came in, to pass on as it is unless the flag decides otherwise.
@@ -80,7 +102,7 @@ func (l *messageLog) received(id int, s side, pos int, now time.Time, data []byt
 	}
 	return message{
 		line:  record.Message{Stream: id, Dir: dir, Pos: pos, TIn: l.clock.At(now)},
-		watch: s == watchSide, in: data, out: data, at: now,
+		watch: s == watchSide, in: data, out: data, arrived: now, at: now,
 	}
 }
 
@@ -102,10 +124,16 @@ func (l *messageLog) write(m message, left bool) {
 		line.TOut, line.HashOut = l.clock.Now(), hash(m.out)
 	}
 	if m.watch {
-		line.WatchResponse = mustWatchFields(m.in)
+		line.WatchResponse = l.mustWatchFields(m.in)
 		line.EventsOut = nil
 		if left {
-			line.EventsOut = mustWatchFields(m.out).EventsIn
+			line.EventsOut = l.mustWatchFields(m.out).EventsIn
+		}
+	}
+	if l.format2 && isCall(m.method) {
+		line.CallIn = mustCallFields(m.method, line.Dir, m.in)
+		if left {
+			line.CallOut = mustCallFields(m.method, line.Dir, m.out)
 		}
 	}
 	l.add(line)
@@ -114,25 +142,32 @@ func (l *messageLog) write(m message, left bool) {
 func hash(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
 // mustWatchFields ends the program on a response it cannot read: its line would be a hole.
-func mustWatchFields(data []byte) *record.WatchResponse {
-	fields, err := watchFields(data)
+func (l *messageLog) mustWatchFields(data []byte) *record.WatchResponse {
+	fields, err := readWatch(data, l.format2)
 	if err != nil {
 		log.Fatalf("reading a watch response for the message log, %d bytes: %v", len(data), err)
 	}
 	return fields
 }
 
-// watchFields reads what the log keeps of a watch response: everything but the values.
-func watchFields(data []byte) (*record.WatchResponse, error) {
+// watchFields reads what the log of format 1 keeps of a watch response: everything but the values.
+func watchFields(data []byte) (*record.WatchResponse, error) { return readWatch(data, false) }
+
+// readWatch also reads when each key was created, which only format 2 has.
+func readWatch(data []byte, created bool) (*record.WatchResponse, error) {
 	var decoded pb.WatchResponse
 	if err := proto.Unmarshal(data, &decoded); err != nil {
 		return nil, err
 	}
 	fields := &record.WatchResponse{Watch: decoded.WatchId, Revision: decoded.GetHeader().GetRevision()}
 	for _, e := range decoded.Events {
-		fields.EventsIn = append(fields.EventsIn, record.Event{
+		event := record.Event{
 			Type: e.GetType().String(), Key: string(e.GetKv().GetKey()), Revision: e.GetKv().GetModRevision(),
-		})
+		}
+		if created {
+			event.Created = record.Number{Set: true, N: e.GetKv().GetCreateRevision()}
+		}
+		fields.EventsIn = append(fields.EventsIn, event)
 	}
 	return fields, nil
 }

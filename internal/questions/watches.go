@@ -11,7 +11,11 @@ import (
 // addWatch keeps the lines of each watch. The one OPEN comes first, CLOSED comes last, and time
 // does not go back.
 func (r *run) addWatch(w record.Watch) error {
-	if w.Watch != 1 && w.Watch != 2 {
+	// Watch 3 is the second client, which only format 2 has.
+	switch {
+	case r.v2 && (w.Watch < 1 || w.Watch > 3):
+		return fmt.Errorf("watch %d is not 1, 2 or 3", w.Watch)
+	case !r.v2 && w.Watch != 1 && w.Watch != 2:
 		return fmt.Errorf("watch %d is not 1 or 2", w.Watch)
 	}
 	lines := r.watches[w.Watch]
@@ -24,6 +28,9 @@ func (r *run) addWatch(w record.Watch) error {
 			return fmt.Errorf("watch %d opened twice, or after its first event", w.Watch)
 		}
 		r.opens[w.Watch] = w
+		if err := r.checkMarked(w.Objects); err != nil {
+			return fmt.Errorf("the OPEN of watch %d: %w", w.Watch, err)
+		}
 	case record.TypeAdded, record.TypeModified, record.TypeDeleted, record.TypeBookmark,
 		record.TypeError, record.TypeClosed:
 		if len(lines) == 0 {
@@ -39,7 +46,7 @@ func (r *run) addWatch(w record.Watch) error {
 	return nil
 }
 
-// checkWatches wants watch 1 open from before the delete to the restart, and watch 2 from after
+// checkWatches wants watch 1 open from before the row's change to the restart, and watch 2 from after
 // the restart to the last round.
 func (r *run) checkWatches() error {
 	for n := 1; n <= 2; n++ {
@@ -49,8 +56,8 @@ func (r *run) checkWatches() error {
 	}
 	first, second := r.opens[1].T, r.opens[2].T
 	switch {
-	case first >= r.deleted.Start:
-		return errors.New("watch 1 opened too late: not before the delete")
+	case first >= r.change.Start:
+		return fmt.Errorf("watch 1 opened too late: not before the %s", r.change.Op)
 	case second < r.restart.Ready:
 		return errors.New("watch 2 opened before the restart was over")
 	}
@@ -60,25 +67,28 @@ func (r *run) checkWatches() error {
 			return fmt.Errorf("watch 1 opened during the %s of %s", w.Op, w.Name)
 		}
 	}
-	// The restart ends watch 1. Still open when watch 2 opens, it outlived the server it watched.
-	if end := r.watches[1][len(r.watches[1])-1]; end.Type != record.TypeClosed || end.T > second {
-		return errors.New("watch 1 had not closed when watch 2 opened")
-	}
-	// The second watch is cancelled at the end of the run, so only an end before that counts.
-	lastRound := r.rounds[len(r.rounds)-1].end
-	if err := r.endedBefore(1, r.restart.Start); err != nil {
+	if err := r.closedByRestart(1); err != nil {
 		return err
 	}
-	return r.endedBefore(2, lastRound+1)
+	// The second watch is cancelled at the end of the run, so only an end before that counts.
+	return r.endedBefore(2, r.rounds[len(r.rounds)-1].end+1)
+}
+
+// closedByRestart is for the watches that the restart ends, 1 and 3. Still open when watch 2
+// opens, such a watch outlived the server it watched.
+func (r *run) closedByRestart(n int) error {
+	if end := r.watches[n][len(r.watches[n])-1]; end.Type != record.TypeClosed || end.T > r.opens[2].T {
+		return fmt.Errorf("watch %d had not closed when watch 2 opened", n)
+	}
+	return r.endedBefore(n, r.restart.Start)
 }
 
 // checkCauses refuses a change that a watch showed before its write had begun. All times are from
 // one clock. A version did not exist before its write, so for a create or update the recording is
 // wrong. A delete has no version: an early one may also be a delete nobody asked for. We cannot
-// tell which, so it is not judged either. Only watch 1 is looked at: watch 2 opens after the last
-// write.
+// tell which, so it is not judged either. Watch 2 is not looked at: it opens after the last write.
 func (r *run) checkCauses() error {
-	for _, e := range r.watches[1] {
+	for _, e := range slices.Concat(r.watches[1], r.watches[3]) {
 		// The writes are in time order, so the first that could have caused it began first.
 		i := slices.IndexFunc(r.writes, func(w record.Write) bool { return Causes(w, e) })
 		if i >= 0 && e.T < r.writes[i].Start {

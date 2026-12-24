@@ -1,6 +1,7 @@
 // Package minus is a gRPC proxy between a client and etcd. It passes every message on unchanged
-// unless its one flag says otherwise. It writes one line per request that says its kind and shape,
-// never a key or a stored value, and a message log: what it got, what it sent on, and what the flag did.
+// unless its one flag says otherwise, and asks etcd nothing on its own unless the flag says so. It
+// writes one line per request of the client that says its kind and shape, never a key or a stored
+// value, and a message log: what it got, what it sent on, what it asked, and what the flag did.
 //
 // It exists to be the one place that stands between the two, so that one promise can be broken there.
 // It only receives, asks package breaks, waits, sends and logs. If it changed, dropped or reordered a
@@ -25,6 +26,22 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/shape"
 )
 
+// HoldLimit is the longest minus keeps a message back. internal/fired refuses a run with a longer
+// wait, so a program that would go past it stops there instead.
+const HoldLimit = 3 * time.Second
+
+// longestHold is HoldLimit, unless a test sets another. A flag whose delay reaches it may hold that
+// much longer: cmd/minus refuses such a delay, so only a test gives one.
+func longestHold(set time.Duration, b *breaks.Break) time.Duration {
+	if set == 0 {
+		set = HoldLimit
+	}
+	if b != nil && b.Late() >= set {
+		set += b.Late()
+	}
+	return set
+}
+
 // rawCodec hands messages over as the bytes that came off the wire, so nothing is re-encoded.
 type rawCodec struct{}
 
@@ -39,6 +56,7 @@ type proxy struct {
 	etcd     *grpc.ClientConn
 	breaker  *breaks.Break // nil: no flag
 	messages messageLog
+	limit    time.Duration // see longestHold
 
 	mu       sync.Mutex
 	requests io.Writer
@@ -57,9 +75,9 @@ func (p *proxy) forward(_ any, client grpc.ServerStream) error {
 	if !ok {
 		return errors.New("call without a method name")
 	}
-	id := p.messages.open(method)
-	err := p.relay(&stream{proxy: p, id: id, method: method, client: client})
-	p.messages.close(id, err)
+	s := &stream{proxy: p, id: p.messages.open(method, 0), method: method, client: client}
+	err := p.relay(s)
+	p.messages.close(s.id, err, s.ending())
 	return err
 }
 
@@ -69,8 +87,10 @@ type Options struct {
 	Requests io.Writer      // one line per request: its kind and shape
 	Log      *record.Writer // the message log, or nil for none. The caller writes its end line.
 	Break    *breaks.Break  // the flag, or nil for none
+	Format2  bool           // Log is of format 2: its run line says so
 
-	dial []grpc.DialOption // for tests that need to see what is read from etcd
+	dial  []grpc.DialOption // for tests that need to see what is read from etcd
+	limit time.Duration     // for tests that must not meet the limit, or meet a short one. 0: HoldLimit
 }
 
 // New builds the proxy. If a log cannot be written, or the flag meets a response it cannot judge,
@@ -82,7 +102,8 @@ func New(o Options) (*grpc.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to etcd at %s: %w", o.Etcd, err)
 	}
-	p := &proxy{etcd: conn, breaker: o.Break, requests: o.Requests, messages: messageLog{out: o.Log, clock: record.NewClock()}}
+	p := &proxy{etcd: conn, breaker: o.Break, requests: o.Requests, messages: messageLog{out: o.Log, clock: record.NewClock(), format2: o.Format2},
+		limit: longestHold(o.limit, o.Break)}
 	return grpc.NewServer(
 		grpc.ForceServerCodec(rawCodec{}),
 		grpc.UnknownServiceHandler(p.forward),

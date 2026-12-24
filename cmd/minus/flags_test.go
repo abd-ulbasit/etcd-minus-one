@@ -2,9 +2,13 @@ package main
 
 import (
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/breaks"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
 const skip = "DELETE:/registry/configmaps/default/ghost"
@@ -21,6 +25,9 @@ func TestReadsTheFlags(t *testing.T) {
 		{"-log m.jsonl -run r1 -part B -skip-change " + skip, ""},
 		{"-skip-change " + skip + " -skip-change " + skip, "only one promise flag"},
 		{"-late 2s", "-late needs"},
+		{"-skip-change " + skip + " -late 2999999us", ""},
+		{"-skip-change " + skip + " -late 3s", "must be below 3s"},
+		{"-skip-change " + skip + ",PUT:/k", "without spaces or commas"},
 		{"-skip-change " + skip + " -late 0s", "above 0"},
 		{"-skip-change " + skip + " -late -1s", "above 0"},
 		{"-skip-change DELETE", "want PUT:key or DELETE:key"},
@@ -56,6 +63,9 @@ func TestKeepsWhatTheFlagsSay(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := o.runLine("abc")
+	if line.Format != record.Format2 {
+		t.Errorf("format %d: the call fields need format 2", line.Format)
+	}
 	if line.ID != "r1" || line.Part != "B" || line.Commit != "abc" ||
 		line.Flag != "skip-change" || line.Target != skip || line.LateUS != 2_000_000 {
 		t.Errorf("run line: %+v %+v", line, line.Setting)
@@ -76,6 +86,28 @@ func TestSaysWhichCommitItWasBuiltFrom(t *testing.T) {
 	} {
 		if got := commitFrom(settings); got != want {
 			t.Errorf("%v: got %q, want %q", settings, got, want)
+		}
+	}
+}
+
+// The table holds one flag today. With a second one made up here, two flags and two flags in one
+// value are both refused.
+func TestOnlyOnePromiseFlag(t *testing.T) {
+	table := append(slices.Clone(promises), promise{"swap-change", "made up", breaks.Parse})
+	for name, c := range map[string]struct {
+		args   []string
+		refuse string
+	}{
+		"the second alone":     {[]string{"-swap-change", "PUT:/k"}, ""},
+		"two flags":            {[]string{"-skip-change", skip, "-swap-change", "PUT:/k"}, "only one promise flag"},
+		"two, and a delay":     {[]string{"-swap-change", "PUT:/k", "-skip-change", skip, "-late", "2s"}, "only one"},
+		"two in one value":     {[]string{"-skip-change", skip + " -swap-change PUT:/k"}, "without spaces or commas"},
+		"two targets, a comma": {[]string{"-swap-change", "PUT:/k,DELETE:/j"}, "without spaces or commas"},
+		"two on two lines":     {[]string{"-swap-change", "PUT:/k\nDELETE:/j"}, "without spaces or commas"},
+	} {
+		_, err := parseWith(c.args, table)
+		if c.refuse == "" && err != nil || c.refuse != "" && (err == nil || !strings.Contains(err.Error(), c.refuse)) {
+			t.Errorf("%s: got %v, want %q", name, err, c.refuse)
 		}
 	}
 }
