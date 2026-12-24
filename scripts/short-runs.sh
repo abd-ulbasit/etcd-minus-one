@@ -13,9 +13,10 @@ fail() { echo "short-runs.sh: $1" >&2 && exit 1; }
 [ $# -eq 9 ] || fail "want 9 folders, got $#"
 
 # The two things a run of 2 minutes cannot have: 20 minutes before the restart, and two clean-ups
-# of the history, which come 5 minutes apart.
-length='^([0-9]+m)?[0-9]+(\.[0-9]+)?s between the delete and the restart, want 20m0s or more$'
-cleanups='^no two history clean-ups about 5 minutes apart between the delete and the restart: [0-9]+ successful Compact calls there$'
+# of the history, which come 5 minutes apart. A run of 2 minutes waits 2 minutes and sees no
+# clean-up at all. Another length or a clean-up is a fault in the lab, not shortness.
+length='^2m[0-9]+(\.[0-9]+)?s between the delete and the restart, want 20m0s or more$'
+cleanups='^no two history clean-ups about 5 minutes apart between the delete and the restart: 0 successful Compact calls there$'
 
 dirs=("$@")
 judged=() long=() cleaned=() unexpected=0

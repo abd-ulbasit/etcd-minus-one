@@ -17,7 +17,6 @@ on:
       - lab/fetch.sh
       - lab/row1.sh
       - lab/run.sh
-      - scripts/scrub.sh
       - scripts/short-runs.sh
 permissions:
   contents: read
@@ -41,7 +40,9 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      max-parallel: 5
+      # By hand five at once. On a pull request one at a time: check.yml runs beside this with four,
+      # and five is the most (issue 25).
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 5 }}
       matrix:
         variant: [break, twin, clean]
         n: [1, 2, 3]

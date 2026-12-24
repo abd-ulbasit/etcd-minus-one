@@ -117,9 +117,12 @@ done
 ! gate || { echo "affected-test.sh: gate.sh passed with no job at all" >&2 && failed=1; }
 
 # What the workflow does with these cannot be run here, so its lines must be exactly these: which jobs
-# wait for which, when each runs, and where the answers come from.
+# wait for which, when each runs, where the answers come from, which commit is checked out, and how
+# many jobs run at once. row1.yml runs one job at a time on a pull request, so this workflow may run
+# four: check, specs, baseline and one of mutants, then row1 in the place of check.
 want=$(
   cat <<'END'
+    types: [opened, synchronize, reopened, ready_for_review]
       specs: ${{ steps.draft.outputs.specs }}
       baseline: ${{ steps.draft.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
@@ -132,6 +135,7 @@ want=$(
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       - run: make mutants PART="${{ matrix.part }}"
     needs: [changes, check]
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
@@ -146,13 +150,55 @@ want=$(
         run: scripts/gate.sh $RESULTS
 END
 )
+# The whole of the job row1, without comments and action versions: which commit it runs, how long it
+# may take, and what it uploads. A path too many there would publish the keys of the lab.
+want_row1=$(
+  cat <<'END'
+  row1:
+    needs: [changes, check]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@PINNED
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@PINNED
+        with:
+          go-version-file: go.mod
+      - run: make row1-quick
+        timeout-minutes: 8
+      - id: scrub
+        if: failure()
+        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+      - uses: actions/upload-artifact@PINNED
+        if: failure() && steps.scrub.outcome == 'success'
+        with:
+          name: row1-quick-failed
+          path: |
+            .lab/row1/
+            .lab/row1-raw/
+            .lab/row1-*/*.log
+          include-hidden-files: true # .lab starts with a dot
+          retention-days: 14
+END
+)
+# row1_job FILE: the job row1 of the workflow.
+row1_job() {
+  awk '/^  [^ #]/ { on = /^  row1:/ } on' "$1" | grep -vE '^ *(#|$)' | sed -E 's/@[0-9a-f]{40} *#.*$/@PINNED/'
+}
 # workflow_problems FILE: print what is wrong with the workflow.
 workflow_problems() {
   local got parts n i jobs needed
-  got=$(grep -E '(needs|if|RESULTS|include|exclude):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|make (mutants|row1)' "$1" | grep -vE '^ *#')
+  got=$(grep -E '(needs|if|RESULTS|include|exclude|types|ref|repository|max-parallel):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|make (mutants|row1)' "$1" | grep -vE '^ *#')
   if [ "$got" != "$want" ]; then
     echo 'not the expected lines (< expected, > in the file):'
     diff <(echo "$want") <(echo "$got") || true
+  fi
+  got=$(row1_job "$1")
+  if [ "$got" != "$want_row1" ]; then
+    echo 'the job row1 is not the expected one (< expected, > in the file):'
+    diff <(echo "$want_row1") <(echo "$got") || true
   fi
   # A part that is missing from the matrix is a package that is never mutated, and nothing is red.
   parts=$(sed -n 's/^ *part: \[\(.*\)\]$/\1/p' "$1" | tr ',' '\n' | sed 's/^ *"//; s/"$//' | LC_ALL=C sort)
@@ -190,6 +236,17 @@ plant 'expected lines' sed "s/needs.check.result == 'success' \&\& //"
 plant 'expected lines' sed 's/make row1-quick/make help/'
 plant 'gate needs' sed 's/, row1\]/]/'
 plant 'expected lines' sed "s/ \&\& steps.scrub.outcome == 'success'//"
+# The checkout of another commit would check that one, in any of the jobs.
+plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          ref: main" }'
+plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          repository: somebody/fork" }'
+plant 'expected lines' sed 's/^    types: .*/    types: [labeled]/'
+plant 'expected lines' sed 's/&& 1 || 2 }}$/\&\& 2 || 2 }}/'
+plant 'the job row1' awk '/^  row1:/ { on = 1 } { print } on && /persist-credentials: false/ { print "          ref: main" }'
+plant 'the job row1' sed '/^        timeout-minutes: 8$/d'
+plant 'the job row1' sed 's|^            .lab/row1-raw/$|            .lab/|'
+plant 'the job row1' sed 's|^            .lab/row1-\*/\*.log$|            .lab/row1-*/|'
+plant 'the job row1' sed '/^            .lab\/row1-raw\/$/d'
+plant 'the job row1' sed '/include-hidden-files/d'
 plant 'continue-on-error' sed 's/^    timeout-minutes: 15$/    continue-on-error: true/'
 
 # The job row1 is worth nothing if its target runs no break, so the recipe is pinned too.
@@ -199,6 +256,16 @@ quick='@ROW1_MINUTES=2 lab/row1.sh break twin'
 [ "$(recipe Makefile)" = "$quick" ] || { echo "affected-test.sh: make row1-quick must run: $quick" >&2 && failed=1; }
 sed 's/row1.sh break twin$/row1.sh twin/' Makefile >"$tmp/Makefile"
 [ "$(recipe "$tmp/Makefile")" != "$quick" ] || { echo "affected-test.sh: a row1-quick without a break was not seen" >&2 && failed=1; }
+
+# make check is what runs the tests of the scripts, this one too, so what it runs is pinned.
+# checks FILE: what "make check" runs.
+checks() { sed -n 's/^check: \(.*\) ##.*/\1/p' "$1"; }
+all_checks='fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text'
+[ "$(checks Makefile)" = "$all_checks" ] || { echo "affected-test.sh: make check must run: $all_checks" >&2 && failed=1; }
+for t in short-runs-test scrub-test; do
+  sed "/^check:/s/ $t//" Makefile >"$tmp/Makefile"
+  [ "$(checks "$tmp/Makefile")" != "$all_checks" ] || { echo "affected-test.sh: a make check without $t was not seen" >&2 && failed=1; }
+done
 
 # The files of this repository that no rule knows, so that they run everything. They are listed here on
 # purpose. A new folder or file without a rule fails until somebody writes its rule or adds it here.
