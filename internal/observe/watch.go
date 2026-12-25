@@ -12,7 +12,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// Watch opens watch number 1 or 2 from a list, with bookmarks on, and records OPEN, every event and,
+// Watch opens watch number 1, 2 or 3 from a list, with bookmarks on, and records OPEN, every event and,
 // when it ends for any reason, CLOSED. Cancel ctx to stop it.
 //
 // The channel gets one value once CLOSED is written. It is an error only when an event could not be
@@ -59,6 +59,9 @@ func (c *Client) follow(number int, body io.Reader) error {
 			return c.config.Observations.Add(record.Watch{T: c.config.Clock.Now(), Watch: number, Type: record.TypeClosed})
 		}
 		line, err := parseEvent(raw)
+		if err == nil {
+			err = checkEvent(raw)
+		}
 		if err != nil {
 			return c.spoil(number, err)
 		}

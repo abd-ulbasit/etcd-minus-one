@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func end(http.ResponseWriter, *http.Request) {}
 
 func stayOpen(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 
-var from = Listed{Version: "9", Objects: record.Objects{{Name: "keep", Version: "7"}}}
+var from = Listed{Version: "9", Objects: record.Objects{{Name: "keep", Version: "7", Marks: []string{"w1"}}}}
 
 // wait fails instead of hanging when a watch never ends.
 func wait(t *testing.T, done <-chan error) error {
@@ -150,6 +151,28 @@ func TestTheTimeOfAnEventIsWhenItArrived(t *testing.T) {
 	}
 }
 
+// The judge asks whether a watch was open before the next write. A time from before the server
+// answered would say so too early.
+func TestTheTimeOfOpenIsWhenTheWatchWasOpen(t *testing.T) {
+	var f *fake
+	var answered atomic.Int64
+	f = newFake(t, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(10 * time.Millisecond) // so that a time taken before the request is surely older
+		answered.Store(f.config.Clock.Now())
+		w.(http.Flusher).Flush()
+	})
+	done, err := f.Watch(context.Background(), 3, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if open := f.lines(t)[0].(record.Watch); open.T < answered.Load() {
+		t.Errorf("%+v, but the server answered only at %d", open, answered.Load())
+	}
+}
+
 func TestAWatchThatBreaksOrIsStoppedIsClosed(t *testing.T) {
 	cases := map[string]http.HandlerFunc{
 		"connection lost":            stream(event("ADDED", "keep", "10"), hangUp),
@@ -187,14 +210,15 @@ func TestAWatchThatBreaksOrIsStoppedIsClosed(t *testing.T) {
 // What cannot be written must stop the file for good: no end line, so the run is never judged.
 func TestAnEventThatCannotBeWrittenStopsTheFile(t *testing.T) {
 	cases := map[string]string{
-		"not JSON":             "nonsense\n",
-		"not an object":        "[1]\n",
-		"unknown type":         event("RENAMED", "keep", "10"),
-		"a type of our own":    event("CLOSED", "keep", "10"),
-		"added, no version":    event("ADDED", "keep", ""),
-		"modified, no name":    event("MODIFIED", "", "10"),
-		"bookmark, no version": event("BOOKMARK", "", ""),
-		"no type":              `{"object":{}}` + "\n",
+		"not JSON":                "nonsense\n",
+		"not an object":           "[1]\n",
+		"unknown type":            event("RENAMED", "keep", "10"),
+		"a type of our own":       event("CLOSED", "keep", "10"),
+		"added, no version":       event("ADDED", "keep", ""),
+		"modified, no name":       event("MODIFIED", "", "10"),
+		"bookmark, no version":    event("BOOKMARK", "", ""),
+		"no type":                 `{"object":{}}` + "\n",
+		"a field that is no mark": strings.Replace(event("MODIFIED", "keep", "10"), `}}}`, `},"data":{"at":"1"}}}`, 1),
 	}
 	for name, bad := range cases {
 		t.Run(name, func(t *testing.T) {

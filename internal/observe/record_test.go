@@ -27,6 +27,9 @@ func TestRecordWritesTwoWholeFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if o.Run.Format != record.Format2 || m.Run.Format != record.Format2 {
+		t.Errorf("formats %d and %d, want 2", o.Run.Format, m.Run.Format)
+	}
 	if o.Run.ID != "r7" || m.Run.ID != "r7" || o.Run.Commit != "abc" || len(o.Lines) == 0 || len(m.Lines) == 0 {
 		t.Errorf("%+v %+v", o.Run, m.Run)
 	}
