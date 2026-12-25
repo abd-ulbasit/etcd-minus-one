@@ -6,6 +6,9 @@
 //
 // It is plain HTTPS and JSON, so that nothing between the server and the file hides, retries or
 // reorders anything. It never reopens a watch.
+//
+// Each write leaves a mark in the object, and a second client reads and watches after the row's
+// steps. The files are of format 2.
 package observe
 
 import (
@@ -49,6 +52,7 @@ type Client struct {
 	timeout time.Duration     // for one request and its whole answer; a watch has none
 	every   time.Duration     // between two reads of /metrics
 	series  map[string]string // the last value written of each series
+	marks   map[string]int    // how many marks each object was given
 }
 
 // New reads the certificates. It does not call the server.
@@ -75,7 +79,7 @@ func New(c Config) (*Client, error) {
 	// A redirect would be a second request that the file does not show.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{config: c, http: &http.Client{Transport: transport, CheckRedirect: noRedirect},
-		every: 30 * time.Second, timeout: 10 * time.Second, series: map[string]string{}}, nil
+		every: 30 * time.Second, timeout: 10 * time.Second, series: map[string]string{}, marks: map[string]int{}}, nil
 }
 
 // reply is one whole answer and the times around the request.
@@ -112,7 +116,11 @@ func (c *Client) send(ctx context.Context, method, path string, body []byte) (*h
 		return nil, err
 	}
 	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
+		kind := "application/json"
+		if method == http.MethodPatch {
+			kind = "application/merge-patch+json"
+		}
+		request.Header.Set("Content-Type", kind)
 	}
 	response, err := c.http.Do(request)
 	if err != nil {

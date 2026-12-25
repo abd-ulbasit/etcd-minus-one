@@ -61,7 +61,7 @@ func newWriter(t *testing.T, path string, file record.File) *record.Writer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { out.Close() })
-	w, err := record.NewWriter(out, file, record.Run{ID: "r1", Part: record.PartB, Commit: "c"})
+	w, err := record.NewWriter(out, file, record.Run{ID: "r1", Part: record.PartB, Commit: "c", Format: record.Format2})
 	if err != nil {
 		t.Fatal(err)
 	}

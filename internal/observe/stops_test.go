@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -34,27 +33,27 @@ func TestWhatStopsARun(t *testing.T) {
 			}
 		}
 	}
-	// The first list after the delete fails. That is the lone one: the gets of the round that follows
-	// are held until it has come.
-	loneList := func(c *cluster) {
-		came := make(chan struct{})
-		var once sync.Once
-		c.fault = func(what string, _ int, w http.ResponseWriter, r *http.Request) (answered bool) {
-			switch {
-			case !slices.Contains(c.seen(), "DELETE ghost"):
-			case what == "LIST":
-				once.Do(func() {
-					answered = true
-					w.WriteHeader(http.StatusInternalServerError)
-					close(came)
-				})
-			case what == "GET keep":
-				select {
-				case <-came:
-				case <-r.Context().Done():
+	// afterDelete fails the first request of this kind that follows the delete: the second client's.
+	afterDelete := func(on string) func(*cluster) {
+		return func(c *cluster) {
+			c.fault = func(what string, _ int, w http.ResponseWriter, _ *http.Request) bool {
+				if what != on || !slices.Contains(c.seen(), "DELETE ghost") {
+					return false
 				}
+				w.WriteHeader(http.StatusInternalServerError)
+				return true
 			}
-			return answered
+		}
+	}
+	// Watch 3 goes on although the server was restarted.
+	watchThreeStays := func(c *cluster) {
+		c.fault = func(what string, before int, w http.ResponseWriter, r *http.Request) bool {
+			if what != "WATCH" || before != 1 {
+				return false
+			}
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return true
 		}
 	}
 	cases := map[string]struct {
@@ -71,14 +70,18 @@ func TestWhatStopsARun(t *testing.T) {
 		"the watch ends early":         {long, endWatch(1), "", "watch 1 ended"},
 		"a get before the delete":      {long, fail("GET keep", 2), "", "get keep"},
 		"the delete":                   {long, fail("DELETE ghost", 0), "", "delete ghost"},
-		"the update":                   {long, fail("PUT keep", 0), "", "update keep"},
-		"the list after the delete":    {long, loneList, "", "list after the delete"},
+		"the update":                   {long, fail("PATCH keep", 0), "", "update keep"},
+		"the second client's get":      {long, afterDelete("GET ghost"), "", "second client: get ghost"},
+		"the second client's list":     {long, afterDelete("LIST"), "", "second client: list"},
+		"the second client's watch":    {long, fail("WATCH", 1), "", "second client: watch from version"},
+		"watch 3 ends early":           {long, endWatch(2), "", "watch 3 ended"},
+		"watch 3 never ends":           {impatient(short), watchThreeStays, "", "watch 3 did not end"},
 		"the restart command":          {short, nil, "exit 3", `restart command "exit 3": exit status 3`},
 		"a restart command that hangs": {limited(short), nil, "exec sleep 60", "restart command"},
 		"a watch that never ends":      {impatient(short), nil, "true", "watch 1 did not end"},
 		"the list after the restart":   {short, failAfterRestart("LIST"), "", "list"},
-		"the second watch":             {short, fail("WATCH", 1), "", "watch from version"},
-		"the second watch ends early":  {afterAnHour(short), endWatch(2), "", "watch 2 ended"},
+		"the second watch":             {short, fail("WATCH", 2), "", "watch from version"},
+		"the second watch ends early":  {afterAnHour(short), endWatch(3), "", "watch 2 ended"},
 		"metrics after the restart":    {short, failAfterRestart("METRICS"), "", "reading /metrics"},
 	}
 	for name, cs := range cases {
