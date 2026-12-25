@@ -110,6 +110,19 @@ func TestTheQuestionsAreThoseOfTheRow(t *testing.T) {
 	}
 }
 
+// The verdicts of Judge ask them that way too. Package fired lets only row 1 through today, so the
+// row is changed after it was asked.
+func TestTheVerdictsAskTheQuestionsOfTheRow(t *testing.T) {
+	t.Parallel()
+	f := readFolder(good(fired.Twin, "id1").write(t))
+	f.didTheFlagWork()
+	f.row = rows.All()[7]
+	run := f.verdicts()
+	if run.answers.Pages == nil || !strings.Contains(run.answers.Confirmed.Reason, "not for row 8") {
+		t.Errorf("%+v, refused: %q", run.answers, run.Refusals)
+	}
+}
+
 func TestABreakWantsTheCheckerNameOfItsRow(t *testing.T) {
 	t.Parallel()
 	f := readFolder(good(fired.Break, "id1").write(t))

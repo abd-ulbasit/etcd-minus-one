@@ -31,9 +31,15 @@ type Run struct {
 // Judge judges one run folder from its raw files.
 func Judge(dir string) Run {
 	f := readFolder(dir)
-	run := Run{Dir: dir, files: f}
 	f.didTheFlagWork()
 	f.checkRunB()
+	return f.verdicts()
+}
+
+// verdicts judges a folder that was read and checked. It is apart from Judge so that a test can
+// give it a row that package fired does not let through yet.
+func (f *files) verdicts() Run {
+	run := Run{Dir: f.Dir, files: f}
 	// A run with any of these problems is never judged: an answer about it would mean nothing.
 	if len(f.Problems) > 0 {
 		run.Refusals = f.Problems
