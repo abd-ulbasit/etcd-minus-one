@@ -237,11 +237,11 @@ plant() {
   echo "affected-test.sh: line ${BASH_LINENO[0]}: a planted mistake in check.yml was not seen" >&2
   failed=1
 }
-plant 'the matrix' sed 's/"part 2 6", //'
-plant 'the matrix' sed 's/, "part 6 6"//'
-plant 'the matrix' sed 's/"part 3 6",/"part 2 6",/'
+plant 'the matrix' sed 's/"part 2 7", //'
+plant 'the matrix' sed 's/, "part 7 7"//'
+plant 'the matrix' sed 's/"part 3 7",/"part 2 7",/'
 plant 'the matrix' sed 's/, "fuzz"//'
-plant 'the matrix' sed 's/"part 1 6", "part 2 6", "part 3 6", "part 4 6", "part 5 6", "part 6 6", //'
+plant 'the matrix' sed 's/"part 1 7", "part 2 7", "part 3 7", "part 4 7", "part 5 7", "part 6 7", "part 7 7", //'
 plant 'expected lines' sed 's/^      fail-fast: false$/        exclude: [{part: fuzz}]/'
 plant 'expected lines' sed 's/PART="[^"]*"/PART=fuzz/'
 plant 'gate needs' awk '{ print } END { print "  extra:\n    runs-on: ubuntu-latest" }'
