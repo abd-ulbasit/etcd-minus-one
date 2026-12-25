@@ -43,7 +43,7 @@ func good(t testing.TB) string {
 	for _, n := range []string{"1", "2"} {
 		put(t, filepath.Join(dir, "b", "apiserver-"+n+".log"), "run id1\ntext\n")
 	}
-	setting := &record.Setting{}
+	setting := &record.Setting{Flag: record.FlagSkipChange, Target: "DELETE:/registry/configmaps/default/ghost"}
 	run := func(part, commit string, s *record.Setting) record.Run {
 		return record.Run{ID: "id1", Part: part, Commit: commit, Setting: s}
 	}
@@ -277,25 +277,29 @@ func TestRowOf(t *testing.T) {
 }
 
 // What run A saved is judged only when want.json and the log of run A tell of one row. A folder of
-// another row could otherwise have what etcd's validator found printed as if it were of row 1.
+// another row could otherwise have what etcd's validator found printed as if it were of row 1. A run
+// with no flag is one of row 7, or a clean run.
 func TestSavedOfAnotherRowIsNotJudged(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		want   string
-		row    int
-		judged bool
+		want, flag string
+		row        int
+		judged     bool
 	}{
-		"the row of the log":  {`{"row":1,"variant":"twin","run":"id1"}`, 1, true},
-		"another row":         {`{"row":2,"variant":"twin","run":"id1"}`, 2, false},
-		"the row twice":       {`{"row":2,"variant":"twin","run":"id1","row":1}`, 0, false},
-		"twice in other case": {`{"row":2,"variant":"twin","run":"id1","Row":1}`, 0, false},
+		"the row of the log":    {`{"row":1,"variant":"twin","run":"id1"}`, record.FlagSkipChange, 1, true},
+		"another row":           {`{"row":2,"variant":"twin","run":"id1"}`, record.FlagSkipChange, 2, false},
+		"the row twice":         {`{"row":2,"variant":"twin","run":"id1","row":1}`, record.FlagSkipChange, 0, false},
+		"twice in other case":   {`{"row":2,"variant":"twin","run":"id1","Row":1}`, record.FlagSkipChange, 0, false},
+		"a break with no flag":  {`{"row":1,"variant":"break","run":"id1"}`, "", 1, false},
+		"a twin with no flag":   {`{"row":1,"variant":"twin","run":"id1"}`, "", 1, false},
+		"a clean run":           {`{"row":1,"variant":"clean","run":"id1"}`, "", 1, true},
+		"row 7, which has none": {`{"row":7,"variant":"break","run":"id1"}`, "", 7, true},
 	} {
 		dir := good(t)
 		put(t, filepath.Join(dir, "want.json"), c.want)
-		row1 := &record.Setting{Flag: record.FlagSkipChange, Target: "DELETE:/registry/configmaps/default/ghost"}
 		lines(t, filepath.Join(dir, "a", "minus.jsonl"), record.MinusFile,
-			record.Run{ID: "id1", Part: "A", Commit: "c1", Setting: row1})
-		f := Read(dir, []int{1, 2})
+			record.Run{ID: "id1", Part: "A", Commit: "c1", Setting: &record.Setting{Flag: c.flag}})
+		f := Read(dir, []int{1, 2, 7})
 		if judged := f.Saved.Name != ""; f.RowNumber != c.row || judged != c.judged {
 			t.Errorf("%s: row %d, want %d, judged %v, want %v: %q", name, f.RowNumber, c.row, judged, c.judged, f.Problems)
 		}

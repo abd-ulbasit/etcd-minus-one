@@ -187,7 +187,7 @@ expect pass 'NOTHING WAS TRIED: no package of part 7 of 7 is reached' part 7 7 a
 expect pass 'NOTHING WAS TRIED: no package is reached' affected "$base" "$head"
 change internal/breaks/p.go
 expect pass 'NOTHING WAS TRIED: no package of part 1 of 7' part 1 7 affected "$base" "$head"
-expect pass '^breaks: [0-9]+ mutants' part 2 7 affected "$base" "$head"
+expect pass '^breaks: [0-9]+ mutants' part 7 7 affected "$base" "$head"
 
 # A mutant that survives in a package that only imports the changed one. The real gremlins.
 imports agree/i.go agree shape

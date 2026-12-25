@@ -9,12 +9,12 @@
 # 10 minutes. agree, fired and questions take longest, so each is in two halves in two parts.
 parts=(
   "agree:rest"
-  "agree:negation breaks noticed"
-  "questions:rest"
+  "agree:negation"
+  "questions:rest noticed"
   "record storejudge runfolder follow rows"
   "fired:rest"
   "fired:negation"
-  "questions:negation"
+  "questions:negation breaks"
 )
 read -ra packages <<<"${parts[*]}"
 

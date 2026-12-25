@@ -310,13 +310,20 @@ func TestBothStreamsGoIntoTheFile(t *testing.T) {
 // A folder of another row that want.json calls row 1 is told on the screen, as row 1 is. So what etcd
 // would print about it must not be asked for.
 func TestScreenOfAFolderThatSaysItIsRow1(t *testing.T) {
-	for name, want := range map[string]string{
-		"says row 1":    `{"row":1,"variant":"twin","run":"id1"}`,
-		"row 1 is last": `{"row":2,"variant":"twin","run":"id1","row":1}`,
-		"Row 1 is last": `{"row":2,"variant":"twin","run":"id1","Row":1}`,
+	for name, c := range map[string]struct {
+		number  int
+		variant fired.Variant
+		want    string
+	}{
+		"says row 1":    {2, fired.Twin, `{"row":1,"variant":"twin","run":"id1"}`},
+		"row 1 is last": {2, fired.Twin, `{"row":2,"variant":"twin","run":"id1","row":1}`},
+		"Row 1 is last": {2, fired.Twin, `{"row":2,"variant":"twin","run":"id1","Row":1}`},
+		// Row 7 has no flag, as a clean run has none.
+		"a break of row 7": {7, fired.Break, `{"row":1,"variant":"break","run":"id1"}`},
+		"a twin of row 7":  {7, fired.Twin, `{"row":1,"variant":"twin","run":"id1"}`},
 	} {
-		f := goodRow(2, fired.Twin, "id1")
-		f.want, f.damage = want, brokenStore["Reliable"]
+		f := goodRow(c.number, c.variant, "id1")
+		f.want, f.damage = c.want, brokenStore["Reliable"]
 		dir := f.write(t)
 		got := screen(t, func(out, stderr *os.File) int { return TellRun(dir, "", out, stderr) })
 		// What etcd prints would stand before the verdict.
