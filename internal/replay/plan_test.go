@@ -14,14 +14,18 @@ type change struct {
 
 // plan is what has to be known before the first step.
 type plan struct {
-	// target is the one write that is a DELETE, the one minus is told about: the dropped change,
-	// or in an intact story the first one sent.
+	// target is the one change minus is told about: the dropped one, in an intact story the first
+	// one sent, and in an overtake story the one that is held.
 	target change
-	drops  int // dropChange steps
+	drops  int  // dropChange steps
+	early  bool // the flag is -early-progress. The target is a create, otherwise it is a DELETE.
 }
 
 // planOf refuses a story that our flag cannot play. Leaving such a step out would hide a gap.
 func planOf(s story) (plan, error) {
+	if s.Main == "overtake" {
+		return planOvertake(s)
+	}
 	var p plan
 	dropped, sent := map[change]bool{}, map[change]bool{}
 	var first change

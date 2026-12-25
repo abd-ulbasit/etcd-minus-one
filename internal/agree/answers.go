@@ -1,6 +1,6 @@
 package agree
 
-// What package questions does not tell: whether anything was wrong before the delete. The rules
+// What package questions does not tell: whether anything was wrong before the row's change. The rules
 // themselves are those of that package.
 
 import (
@@ -11,44 +11,54 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// ghostDelete is the write the run is about.
-func ghostDelete(o record.Observation) (record.Write, bool) {
-	writes := o.Writes()
-	i := slices.IndexFunc(writes, func(w record.Write) bool { return w.Name == ghost && w.Op == record.OpDelete })
-	if i < 0 {
-		return record.Write{}, false
-	}
-	return writes[i], true
+// deletedKeep says whether keep was deleted. No row does it, and it is the object that shows that a
+// later change arrived.
+func deletedKeep(o record.Observation) bool {
+	return slices.ContainsFunc(o.Writes(), func(w record.Write) bool {
+		return w.Name == keep && w.Op == record.OpDelete
+	})
 }
 
-// wrongBefore says what was already wrong before the delete, or "". The break cannot be the
+// wrongAnswer says what an answer shows that it must not, by question 1 or, for a page two, by
+// question 4, or "". page is the rule of question 4 for the file.
+func wrongAnswer(writes []record.Write, page func(record.Answer) string, a record.Answer) string {
+	if shows := questions.Wrong(writes, a); shows != "" {
+		return fmt.Sprintf("a %s shows %s", a.How, shows)
+	}
+	return page(a)
+}
+
+// refusedAsExpired is the one answer that is not OK and no failure.
+func refusedAsExpired(a record.Answer) bool { return a.Page == 2 && questions.Expired(a) }
+
+// wrongBefore says what was already wrong before the change, or "". The break cannot be the
 // cause of that.
-func wrongBefore(o record.Observation, deleted record.Write) string {
-	writes := o.Writes()
+func wrongBefore(o record.Observation, change record.Write) string {
+	writes, page := o.Writes(), questions.PageRule(o)
 	for _, a := range o.Answers() {
-		if !a.OK && a.Start < deleted.Start {
-			return fmt.Sprintf("a %s failed before the delete: %s", a.How, a.Error)
+		if !a.OK && !refusedAsExpired(a) && a.Start < change.Start {
+			return fmt.Sprintf("a %s failed before the %s: %s", a.How, change.Op, a.Error)
 		}
-		if shows := questions.Wrong(writes, a); shows != "" && a.Start < deleted.Start {
-			return fmt.Sprintf("already wrong before the delete: a %s shows %s", a.How, shows)
+		if wrong := wrongAnswer(writes, page, a); wrong != "" && a.Start < change.Start {
+			return fmt.Sprintf("already wrong before the %s: %s", change.Op, wrong)
 		}
 	}
-	if reason := wrongEvents(o, deleted); reason != "" {
-		return "already wrong before the delete: " + reason
+	if reason := wrongEvents(o, change); reason != "" {
+		return "already wrong before the " + change.Op + ": " + reason
 	}
 	return ""
 }
 
-// wrongEvents applies the rule of question 3 to what was shown before the delete: a change is the
+// wrongEvents applies the rule of question 3 to what was shown before the change: a change is the
 // next write that began after the OPEN of watch 1, each write is shown once, and one that was
-// confirmed before the delete is shown before it. A repeated or missing event would otherwise
+// confirmed before the change is shown before it. A repeated or missing event would otherwise
 // pass, and give a break its no.
-func wrongEvents(o record.Observation, deleted record.Write) string {
+func wrongEvents(o record.Observation, change record.Write) string {
 	writes := o.Writes()
 	var opened int64 // the OPEN of watch 1
 	var unshown []record.Write
 	for _, w := range o.Watches() {
-		if w.T >= deleted.Start {
+		if w.T >= change.Start {
 			continue
 		}
 		switch w.Type {
@@ -75,7 +85,7 @@ func wrongEvents(o record.Observation, deleted record.Write) string {
 			unshown = unshown[1:]
 		}
 	}
-	missed := func(w record.Write) bool { return w.End < deleted.Start }
+	missed := func(w record.Write) bool { return w.End < change.Start }
 	if i := slices.IndexFunc(unshown, missed); i >= 0 {
 		return fmt.Sprintf("the watch never shows the %s of %s at version %s",
 			unshown[i].Op, unshown[i].Name, unshown[i].Version)
@@ -83,25 +93,25 @@ func wrongEvents(o record.Observation, deleted record.Write) string {
 	return ""
 }
 
-// listedWhileLate says whether a list began after the delete was confirmed and before the watch
+// listedWhileLate says whether a list began after the change was confirmed and before the watch
 // was told of it. Without one, the twin never showed what a list says while the change is late.
-func listedWhileLate(o record.Observation, deleted record.Write) error {
+func listedWhileLate(o record.Observation, change record.Write) error {
 	arrived := int64(0)
 	for _, w := range o.Watches() {
-		if w.Watch == 1 && w.Type == record.TypeDeleted && w.Name == ghost {
+		if w.Watch == 1 && questions.Causes(change, w) {
 			arrived = w.T
 			break
 		}
 	}
 	if arrived == 0 {
-		return fmt.Errorf("the delete of ghost never arrived on the watch")
+		return fmt.Errorf("the %s of ghost never arrived on the watch", change.Op)
 	}
 	for _, a := range o.Answers() {
-		if a.OK && a.How == record.HowList && a.Start >= deleted.End && a.Start < arrived {
+		if a.OK && a.How == record.HowList && a.Start >= change.End && a.Start < arrived {
 			return nil
 		}
 	}
-	return fmt.Errorf("no list began between the confirmed delete and its arrival on the watch")
+	return fmt.Errorf("no list began between the confirmed %s and its arrival on the watch", change.Op)
 }
 
 func restartsOf(o record.Observation) []record.Restart {

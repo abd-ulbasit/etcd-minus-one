@@ -32,6 +32,9 @@ type run struct {
 	lastStep int64           // when the last step of the row had ended
 	later    record.Write    // the next update of keep after that
 	pair     [2]record.Write // the two writes that may overlap, if the row has them
+
+	pageOne record.Answer
+	rest    map[string]record.Object // keep and ghost as every page two has to show them
 }
 
 // readRun refuses a run that cannot be judged, and says why.
@@ -54,7 +57,7 @@ func readRun(o record.Observation, row rows.Row) (*run, error) {
 	r.restart = r.restarts[0]
 	// Each check may rely on the ones before it.
 	for _, check := range []func() error{r.checkWrites, r.checkOutages, r.findSteps, r.checkOverlaps,
-		r.groupRounds, r.checkWatches, r.checkCauses, r.checkRounds, r.checkSecond} {
+		r.groupRounds, r.checkPages, r.checkWatches, r.checkCauses, r.checkRounds, r.checkSecond} {
 		if err := check(); err != nil {
 			return nil, err
 		}
@@ -86,11 +89,9 @@ func (r *run) add(line record.ObservationLine) error {
 
 func (r *run) addAnswer(a record.Answer) error {
 	switch {
-	case !a.OK:
+	// A page two that is refused because its history is gone is an answer.
+	case !a.OK && !Expired(a):
 		return fmt.Errorf("a %s failed at %d: %s", a.How, a.Start, a.Error)
-	// Question 4 is not asked yet, and a page judged as a list would give a false no.
-	case a.How == record.HowPage:
-		return fmt.Errorf("a page at %d: pages are not judged yet", a.Start)
 	case a.End < a.Start:
 		return fmt.Errorf("times go back: a %s ends at %d, before it starts", a.How, a.End)
 	}

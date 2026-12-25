@@ -24,9 +24,13 @@ func (p *player) compare(s state) error {
 		if copied == nil {
 			return fmt.Errorf("%w: watch %s has no copy", errDiffers, key)
 		}
-		// copy 0 is the object as the story found it. A copy of the DELETE is no object.
-		want := map[string]string{path(key): version(p.initial[key])}
-		if c := (change{key, s.Copy[key]}); c == p.plan.target {
+		// copy 0 is the object as the story found it, if there was one. A copy of the DELETE is no
+		// object.
+		want := map[string]string{}
+		if found, ok := p.initial[key]; ok {
+			want[path(key)] = version(found)
+		}
+		if c := (change{key, s.Copy[key]}); c == p.plan.target && !p.plan.early {
 			want = map[string]string{}
 		} else if c.revision > 0 {
 			want[path(key)] = version(p.revision(c.revision))

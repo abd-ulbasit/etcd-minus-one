@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // keys are the model's KEYS. Each is also the name of the watch that follows it.
@@ -138,8 +139,8 @@ func readStory(path string) (story, error) {
 	if err = exactly(data, "main", "seed", "states"); err == nil {
 		err = json.Unmarshal(data, &s)
 	}
-	if err == nil && (s.Main != "drop" && s.Main != "intact") {
-		err = fmt.Errorf("main is %q, want drop or intact", s.Main)
+	if err == nil && !slices.Contains(kindsOfStory, s.Main) {
+		err = fmt.Errorf("main is %q, want one of %v", s.Main, kindsOfStory)
 	}
 	if err == nil && (len(s.States) < 2 || s.States[0].Action != "init") {
 		err = fmt.Errorf("want init and at least one step")
@@ -153,7 +154,10 @@ func readStory(path string) (story, error) {
 	return s, nil
 }
 
-// readStories reads every story of a folder. Both kinds must be there: a replay of nothing passes.
+// kindsOfStory are the modules of watch.qnt that specs/stories.sh saves stories of.
+var kindsOfStory = []string{"drop", "intact", "overtake"}
+
+// readStories reads every story of a folder. Every kind must be there: a replay of nothing passes.
 func readStories(dir string) ([]story, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
@@ -169,8 +173,10 @@ func readStories(dir string) ([]story, error) {
 		stories = append(stories, s)
 		kinds[s.Main]++
 	}
-	if kinds["drop"] == 0 || kinds["intact"] == 0 {
-		return nil, fmt.Errorf("reading the stories in %s: %d drop and %d intact, want both", dir, kinds["drop"], kinds["intact"])
+	for _, kind := range kindsOfStory {
+		if kinds[kind] == 0 {
+			return nil, fmt.Errorf("reading the stories in %s: %v by kind, want all of %v", dir, kinds, kindsOfStory)
+		}
 	}
 	return stories, nil
 }

@@ -37,9 +37,9 @@ func plain(message string) string {
 }
 
 // addLogLines adds the warning, error and fatal lines of the window.
-func addLogLines(set Set, w window, log io.Reader) error {
-	oldest, newest, err := eachLine(log, w.from, func(t int64, level, message string) {
-		if level != "I" && t >= w.from && t <= w.to {
+func addLogLines(set Set, w Window, log io.Reader) error {
+	oldest, newest, err := eachLine(log, w.From, func(t int64, level, message string) {
+		if level != "I" && t >= w.From && t <= w.To {
 			set[Signal{Kind: LogLine, Name: level + " " + plain(message)}] = true
 		}
 	})
@@ -91,20 +91,20 @@ func eachLine(log io.Reader, near int64, found func(t int64, level, message stri
 
 // covers refuses a log that is cut off, is of another run, or was written in another time zone.
 // No zone is less than an hour from UTC, so a wrong one moves a whole run past one of these.
-func covers(w window, oldest, newest int64) error {
+func covers(w Window, oldest, newest int64) error {
 	switch {
 	case oldest == 0:
 		return errNoHeader
-	case oldest > w.from:
-		return fmt.Errorf("the log starts after the delete (was the API server run with TZ=UTC?)")
-	case newest < w.to:
+	case oldest > w.From:
+		return fmt.Errorf("the log starts after the %s (was the API server run with TZ=UTC?)", w.Change)
+	case newest < w.To:
 		return fmt.Errorf("the log ends before the restart (was the API server run with TZ=UTC?)")
 	}
 	return nil
 }
 
 // logTime reads "1223 13:14:15.123456" as UTC. klog writes no year, so it is the one that puts
-// the line closest to the delete.
+// the line closest to near.
 func logTime(stamp string, near int64) (int64, error) {
 	year := time.UnixMicro(near).UTC().Year()
 	var best time.Time

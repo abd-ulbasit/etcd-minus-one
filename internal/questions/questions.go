@@ -1,6 +1,8 @@
-// Package questions answers the three questions of the PRD about one run B, from observation.jsonl:
+// Package questions answers the questions of the PRD about one run B, from observation.jsonl:
 // does every answer include the confirmed writes, do get, list and the watch agree when all is
-// quiet, and did the watch see each change in order, exactly once.
+// quiet, and did the watch see each change in order, exactly once. In a row that pages through a
+// list there is a fourth: does page two show the rest of the list as it was at page one, or is it
+// refused as expired. In that row it takes the place of the first two for page two.
 //
 // It exists so that what Kubernetes showed is judged by fixed rules and not by someone reading a
 // file. If it were wrong one way, a cluster that lost a change would get three times yes. If it
@@ -53,14 +55,16 @@ type Result struct {
 	Reason  string
 }
 
-// Report answers the three questions. Healed is empty when nothing was wrong in any round, and
+// Report answers the questions. Healed is empty when nothing was wrong in any round, and
 // also when some of it could not be judged.
 type Report struct {
 	Confirmed, Agreement, InOrder Result
-	Healed                        Healed
+	// Pages is question 4. It is nil for a row without pages, which gives no answer to it.
+	Pages  *Result
+	Healed Healed
 }
 
-// Judge answers the three questions about one run of row 1.
+// Judge answers the three questions about one run of row 1, which has no pages.
 func Judge(o record.Observation) Report {
 	return JudgeRow(o, rows.All()[0])
 }
@@ -71,10 +75,14 @@ func JudgeRow(o record.Observation, row rows.Row) Report {
 	r, err := readRun(o, row)
 	if err != nil {
 		cannot := Result{CannotJudge, err.Error()}
-		return Report{Confirmed: cannot, Agreement: cannot, InOrder: cannot}
+		report := Report{Confirmed: cannot, Agreement: cannot, InOrder: cannot}
+		if paged(row) {
+			report.Pages = &cannot
+		}
+		return report
 	}
 	order, stalledAt := r.inOrder()
-	report := Report{Confirmed: r.confirmed(), Agreement: r.agreement(stalledAt), InOrder: order}
+	report := Report{Confirmed: r.confirmed(), Agreement: r.agreement(stalledAt), InOrder: order, Pages: r.pages()}
 	if stalledAt == 0 && r.missedBySecond() == 0 {
 		report.Healed = r.healed()
 	}
