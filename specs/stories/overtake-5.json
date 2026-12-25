@@ -1,0 +1,14 @@
+{"main":"overtake","seed":5,"states":[
+{"action":"init","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":[],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"a","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["a"],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"a","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["a","a"],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"write","k":"a","at":{"a":0,"b":0},"copy":{"a":0,"b":0},"happened":[],"log":["a","a","a"],"open":[],"ready":[],"sent":{"a":0,"b":0},"stream":[]},
+{"action":"openWatch","k":"b","r":1,"at":{"a":0,"b":1},"copy":{"a":0,"b":0},"happened":[],"log":["a","a","a"],"open":["b"],"ready":[],"sent":{"a":0,"b":1},"stream":[{"tag":"Created","value":"b"}]},
+{"action":"reconnect","at":{"a":0,"b":1},"copy":{"a":0,"b":0},"happened":["reconnect"],"log":["a","a","a"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":1},"stream":[]},
+{"action":"write","k":"b","at":{"a":0,"b":1},"copy":{"a":0,"b":0},"happened":["reconnect"],"log":["a","a","a","b"],"open":["b"],"ready":["b"],"sent":{"a":0,"b":1},"stream":[]},
+{"action":"openWatch","k":"a","r":3,"at":{"a":3,"b":1},"copy":{"a":3,"b":0},"happened":["reconnect"],"log":["a","a","a","b"],"open":["a","b"],"ready":["b"],"sent":{"a":3,"b":1},"stream":[{"tag":"Created","value":"a"}]},
+{"action":"reconnect","at":{"a":3,"b":1},"copy":{"a":3,"b":0},"happened":["reconnect"],"log":["a","a","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":3,"b":1},"stream":[]},
+{"action":"sendChange","k":"b","at":{"a":3,"b":1},"copy":{"a":3,"b":0},"happened":["reconnect"],"log":["a","a","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":3,"b":4},"stream":[{"tag":"Change","value":{"key":"b","revision":4}}]},
+{"action":"sendProgress","at":{"a":3,"b":1},"copy":{"a":3,"b":0},"happened":["reconnect"],"log":["a","a","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":3,"b":4},"stream":[{"tag":"Progress","value":4},{"tag":"Change","value":{"key":"b","revision":4}}]},
+{"action":"receive","at":{"a":4,"b":4},"copy":{"a":3,"b":0},"happened":["progress","reconnect"],"log":["a","a","a","b"],"open":["a","b"],"ready":["a","b"],"sent":{"a":3,"b":4},"stream":[{"tag":"Change","value":{"key":"b","revision":4}}]}
+]}
