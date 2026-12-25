@@ -22,6 +22,10 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
+// breakHold is how long the breaks that hold something keep it back: as long as the twins do
+// (docs/milestones/2.md), so that break and twin differ only in what passes or changes.
+const breakHold = 2 * time.Second
+
 // Flag is one promise to break and where. Late > 0 makes it the legal twin.
 type Flag struct {
 	Name, Type, Key string // "skip-change", "DELETE", "/registry/configmaps/default/ghost"
@@ -115,14 +119,21 @@ type Break struct {
 
 	mu       sync.Mutex
 	found    bool
-	revision int64     // of the picked change
+	revision int64     // of the picked change, or for -stale-read the one before the update
 	seen     time.Time // when it was first seen
 }
 
 // New returns a break for one flag.
 func New(f Flag) *Break {
 	b := &Break{flag: f}
-	b.Watch = func() Step { return b.NewStream().Step }
+	switch f.Name {
+	case record.FlagDropCondition:
+		b.Call = b.dropCondition
+	case record.FlagStaleRead:
+		b.Call = b.staleRead
+	default:
+		b.Watch = func() Step { return b.NewStream().Step }
+	}
 	return b
 }
 

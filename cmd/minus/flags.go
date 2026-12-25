@@ -32,6 +32,8 @@ var promises = []promise{
 	{"swap-change", "send the next change of a key before this one: UPDATE:KEY", breaks.ParseSwap},
 	{"double-change", "send one change twice in its message: CREATE:KEY", breaks.ParseDouble},
 	{"early-progress", `hold one change and let "up to date" pass it: CREATE:KEY`, breaks.ParseEarlyProgress},
+	{"drop-condition", "hold one update and remove its condition: UPDATE:KEY", breaks.ParseDropCondition},
+	{"stale-read", "show one read the version before an update: UPDATE:KEY", breaks.ParseStaleRead},
 }
 
 // given is a promise flag as the command line has it.

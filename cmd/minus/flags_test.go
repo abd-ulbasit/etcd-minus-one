@@ -56,6 +56,11 @@ func TestReadsTheFlags(t *testing.T) {
 		{"-double-change PUT:/k", "want CREATE:key"},
 		{"-early-progress UPDATE:/k", "want CREATE:key"},
 		{"-swap-change UPDATE:/k -double-change CREATE:/k", "only one promise flag"},
+		{"-drop-condition UPDATE:/k", ""},
+		{"-stale-read UPDATE:/k -late 2s", ""},
+		{"-drop-condition CREATE:/k", "want UPDATE:key"},
+		{"-stale-read PUT:/k", "want UPDATE:key"},
+		{"-drop-condition UPDATE:/k -stale-read UPDATE:/k", "only one promise flag"},
 	}
 	for _, c := range cases {
 		_, err := parse(strings.Fields(c.args))
