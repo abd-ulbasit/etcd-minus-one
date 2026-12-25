@@ -19,14 +19,17 @@ type player struct {
 	copies map[string]*follow.Follower // one per open watch. A reconnect keeps them.
 
 	plan plan
-	// base is the revision at which the story starts: both keys exist, so that any write can be a
-	// DELETE. The model's revision r is base + r.
+	// base is the revision at which the story starts. Both keys exist by then, so that any write can
+	// be a DELETE, except for the key whose create an overtake story holds. The model's revision r is base + r.
 	base    int64
 	initial map[string]int64 // the revision of each key as the story found it
+	broken  bool             // minus has the flag as a break, not as its twin and not left out
 	// What the checks of minus's log need.
-	drops   int // dropChange steps played
-	clients int // clients that opened a watch, so the Watch streams minus should have seen
-	played  int
+	drops      int // dropChange steps played
+	progresses int // sendProgress steps played
+	moments    int // of those, the ones that went ahead of a change in the model
+	clients    int // clients that opened a watch, so the Watch streams minus should have seen
+	played     int
 }
 
 func (p *player) revision(model int) int64 { return p.base + int64(model) }
@@ -34,7 +37,7 @@ func (p *player) revision(model int) int64 { return p.base + int64(model) }
 // event is one write of the story as etcd sends it.
 func (p *player) event(c change) record.Event {
 	typ := record.EventPut
-	if c == p.plan.target {
+	if c == p.plan.target && !p.plan.early {
 		typ = record.EventDelete
 	}
 	return record.Event{Type: typ, Key: path(c.key), Revision: p.revision(c.revision)}
@@ -44,20 +47,23 @@ func (p *player) event(c change) record.Event {
 func newPlayer(t *testing.T, pl plan, late time.Duration) (*player, error) {
 	t.Helper()
 	p := &player{etcd: fakeetcd.Start(t), plan: pl, copies: map[string]*follow.Follower{}, initial: map[string]int64{}}
+	p.base = 1 // an empty store is at revision 1
 	for _, k := range keys {
-		p.base = p.etcd.Write("PUT", path(k))
-		p.initial[k] = p.base
-	}
-	var flag *breaks.Flag
-	if late >= 0 {
-		f, err := breaks.Parse(record.EventDelete+":"+path(pl.target.key), late)
-		if err != nil {
-			return nil, err
+		if !pl.early || k != pl.target.key {
+			p.base = p.etcd.Write("PUT", path(k))
+			p.initial[k] = p.base
 		}
-		flag = &f
 	}
-	var err error
-	if p.minus, err = startProxy(t, p.etcd.Addr(), flag); err != nil {
+	flag, err := flagFor(pl, late)
+	if err != nil {
+		return nil, err
+	}
+	p.broken = late == hide
+	format := 0 // format 1
+	if pl.early {
+		format = record.Format2
+	}
+	if p.minus, err = startProxy(t, p.etcd.Addr(), flag, format); err != nil {
 		return nil, err
 	}
 	if p.client, err = dial(p.minus.addr); err != nil {
@@ -65,6 +71,19 @@ func newPlayer(t *testing.T, pl plan, late time.Duration) (*player, error) {
 	}
 	t.Cleanup(func() { p.client.close() }) // the last one: earlier ones are closed by reconnect
 	return p, nil
+}
+
+// flagFor is the flag minus gets. late < 0 means none.
+func flagFor(pl plan, late time.Duration) (*breaks.Flag, error) {
+	if late < 0 {
+		return nil, nil
+	}
+	parse, value := breaks.Parse, record.EventDelete+":"+path(pl.target.key)
+	if pl.early {
+		parse, value = breaks.ParseEarlyProgress, "CREATE:"+path(pl.target.key)
+	}
+	f, err := parse(value, late)
+	return &f, err
 }
 
 // step plays the action that leads from one state of the model to the next.
@@ -82,6 +101,10 @@ func (p *player) step(before, after state) error {
 		return p.minus.await(p.event(p.plan.target), p.drops)
 	case "sendProgress":
 		p.etcd.Progress()
+		p.progresses++
+		if p.plan.early && p.broken {
+			return p.passed(overtakes(before))
+		}
 	case "receive":
 		return p.receive(before)
 	case "reconnect":

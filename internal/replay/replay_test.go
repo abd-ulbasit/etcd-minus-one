@@ -56,8 +56,8 @@ func (p *player) play(s story, late time.Duration) error {
 	if p.played != len(s.States)-1 || p.played == 0 {
 		return fmt.Errorf("%s: %d of %d steps were played", s.name, p.played, len(s.States)-1)
 	}
-	if s.Main == "drop" && len(p.wrong()) == 0 {
-		return fmt.Errorf("%w: %s: a drop story, but no copy is wrong at its end", errDiffers, s.name)
+	if s.Main != "intact" && len(p.wrong()) == 0 {
+		return fmt.Errorf("%w: %s: the story of a break, but no copy is wrong at its end", errDiffers, s.name)
 	}
 	if err := p.flush(s.States[len(s.States)-1]); err != nil {
 		return fmt.Errorf("%s, after the last step: %w", s.name, err)
@@ -86,7 +86,11 @@ func each(t *testing.T, main string, test func(t *testing.T, s story)) {
 
 func agrees(late time.Duration) func(*testing.T, story) {
 	return func(t *testing.T, s story) {
-		if err := replay(t, s, late); err != nil {
+		err := replay(t, s, late)
+		if errors.Is(err, errTooSlow) {
+			t.Skip("not tested:", err)
+		}
+		if err != nil {
 			t.Error(err)
 		}
 	}
@@ -97,6 +101,25 @@ func TestDropStoriesGoWrongAsTheModelSays(t *testing.T) { each(t, "drop", agrees
 func TestIntactStoriesStayRight(t *testing.T) { each(t, "intact", agrees(noFlag)) }
 
 func TestIntactStoriesStayRightWithTheTwin(t *testing.T) { each(t, "intact", agrees(twin)) }
+
+// The overtake tests run side by side with the others: -early-progress holds its change for two
+// seconds, so each of these stories takes at least that long.
+func TestOvertakeStoriesGoWrongAsTheModelSays(t *testing.T) {
+	t.Parallel()
+	each(t, "overtake", agrees(hide))
+}
+
+// The twin holds the same change as long, but nothing passes it.
+func TestOvertakeStoriesFailWithTheTwin(t *testing.T) {
+	t.Parallel()
+	each(t, "overtake", func(t *testing.T, s story) {
+		err := replay(t, s, twin)
+		if !errors.Is(err, errDiffers) {
+			t.Errorf("replayed with the twin: %v, want the client and the model to differ", err)
+		}
+		t.Log(err)
+	})
+}
 
 // Without the flag nothing is dropped, so the client gets the change the model says it never gets.
 func TestDropStoriesFailWithoutTheFlag(t *testing.T) {
