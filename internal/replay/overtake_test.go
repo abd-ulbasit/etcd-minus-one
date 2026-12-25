@@ -12,9 +12,10 @@ import (
 // What is different about an "overtake" story: the flag is -early-progress, which holds one create
 // for two seconds and lets progress messages pass it.
 
-// errTooSlow is for a story that was not played: the two seconds ran out before a progress message
-// that had to pass the held change reached minus. It says nothing about the code.
-var errTooSlow = errors.New("the machine paused for two seconds, and the held change had left")
+// errTooSlow is for a story that was not played: a progress message that had to pass the held change
+// reached minus two seconds or more after it. A pause of the machine does that, and a fault that
+// keeps minus from reading would look the same here. So a skip says nothing about the code either way.
+var errTooSlow = errors.New("progress reached minus two seconds late, and the held change had left")
 
 // overtakes says whether a sendProgress in this state goes ahead of a change in the model.
 func overtakes(before state) bool {
@@ -76,7 +77,8 @@ func (p *player) passed(overtaking bool) error {
 }
 
 // ranOut says whether two seconds lay between the arrival of the held change and of this message,
-// both by minus's own clock. Without that pause it is the flag that is wrong, not the machine.
+// both by minus's own clock. If they did not, it is the flag that is wrong. If they did, this clock
+// cannot tell a paused machine from a minus that was slow to read.
 func (p *player) ranOut(came logLine) bool {
 	held := p.minus.with(p.event(p.plan.target))
 	return len(held) > 0 && came.TIn-held[0].TIn >= twin.Microseconds()

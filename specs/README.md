@@ -77,9 +77,10 @@ that only rule 5 refuses has a reconnect between the two moments: without one, t
 first progress message to make room, and that already breaks the promise. So the change that was sent can be the
 held one again, and the flag can play that. We keep both rules as they are. The script has no rule
 for a progress message that overtakes an earlier one with another revision. That one has already left `minus`, so
-the replay of such a story fails. The replay needs the 2 seconds not to run out
-before the progress message reaches `minus`. If the machine pauses that long, the test says "not tested" and is
-skipped, and only if `minus`'s own times show the pause.
+the replay of such a story fails. The replay needs the progress message to reach `minus` less than 2 seconds after
+the held change. If `minus`'s own times show that it came later, the test says "not tested" and is skipped. A pause
+of the machine does that. A fault that keeps `minus` from reading would do the same, and the skip cannot tell them
+apart.
 
 ## What a pass does not mean
 

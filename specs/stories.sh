@@ -157,13 +157,23 @@ refused "at two moments with a sent change between them" overtake copyIsTrue 79
 # intact cannot break the promise, so a few samples are enough to get no violation.
 refused "copyIsTrue was not broken" intact copyIsTrue 1 100
 
-# seeds counts refusals, and only those: a wrong module name or a tool that failed must stop it.
+# seeds goes on past a refused seed and counts: of the seeds 1 to 3, the third is refused.
+if ! ./stories.sh seeds overtake 3 >"$out/three" 2>&1 || ! grep -qx ' *2 accepted' "$out/three" ||
+  ! grep -qx ' *1 progress overtakes the message that a watch is ready' "$out/three"; then
+  cat "$out/three" >&2
+  echo "seeds did not count two accepted and one refused. If the model changed: check them by hand" >&2
+  exit 1
+fi
+
+# It counts refusals, and only those: a wrong module name or a tool that failed must stop it.
 mkdir "$out/broken"
 printf '#!/bin/sh\nexit 1\n' >"$out/broken/npx"
 chmod +x "$out/broken/npx"
 if ./stories.sh seeds intact 1 >/dev/null 2>&1; then echo "seeds took the module intact" >&2; exit 1; fi
-if PATH="$out/broken:$PATH" ./stories.sh seeds overtake 1 >/dev/null 2>&1; then
-  echo "seeds counted a failed quint as a refused seed" >&2
+if PATH="$out/broken:$PATH" ./stories.sh seeds overtake 1 >"$out/why" 2>&1 ||
+  ! grep -qF "quint failed" "$out/why"; then
+  cat "$out/why" >&2
+  echo "seeds did not stop at a failed quint and say so" >&2
   exit 1
 fi
 
