@@ -31,9 +31,12 @@ func unknown(text string) []byte {
 
 // encode builds a response by hand: header, an unknown field, each event with its own
 // unknown field, and one more unknown field. So a test knows every byte it should get back.
-func encode(t testing.TB, events ...*mvccpb.Event) []byte {
+func encode(t testing.TB, events ...*mvccpb.Event) []byte { return encodeFor(t, 7, events...) }
+
+// encodeFor is encode for a watch of the test's choice.
+func encodeFor(t testing.TB, watch int64, events ...*mvccpb.Event) []byte {
 	t.Helper()
-	out, err := proto.Marshal(&pb.WatchResponse{Header: &pb.ResponseHeader{Revision: 100}, WatchId: 7})
+	out, err := proto.Marshal(&pb.WatchResponse{Header: &pb.ResponseHeader{Revision: 100}, WatchId: watch})
 	if err != nil {
 		t.Fatal(err)
 	}
