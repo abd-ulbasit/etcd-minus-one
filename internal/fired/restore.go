@@ -83,11 +83,25 @@ func (x index) firstSuccessAfter(t int64) (int64, bool) {
 	return slices.Min(answers), true
 }
 
-// A header may say revision 0, which means that nothing was said. Such an answer is passed over.
+// A header may say revision 0, which means that nothing was said. Such a message is passed over.
+
+// lowest is the lowest revision that a message of the answer says, 0 if none says one.
+func (c unary) lowest() int64 {
+	var said []int64
+	for _, part := range c.answers {
+		if revision := part.CallIn.CallAnswer.Revision; revision > 0 {
+			said = append(said, revision)
+		}
+	}
+	if len(said) == 0 {
+		return 0
+	}
+	return slices.Min(said)
+}
 
 func (x index) checkWentBack(create unary) error {
 	for _, c := range x.clientCalls() {
-		revision := c.told().Revision
+		revision := c.lowest()
 		if c.request.TIn > create.answer.TOut && c.answered() &&
 			revision > 0 && revision < create.told().Revision {
 			return nil
@@ -101,7 +115,7 @@ func (x index) checkWentBack(create unary) error {
 func (x index) checkNeverBack() error {
 	calls := x.clientCalls()
 	for _, later := range calls {
-		revision := later.told().Revision
+		revision := later.lowest()
 		for _, earlier := range calls {
 			if revision > 0 && revision < earlier.told().Revision && earlier.answer.TIn < later.request.TIn {
 				return fmt.Errorf("rule: no call is told a lower revision than an answer before it began: "+

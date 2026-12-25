@@ -83,6 +83,11 @@ func (x index) lost(key string) (unary, error) {
 		return unary{}, fmt.Errorf("rule: the key was deleted before the client was told: "+
 			"delete answered at %d, confirmation left at %d", own.answer.TOut, create.answer.TOut)
 	}
+	// A delete from before the create removed an older object, and the new one is still stored.
+	if own.told().Revision <= create.told().Revision {
+		return unary{}, fmt.Errorf("rule: minus deleted what the create wrote: the delete is at revision %d, "+
+			"the create at %d", own.told().Revision, create.told().Revision)
+	}
 	return create, x.checkBothHidden(key, create.told().Revision, own.told().Revision)
 }
 
@@ -99,7 +104,8 @@ func (x index) ownDelete(key string) (create, own unary, err error) {
 	}
 	own = owns[0]
 	if own.asks().Op != record.CallDelete || !own.on(key) {
-		return create, own, fmt.Errorf("rule: the own unary is one delete of exactly the key: %+v", own.asks())
+		return create, own, fmt.Errorf("rule: the call minus makes is one delete of exactly the key: %+v",
+			own.asks())
 	}
 	if own.told().Count != 1 {
 		return create, own, fmt.Errorf("rule: the delete of minus removed one key: it removed %d", own.told().Count)

@@ -13,9 +13,10 @@
 // message that passed it is marked "overtook". In row 4 no watch is sent the change before the
 // delay of the row has gone by since minus first saw it.
 //
-// Rows 5, 6 and 9 mark one message of one call. An altered request is marked "altered": in the
-// break of rows 5 and 9. A held message is marked "held": the request in the twin of row 5,
-// the answer in the twins of rows 6 and 9.
+// Rows 5, 6 and 9 mark at most one message of a call. An altered request is marked "altered":
+// in the break of rows 5 and 9. A held message is marked "held": the request in the twin of row
+// 5, the answer in the twins of rows 6 and 9. The break of row 6 marks no message of a call: it
+// marks watch responses "hid" and makes one delete of its own.
 //
 // Rows 7 and 8 mark no message. Row 7 has no flag: the log shows etcd stopping as streams that
 // end Unavailable. In row 8 the close line says what was done to a refusal: "answered" in the

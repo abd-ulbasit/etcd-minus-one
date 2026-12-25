@@ -40,6 +40,49 @@ const (
 	rangeAll = "/etcdserverpb.KV/RangeStream"
 )
 
+// listed is one list that etcd answered in several messages, the first at second t+0.1 and each
+// further one 0.1 later. Each says one of the revisions: etcd says 0 in all but the last.
+func listed(stream int, t float64, revisions ...int64) []record.LogLine {
+	answered := func(revision int64) record.CallAnswer {
+		return record.CallAnswer{Revision: revision, Accepted: true}
+	}
+	lines := rpc(stream, rangeAll, t, read(prefix), answered(revisions[0]))
+	for i, revision := range revisions[1:] {
+		part := plain(stream, record.DirResponse, i+2, t+0.2+float64(i)/10)
+		in, out := answered(revision), answered(revision)
+		part.CallIn, part.CallOut = &record.Call{CallAnswer: &in}, &record.Call{CallAnswer: &out}
+		lines = append(lines, part)
+	}
+	return lines
+}
+
+// A long list says its revision in its last message only.
+func TestRestoreReadsEveryPartOfAList(t *testing.T) {
+	// The get after the second stop is told a revision that is not lower.
+	level := told(6, shows(4, 4))
+	lowList := add(listed(9, 8, 0, 3)...)
+	// The list says 9 last. The get at second 9, told 4, began after all of it.
+	highList := both(add(listed(9, 8, 0, 9)...), at7(10, 9, 4))
+	// The stream closed soon enough to say why the last message never left.
+	lastUnsent := both(change(9, 2, func(m *record.Message) { unsent(m); m.CallOut = nil }),
+		closing(9, func(c *record.Close) { *c = ended(9, 9) }))
+	refusesRows(t, []planted{
+		{"a list is told a lower revision", 7, Twin, lowList, noneLow},
+		{"a list is told a lower revision", 7, Clean, lowList, noneLow},
+		{"one part of a list is lower", 7, Twin, add(listed(9, 8, 3, 9)...), noneLow},
+		{"a get is told less than a list before it", 7, Twin, highList, noneLow},
+		{"the highest revision of a list is not its last", 7, Twin,
+			both(add(listed(9, 8, 9, 0)...), at7(10, 9, 4)), noneLow},
+		{"the lower list never reached the client", 7, Break, both(level, lowList, lastUnsent), lower},
+	})
+	accepts(t, []planted{
+		{"only a list is told a lower revision", 7, Break, both(level, lowList), ""},
+		{"one part of a list is lower", 7, Break, both(level, add(listed(9, 8, 3, 9)...)), ""},
+		{"a list that ends after the get began", 7, Twin,
+			both(add(listed(9, 8, 0, 9)...), at7(10, 8.15, 4)), ""},
+	})
+}
+
 func TestRestoreRules(t *testing.T) {
 	noStop := func(stream int) edit {
 		return closing(stream, func(c *record.Close) { *c = ended(stream, 9) })

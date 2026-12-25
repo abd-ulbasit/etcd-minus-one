@@ -23,6 +23,8 @@ func TestConditionalRules(t *testing.T) {
 		{"the twin's late write was never answered", 5, Twin, neverAnswered(4, 4.2), "etcd refused the late one"},
 	}
 	cases = append(cases, both4("nobody else wrote", without1(5), other)...)
+	cases = append(cases, both4("the other write was a create",
+		asks(5, func(r *record.CallRequest) { r.Condition.N = 0 }), other)...)
 	cases = append(cases, both4("the other write was of another key", asks(5, onKey(keep)), other)...)
 	cases = append(cases, both4("the other write was refused", told(5, refused(5)), other)...)
 	cases = append(cases, both4("the other write was confirmed after the release",
@@ -67,6 +69,8 @@ func TestConditionalAcceptsOtherTraffic(t *testing.T) {
 	accepts(t, []planted{
 		{"a list and a write of another key", 5, Break, add(joined(
 			rpc(9, get, 3, read(keep), shows(5, 2)), rpc(10, txn, 3, put(keep, 2), said(7)))...), ""},
+		{"the other update began before the late one came", 5, Break, when(5, record.DirRequest, 1.8, 1.8), ""},
+		{"the other update began before the late one came", 5, Twin, when(5, record.DirRequest, 1.8, 1.8), ""},
 		{"held 2 seconds to the microsecond", 5, Break, when(4, record.DirRequest, 2, 4), ""},
 		{"a refused create before the one that worked", 5, Clean,
 			both(told(3, refused(3)), add(rpc(9, txn, 1.6, put(ghost, 0), said(4))...)), ""},

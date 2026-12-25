@@ -157,3 +157,22 @@ func neverAnswered(stream int, closed float64) edit {
 			}
 		})
 }
+
+// Rules that ask what the client did must not be met by a call of minus. No log that could come
+// from a run shows a difference, so this asks the index.
+func TestClientCallsLeaveOutThoseOfMinus(t *testing.T) {
+	for _, l := range []record.Log{lostBreak(), refusedBreak()} {
+		x, err := indexLog(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range x.clientCalls() {
+			if x.opens[c.stream].For != 0 {
+				t.Errorf("a call of minus is among the client's: stream %d", c.stream)
+			}
+		}
+		if len(x.calls()) == len(x.clientCalls()) {
+			t.Errorf("the log has no call of minus to leave out")
+		}
+	}
+}

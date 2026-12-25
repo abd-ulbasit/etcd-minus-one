@@ -18,12 +18,14 @@ const (
 // callMark is where one variant of a row may mark a message of a call, and with what.
 type callMark struct{ dir, did string }
 
-// unary is one call of the KV service: a stream with its request and what etcd answered.
+// unary is one call of the KV service: a stream with its request and what etcd answered. A
+// RangeStream, which lists use, may answer a long list in several messages.
 type unary struct {
 	stream  int
 	method  string
 	request record.Message
-	answer  record.Message // the zero Message if etcd gave none
+	answers []record.Message // in the order of pos
+	answer  record.Message   // the last of them, the zero Message if etcd gave none
 }
 
 // calls are the calls that have the fields of one, the client's and those of minus itself,
@@ -35,8 +37,9 @@ func (x index) calls() []unary {
 			continue
 		}
 		c := unary{stream: f.stream, method: x.opens[f.stream].Method, request: x.flows[f][0]}
-		if answers := x.flows[flow{f.stream, record.DirResponse}]; len(answers) > 0 {
-			c.answer = answers[0]
+		c.answers = x.flows[flow{f.stream, record.DirResponse}]
+		if len(c.answers) > 0 {
+			c.answer = c.answers[len(c.answers)-1]
 		}
 		calls = append(calls, c)
 	}
@@ -56,15 +59,22 @@ func (x index) clientCalls() []unary {
 
 func (c unary) asks() record.CallRequest { return *c.request.CallIn.CallRequest }
 
-// told is what etcd answered, all zero if it did not.
+// told is what etcd answered, all zero if it did not. Of several messages it has the highest
+// revision and newest, wherever they are said: etcd puts the revision of a list in the last one.
 func (c unary) told() record.CallAnswer {
-	if c.answer.CallIn == nil {
+	if len(c.answers) == 0 {
 		return record.CallAnswer{}
 	}
-	return *c.answer.CallIn.CallAnswer
+	all := *c.answer.CallIn.CallAnswer
+	for _, part := range c.answers {
+		all.Revision = max(all.Revision, part.CallIn.CallAnswer.Revision)
+		all.Newest = max(all.Newest, part.CallIn.CallAnswer.Newest)
+	}
+	return all
 }
 
-// answered says that the answer left for the client.
+// answered says that the whole answer left for the client. That its last message left says so,
+// as none is sent behind one that was not.
 func (c unary) answered() bool { return c.answer.TOut != 0 }
 
 // accepted is a confirmed write: etcd accepted it and the answer left.

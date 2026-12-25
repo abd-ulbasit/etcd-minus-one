@@ -42,6 +42,59 @@ func answerAs(stream, own int, newest int64) edit {
 	return both(told(stream, shows(5, newest)), told(own, shows(5, newest)))
 }
 
+// streamed makes the pages of the two refusals of a break, and those of minus, lists in parts.
+var streamed = both(moved(5, rangeAll), moved(6, rangeAll), moved(7, rangeAll), moved(8, rangeAll))
+
+// secondPart adds one more answer message to a stream of a page, sent at second t.
+func secondPart(stream int, t float64, hash string, newest int64) edit {
+	part := plain(stream, record.DirResponse, 2, t)
+	part.HashIn, part.HashOut = hash, hash
+	in, out := shows(5, newest), shows(5, newest)
+	part.CallIn, part.CallOut = &record.Call{CallAnswer: &in}, &record.Call{CallAnswer: &out}
+	return add(part)
+}
+
+func TestRefusedReadsEveryPartOfAList(t *testing.T) {
+	sent := "was sent what etcd answered"
+	// Both first messages show nothing newer than asked.
+	old := both(streamed, answerAs(5, 6, 4), answerAs(7, 8, 4))
+	refusesRows(t, []planted{
+		{"the client got a part etcd did not send", 8, Break, both(streamed, secondPart(5, 3.25, "cc", 5)), sent},
+		{"the client missed a part", 8, Break, both(streamed, secondPart(6, 3.25, "cc", 5)), sent},
+		{"the client got another second part", 8, Break,
+			both(streamed, secondPart(5, 3.25, "cc", 5), secondPart(6, 3.25, "dd", 5)), sent},
+	})
+	accepts(t, []planted{
+		{"the newer change is in the first part", 8, Break,
+			both(streamed, answerAs(7, 8, 4), secondPart(5, 3.25, "cc", 4), secondPart(6, 3.25, "cc", 4)), ""},
+		{"the newer change is in the second part", 8, Break,
+			both(old, secondPart(5, 3.25, "cc", 5), secondPart(6, 3.25, "cc", 5)), ""},
+	})
+}
+
+// A write counts only if the refused read would have shown it.
+func TestRefusedWriteIsInTheRange(t *testing.T) {
+	written := "was written after the asked revision"
+	// from makes the pages start at a key, as the next page of a list does.
+	from := func(key string) edit { return pages(func(r *record.CallRequest) { r.Key = key }, 5, 6, 7) }
+	upTo := func(end string) edit { return pages(func(r *record.CallRequest) { r.End = end }, 5, 6, 7) }
+	getOf := func(key string) edit { return both(from(key), upTo("")) }
+	// The pages reach past the prefix, and the write is there.
+	beyond := both(upTo("/registry/t"), asks(4, onKey(secrets+"ghost")))
+	refusesRows(t, []planted{
+		{"written before the page's first key", 8, Twin, from(ghost + "\x00"), written},
+		{"written before the page's first key", 8, Clean,
+			asks(5, func(r *record.CallRequest) { r.Key = ghost + "\x00" }), written},
+		{"written at the end of the range", 8, Twin, upTo(ghost), written},
+		{"written under another prefix, in the range", 8, Twin, beyond, written},
+		{"another key than the one read", 8, Twin, getOf(prefix + "other"), written},
+	})
+	accepts(t, []planted{
+		{"the page's first key was written", 8, Twin, from(ghost), ""},
+		{"the key read was written", 8, Twin, getOf(ghost), ""},
+	})
+}
+
 func TestRefusedBreakRules(t *testing.T) {
 	response := record.DirResponse
 	each, same := "every refusal was answered", "the same but for the revision"

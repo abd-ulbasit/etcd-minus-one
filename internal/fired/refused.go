@@ -2,6 +2,7 @@ package fired
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -113,7 +114,8 @@ func checkAnswer(r refusal, own unary) error {
 		return fmt.Errorf("rule: the own request is the same but for the revision: stream %d asks %+v, "+
 			"stream %d asked %+v", own.stream, own.asks(), r.stream, r.asks())
 	}
-	if !r.answered() || r.answer.HashIn != own.answer.HashIn {
+	sameBytes := func(a, b record.Message) bool { return a.HashIn == b.HashIn }
+	if !r.answered() || !slices.EqualFunc(r.answers, own.answers, sameBytes) {
 		return fmt.Errorf("rule: the client was sent what etcd answered to the own request: stream %d", r.stream)
 	}
 	return nil
@@ -139,15 +141,27 @@ func checkAllPassedOn(variant Variant, refusals []refusal, late int64) error {
 	return nil
 }
 
-// checkWrittenSince wants old and current data to differ, or the run could show nothing.
+// covers says that a read of what r asks for would have shown the key.
+func covers(r record.CallRequest, key string) bool {
+	if r.End == "" {
+		return key == r.Key
+	}
+	return key >= r.Key && key < r.End
+}
+
+// checkWrittenSince wants old and current data of a refused read to differ, or the run could show
+// nothing. So the write is of a key that this read asked for: the next page of a list starts
+// behind the keys of the one before.
 func (x index) checkWrittenSince(refusals []refusal, prefix string) error {
 	for _, c := range x.clientCalls() {
-		written := c.asks().Op == record.CallPut && strings.HasPrefix(c.asks().Key, prefix) && c.told().Accepted
+		key := c.asks().Key
+		written := c.asks().Op == record.CallPut && strings.HasPrefix(key, prefix) && c.told().Accepted
 		for _, r := range refusals {
-			if written && c.told().Revision > r.asks().Asked && c.answer.TIn < r.end.Ending.TIn {
+			if written && covers(r.asks(), key) && c.told().Revision > r.asks().Asked && c.answer.TIn < r.end.Ending.TIn {
 				return nil
 			}
 		}
 	}
-	return fmt.Errorf("rule: a key under %s was written after the asked revision and before the refusal", prefix)
+	return fmt.Errorf("rule: a key under %s that a refused read asked for was written after the asked "+
+		"revision and before the refusal", prefix)
 }
