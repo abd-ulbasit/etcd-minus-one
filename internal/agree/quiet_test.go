@@ -4,6 +4,7 @@ package agree
 // process, so none of them runs beside another test.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -287,6 +288,40 @@ func TestRow1InAFileIsWhatIsPrinted(t *testing.T) {
 		written := asMain(file)
 		if text := read(t, file); text != printed.out || text == "" || written.out != "" || written.code != printed.code {
 			t.Errorf("%s: printed %d:\n%s\nin the file, exit %d:\n%s", name, printed.code, printed.out, written.code, text)
+		}
+	}
+}
+
+// Both streams of the process go into the file while judging, and are given back after it.
+func TestBothStreamsGoIntoTheFile(t *testing.T) {
+	_, text := oneLine(t, "row 2, clean", func(file string, out, stderr *os.File) int {
+		return deliver(file, true, out, stderr, func() telling {
+			fmt.Fprintln(os.Stdout, "question 1: printed on standard output")
+			fmt.Fprintln(os.Stderr, "question 2: printed on standard error")
+			return telling{"row 2, clean", "the verdict\n", ExitOK}
+		})
+	})
+	want := "question 1: printed on standard output\nquestion 2: printed on standard error\nthe verdict\n"
+	if text != want {
+		t.Errorf("the file holds %q, want %q", text, want)
+	}
+}
+
+// A folder of another row that want.json calls row 1 is told on the screen, as row 1 is. So what etcd
+// would print about it must not be asked for.
+func TestScreenOfAFolderThatSaysItIsRow1(t *testing.T) {
+	for name, want := range map[string]string{
+		"says row 1":    `{"row":1,"variant":"twin","run":"id1"}`,
+		"row 1 is last": `{"row":2,"variant":"twin","run":"id1","row":1}`,
+		"Row 1 is last": `{"row":2,"variant":"twin","run":"id1","Row":1}`,
+	} {
+		f := goodRow(2, fired.Twin, "id1")
+		f.want, f.damage = want, brokenStore["Reliable"]
+		dir := f.write(t)
+		got := screen(t, func(out, stderr *os.File) int { return TellRun(dir, "", out, stderr) })
+		// What etcd prints would stand before the verdict.
+		if got.code != ExitRefused || got.stderr != "" || !strings.HasPrefix(got.out, "row ") {
+			t.Errorf("%s: exit %d, standard output %q, standard error %q", name, got.code, got.out, got.stderr)
 		}
 	}
 }

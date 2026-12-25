@@ -275,3 +275,29 @@ func TestRowOf(t *testing.T) {
 		}
 	}
 }
+
+// What run A saved is judged only when want.json and the log of run A tell of one row. A folder of
+// another row could otherwise have what etcd's validator found printed as if it were of row 1.
+func TestSavedOfAnotherRowIsNotJudged(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		want   string
+		row    int
+		judged bool
+	}{
+		"the row of the log":  {`{"row":1,"variant":"twin","run":"id1"}`, 1, true},
+		"another row":         {`{"row":2,"variant":"twin","run":"id1"}`, 2, false},
+		"the row twice":       {`{"row":2,"variant":"twin","run":"id1","row":1}`, 0, false},
+		"twice in other case": {`{"row":2,"variant":"twin","run":"id1","Row":1}`, 0, false},
+	} {
+		dir := good(t)
+		put(t, filepath.Join(dir, "want.json"), c.want)
+		row1 := &record.Setting{Flag: record.FlagSkipChange, Target: "DELETE:/registry/configmaps/default/ghost"}
+		lines(t, filepath.Join(dir, "a", "minus.jsonl"), record.MinusFile,
+			record.Run{ID: "id1", Part: "A", Commit: "c1", Setting: row1})
+		f := Read(dir, []int{1, 2})
+		if judged := f.Saved.Name != ""; f.RowNumber != c.row || judged != c.judged {
+			t.Errorf("%s: row %d, want %d, judged %v, want %v: %q", name, f.RowNumber, c.row, judged, c.judged, f.Problems)
+		}
+	}
+}

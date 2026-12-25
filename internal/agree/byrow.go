@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
 // span is a time, from and to both inside, in microseconds.
@@ -26,7 +27,8 @@ var rowRules = map[int]rowRule{
 	2: {theChange, listWhileLate},
 	3: {theChange, listWhileLate},
 	4: {theChange, listWhileLate},
-	5: {anyUpdate, slowUpdateAroundAnother},
+	// In row 5 the log tells of the other update, which minus saw while the row's change was out.
+	5: {theChange, slowUpdateAroundAnother},
 	6: {theChange, slowCreate},
 	7: {theChange, watchGotCreate},
 	8: {pageTwos, slowRefusedPages},
@@ -39,17 +41,11 @@ const seenLate = 5 * time.Second
 
 func during(w record.Write) span { return span{w.Start, w.End + seenLate.Microseconds()} }
 
-func theChange(_ record.Observation, change record.Write) []span { return []span{during(change)} }
+// sawARefusal says that the log of minus does not tell of the change in this row: what it first saw
+// is etcd's refusal of a page.
+func sawARefusal(row rows.Row) bool { return row.Flag == record.FlagAnswerCompacted }
 
-// anyUpdate is for row 5. Its log tells of the update that was confirmed while the other was late,
-// which may be either of the two.
-func anyUpdate(o record.Observation, _ record.Write) []span {
-	var spans []span
-	for _, w := range ghostUpdates(o) {
-		spans = append(spans, during(w))
-	}
-	return spans
-}
+func theChange(_ record.Observation, change record.Write) []span { return []span{during(change)} }
 
 // pageTwos is for row 8. Its log tells of a refusal, long after the update: etcd refuses while a page
 // two is out, so there is no time to spare on either side.
@@ -61,14 +57,4 @@ func pageTwos(o record.Observation, _ record.Write) []span {
 		}
 	}
 	return spans
-}
-
-func ghostUpdates(o record.Observation) []record.Write {
-	var updates []record.Write
-	for _, w := range o.Writes() {
-		if w.Name == ghost && w.Op == record.OpUpdate {
-			updates = append(updates, w)
-		}
-	}
-	return updates
 }

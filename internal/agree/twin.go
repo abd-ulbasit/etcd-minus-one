@@ -85,3 +85,13 @@ func slowGet(o record.Observation, change record.Write, late time.Duration) erro
 	}
 	return nil
 }
+
+func ghostUpdates(o record.Observation) []record.Write {
+	var updates []record.Write
+	for _, w := range o.Writes() {
+		if w.Name == ghost && w.Op == record.OpUpdate {
+			updates = append(updates, w)
+		}
+	}
+	return updates
+}

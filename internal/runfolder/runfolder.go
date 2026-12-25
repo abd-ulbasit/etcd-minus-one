@@ -22,9 +22,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
 
@@ -51,20 +53,20 @@ func (f *Folder) Fail(format string, args ...any) {
 	f.Problems = append(f.Problems, fmt.Sprintf(format, args...))
 }
 
-// Read reads the run folder dir. rows are the numbers of the rows that want.json may name.
+// Read reads the run folder dir. known are the numbers of the rows that want.json may name.
 // It reads everything, also after a failure, so that all reasons are told at once. Only what run A
-// saved is left alone when the row is not known: judging it prints what etcd's validators found, and
-// the folder may be of a row whose answers must not be shown.
-func Read(dir string, rows []int) *Folder {
+// saved is left alone when the row is not known, or the log of run A tells of another: judging it
+// prints what etcd's validators found, and the folder may be of a row whose answers must not be shown.
+func Read(dir string, known []int) *Folder {
 	f := &Folder{Dir: dir}
-	f.readWant(filepath.Join(dir, "want.json"), rows)
+	f.readWant(filepath.Join(dir, "want.json"), known)
 	f.LogA = readLines(f, dir, "a/minus.jsonl", record.PartA, record.ReadLog, func(l record.Log) record.Run { return l.Run })
 	f.LogB = readLines(f, dir, "b/minus.jsonl", record.PartB, record.ReadLog, func(l record.Log) record.Run { return l.Run })
 	f.Observation = readLines(f, dir, "b/observation.jsonl", record.PartB, record.ReadObservation,
 		func(o record.Observation) record.Run { return o.Run })
 	f.Metrics = readLines(f, dir, "b/metrics.jsonl", record.PartB, record.ReadMetrics,
 		func(m record.Metrics) record.Run { return m.Run })
-	if f.RowNumber != 0 {
+	if f.RowNumber != 0 && f.ranTheFlagOfTheRow() {
 		f.readSaved(filepath.Join(dir, "a", "saved"))
 	}
 	for _, name := range []string{"b/apiserver-1.log", "b/apiserver-2.log"} {
@@ -83,6 +85,18 @@ func Read(dir string, rows []int) *Folder {
 	return f
 }
 
+// ranTheFlagOfTheRow says that the log of run A was read and does not speak against the row of
+// want.json: its flag is the row's, or it has none, as in a clean run. A folder where it says no is
+// refused by whoever checks the flag.
+func (f *Folder) ranTheFlagOfTheRow() bool {
+	setting := f.LogA.Run.Setting
+	if setting == nil {
+		return false
+	}
+	row, err := rows.ByNumber(f.RowNumber)
+	return setting.Flag == "" || (err == nil && setting.Flag == row.Flag)
+}
+
 // RowOf is the RowNumber that Read would give, read from want.json alone.
 func RowOf(dir string, rows []int) int {
 	f := &Folder{}
@@ -90,7 +104,7 @@ func RowOf(dir string, rows []int) int {
 	return f.RowNumber
 }
 
-func (f *Folder) readWant(path string, rows []int) {
+func (f *Folder) readWant(path string, known []int) {
 	var want struct {
 		Row     int           `json:"row"`
 		Variant fired.Variant `json:"variant"`
@@ -108,6 +122,7 @@ func (f *Folder) readWant(path string, rows []int) {
 		f.Fail("want.json: %v", err)
 		return
 	}
+	saidRow := 0
 	for i, name := range names {
 		// encoding/json lets the last one win, so a script could say two things.
 		if slices.Contains(names[:i], name) {
@@ -116,11 +131,16 @@ func (f *Folder) readWant(path string, rows []int) {
 		if name != "row" && name != "variant" && name != "run" {
 			f.Fail("want.json: unknown field %q", name)
 		}
+		// encoding/json also takes "Row" for "row".
+		if strings.EqualFold(name, "row") {
+			saidRow++
+		}
 	}
-	if slices.Contains(rows, want.Row) {
-		f.RowNumber = want.Row
-	} else {
+	switch {
+	case !slices.Contains(known, want.Row):
 		f.Fail("want.json: unknown row %d", want.Row)
+	case saidRow == 1: // said twice, there is no telling which row the folder is of
+		f.RowNumber = want.Row
 	}
 	if !slices.Contains([]fired.Variant{fired.Break, fired.Twin, fired.Clean}, want.Variant) {
 		f.Fail("want.json: unknown variant %q", want.Variant)

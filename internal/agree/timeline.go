@@ -23,10 +23,11 @@ type moment struct {
 // timeline tells what happened, each line with the time since the confirmed change. Every time
 // is from the files. The times of minus and of the client are from clocks of one machine.
 func timeline(f *files, report fired.Report, healed questions.Healed) []string {
-	moments := []moment{
-		{f.change.End, f.change.Op + " confirmed"},
-		{report.FirstSeen, "first seen by minus"},
+	seen := "first seen by minus"
+	if sawARefusal(f.row) {
+		seen = "first refusal seen by minus"
 	}
+	moments := []moment{{f.change.End, f.change.Op + " confirmed"}, {report.FirstSeen, seen}}
 	moments = append(moments, hiddenOrDelivered(f.LogB, report)...)
 	moments = append(moments, answerMoments(f.Observation)...)
 	if healed.Round > 0 {

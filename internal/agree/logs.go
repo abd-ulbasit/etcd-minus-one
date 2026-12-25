@@ -19,7 +19,11 @@ func (f *files) checkSameChange() {
 	}
 	seen := f.flagB.FirstSeen
 	inside := func(s span) bool { return seen >= s.from && seen <= s.to }
-	if !slices.ContainsFunc(rowRules[f.row.Number].requests(f.Observation, f.change), inside) {
+	switch {
+	case slices.ContainsFunc(rowRules[f.row.Number].requests(f.Observation, f.change), inside):
+	case sawARefusal(f.row):
+		f.Fail("b/minus.jsonl: not of this run: no page two was out when etcd refused the read")
+	default:
 		f.Fail("b/minus.jsonl: not of this %s: minus first saw it %s after the answer to it",
 			f.change.Op, time.Duration(seen-f.change.End)*time.Microsecond)
 	}

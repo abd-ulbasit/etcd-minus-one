@@ -44,8 +44,22 @@ func rowWrites(number int, twin bool) []record.Write {
 	if !slices.Contains(rows.All()[number-1].Steps, rows.Create) {
 		writes = append(writes, write(record.OpCreate, "ghost", "", 3, 4))
 	}
+	// Row 7 has updates of keep of its own: 5 right before the create, and 20 as the later ones.
+	keepUpdates := func(n int, from, step float64) {
+		for i := range n {
+			start := from + float64(i)*step
+			writes = append(writes, write(record.OpUpdate, "keep", "", start, start+step/2))
+		}
+	}
+	if number == 7 {
+		keepUpdates(5, 37, 0.3)
+	}
 	writes = append(writes, timed(number, twin)...)
-	writes = append(writes, write(record.OpUpdate, "keep", "", 51, 51.5))
+	if number == 7 {
+		keepUpdates(20, 51, 0.1)
+	} else {
+		writes = append(writes, write(record.OpUpdate, "keep", "", 51, 51.5))
+	}
 	for i := range writes {
 		if writes[i].Op != record.OpDelete {
 			writes[i].Version, writes[i].Mark = strconv.Itoa(10+i), "w"+strconv.Itoa(i)

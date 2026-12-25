@@ -129,7 +129,8 @@ func TestRequestsThatBeginOnTheBound(t *testing.T) {
 	}
 	// Only the updates of ghost count: not its create, and not an update of keep.
 	o.Lines = append(o.Lines, write(record.OpCreate, "ghost", "11", 3, 4), write(record.OpUpdate, "keep", "14", 51, 52))
-	if got := anyUpdate(o, slow); !slices.Equal(got, []span{during(other), during(slow)}) {
+	// Row 5 holds its log against the first update alone. minus saw the other one while that was out.
+	if got := rowRules[5].requests(o, slow); !slices.Equal(got, []span{during(slow)}) {
 		t.Errorf("row 5 looks at %v", got)
 	}
 	// The lines need not stand in the order asked. The first one asked from the end of the update on counts.
@@ -230,9 +231,14 @@ func TestEdgesOfThePageOfARefusal(t *testing.T) {
 		"ends as minus sees it":   {55.35, 55.45, true},
 		"begins just after":       {55.451, 55.5, false},
 		"ends just before":        {55.35, 55.449, false},
+		// The list of the round is then out when minus sees the refusal, which is not enough.
+		"only a list is out": {55.46, 55.5, false},
 	} {
 		f := goodRow(8, fired.Clean, "id1")
 		f.editAnswers(expiredPage, func(a *record.Answer) { a.Start, a.End = at(c.from), at(c.to) })
+		if name == "only a list is out" {
+			f.editAnswers(startsAt(55.2), endAt(55.455))
+		}
 		reasons := Judge(f.write(t)).Refusals
 		if (len(reasons) == 0) != c.of {
 			t.Errorf("%s: %q", name, reasons)
@@ -240,7 +246,7 @@ func TestEdgesOfThePageOfARefusal(t *testing.T) {
 	}
 }
 
-// Rows 5 and 8 may have a page two refused before the change: an answer, not a failure.
+// Row 8 may have a page two refused before the change: an answer, not a failure.
 func TestRefusedPageBeforeTheChange(t *testing.T) {
 	t.Parallel()
 	f := goodRow(8, fired.Clean, "id1")
@@ -249,4 +255,52 @@ func TestRefusedPageBeforeTheChange(t *testing.T) {
 		a.OK, a.Version, a.Objects, a.Expired = false, "", record.Objects{}, &yes
 	})
 	accepted(t, f)
+}
+
+// Row 8: what minus first saw is a refusal of a page, long after the update, and is called that.
+func TestWhatRow8CallsTheFirstSight(t *testing.T) {
+	t.Parallel()
+	f := goodRow(8, fired.Clean, "id1")
+	run := Judge(f.write(t))
+	if text := run.String(); !strings.Contains(text, "first refusal seen by minus") ||
+		strings.Contains(text, "first seen by minus") {
+		t.Errorf("the timeline of row 8:\n%s", text)
+	}
+	f.editAnswers(expiredPage, func(a *record.Answer) { a.Start = at(55.46) })
+	refused(t, f.write(t), "b/minus.jsonl: not of this run: no page two was out when etcd refused the read")
+}
+
+// Row 7: the create follows 5 updates of keep at once. The rule of every row stays: watch 1 has to
+// show the last of them before the create begins, so the client of run B has to wait for it.
+func TestFifthUpdateOfKeepInRow7(t *testing.T) {
+	t.Parallel()
+	f := goodRow(7, fired.Clean, "id1")
+	var fifth record.Write
+	updates := 0
+	for _, w := range f.observation.Writes() {
+		if w.Name == keep && w.Op == record.OpUpdate && w.Start < at(39) {
+			fifth, updates = w, updates+1
+		}
+	}
+	if updates != 5 {
+		t.Fatalf("%d updates of keep before the create, want 5", updates)
+	}
+	for i, line := range f.observation.Lines {
+		if w, ok := line.(record.Watch); ok && w.Watch == 1 && w.Version == fifth.Version {
+			w.T = at(39.05)
+			f.observation.Lines[i] = w
+		}
+	}
+	refused(t, f.write(t), "already wrong before the create: the watch never shows the update of keep")
+}
+
+// Row 5: the other write is an update of ghost. An update of keep inside the slow one is not it.
+func TestTwinOfRow5WantsAnotherUpdateOfGhost(t *testing.T) {
+	t.Parallel()
+	slow := write(record.OpUpdate, "ghost", "12", 39, 41)
+	ofKeep := write(record.OpUpdate, "keep", "13", 39.5, 40)
+	o := record.Observation{Lines: []record.ObservationLine{slow, ofKeep}}
+	if err := slowUpdateAroundAnother(o, slow, 2*time.Second); err == nil {
+		t.Error("an update of keep passed for the other update of ghost")
+	}
 }
