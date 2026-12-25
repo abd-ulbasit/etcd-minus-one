@@ -81,6 +81,9 @@ func writtenVersion(write record.Write, body []byte) (string, error) {
 	switch {
 	case o.Kind != "ConfigMap":
 		return "", fmt.Errorf("the answer is a %q, not a ConfigMap", o.Kind)
+	// keep and ghost both count their marks from w1: the mark alone does not say which was written.
+	case o.Metadata.Name != write.Name:
+		return "", fmt.Errorf("the answer is about %q, not %s", o.Metadata.Name, write.Name)
 	case o.Metadata.ResourceVersion == "":
 		return "", errors.New("the answer has no version")
 	}

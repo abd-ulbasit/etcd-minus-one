@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,6 +148,28 @@ func TestTheTimeOfAnEventIsWhenItArrived(t *testing.T) {
 	}
 	if got := lines[3].(record.Watch); got.T < ended {
 		t.Errorf("%+v, but the answer ended after %d", got, ended)
+	}
+}
+
+// The judge asks whether a watch was open before the next write. A time from before the server
+// answered would say so too early.
+func TestTheTimeOfOpenIsWhenTheWatchWasOpen(t *testing.T) {
+	var f *fake
+	var answered atomic.Int64
+	f = newFake(t, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(10 * time.Millisecond) // so that a time taken before the request is surely older
+		answered.Store(f.config.Clock.Now())
+		w.(http.Flusher).Flush()
+	})
+	done, err := f.Watch(context.Background(), 3, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if open := f.lines(t)[0].(record.Watch); open.T < answered.Load() {
+		t.Errorf("%+v, but the server answered only at %d", open, answered.Load())
 	}
 }
 

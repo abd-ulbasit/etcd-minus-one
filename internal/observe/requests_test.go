@@ -125,6 +125,8 @@ func TestAWriteWithoutItsMarkIsNotConfirmed(t *testing.T) {
 		"no data":                 {keepObject, "does not have the mark"},
 		"another write":           {with(`{"w9":""}`), "does not have the mark"},
 		"a field that is no mark": {with(`{"w1":"","w2":"","at":""}`), "no mark"},
+		// Both objects count their marks from w1, so only the name tells them apart.
+		"the other object": {strings.Replace(with(`{"w1":"","w2":""}`), `"keep"`, `"ghost"`, 1), "is about"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t, answer(200, c.body))
