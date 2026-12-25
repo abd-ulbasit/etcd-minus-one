@@ -1,7 +1,9 @@
 # etcd minus one: what we are building
 
-Status: accepted by the owner on 2026-12-23. Being built, one milestone at a time.
-Three points of milestone 3 were changed later, with the owner's yes: see [Decisions](#decisions).
+Status: accepted by the owner on 2026-12-23. Being built, one milestone at a time. On 2026-12-26 the owner decided to stop
+after milestone 2 for now. Milestones 3 to 5 stay in the plan. This is not the stop rule under
+[Risks and when to stop](#risks-and-when-to-stop).
+Three points of milestone 3 and two of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
 ## In one minute
@@ -126,7 +128,8 @@ The API server restart ends both watches, so question 3 stops there. Questions 1
 new watch, and clean runs and twins must be right there too. In the break and the twin of row 7 etcd is stopped
 twice. After each stop the client only tries a get and a list, until both succeed, for at most 60 seconds. A failed try is not an
 answer. The pair that succeeds is judged like any other. The time is written down. All questions must be yes on every
-clean run and every legal twin. A break only counts if the log shows that the flag did its work.
+clean run and every legal twin. Only for a "no" on kine is there another rule: decision 7 [below](#decisions).
+A break only counts if the log shows that the flag did its work.
 
 ### In a whole cluster
 
@@ -222,11 +225,11 @@ Neither proves that etcd or Kubernetes is correct, and we never write that they 
 
 | You | Claude |
 |---|---|
-| Before each row, write what you expect: what people see, whether it heals, who notices | Builds `minus`, the runs and the tables |
+| Read the table and ask about each row: what people see, whether it heals, who notices. Predicting a row before reading it is up to you | Builds `minus`, the runs and the tables |
 | Read each promise and its twin. Is the twin really legal? | Shows the etcd document or source line behind each promise |
 | Read the model line by line, remove one condition yourself, predict, run it | Writes the model and explains any line you ask about |
 | Explain each surprise in [the notebook](NOTEBOOK.md) in your own words | Shows the request log and the API server code behind it |
-| Find the planted mistake, once per milestone | Has a separate session hide it, and reveals it after your answer |
+| If you like, find the planted mistake, once per milestone | Has a separate session hide it, and reveals it after your answer |
 
 **What you will learn:** how the API server really uses etcd, what a watch is and why Kubernetes depends on it,
 optimistic locking, compaction, how to say exactly what a system promises, and how to check it.
@@ -260,6 +263,16 @@ Taken by the owner on 2026-12-25, for milestone 3. Each one asks for less than t
 4. **One real node instead of several.** None of the four rows needs a second one, and each one more costs memory.
 5. **No watch of our own is judged in a cluster, and there is no second client.** Other programs write the same objects. So milestone 3 does not show missed watch events directly, and its results say so.
 6. **What the node runs counts from 3 minutes after the last request, stop or restart, and a difference between it and the lists needs two rounds in a row.** Programs in a cluster retry at growing intervals, and the kubelet starts a container before it reports it.
+
+Taken by the owner on 2026-12-26, for milestone 4. The first takes back a rule for kine that stays as it is for etcd. The second
+takes something out of the count of broken promises, on kine only.
+
+7. **A "no" on kine is a result.** On etcd a clean run in which a question is answered no is thrown away, because it means that something of ours is wrong. On kine it could also mean that kine did not keep a promise, and that is what milestone 4 asks. So there the run counts, and the "no" is written down. One such run is not enough to call a promise of kine broken: that needs more runs to compare with, without `minus` and on etcd. If etcd gives the same "no" there, the cause is ours, and kine is not blamed for it. How many runs that takes is written in the design of milestone 4, before the first run that counts.
+8. **On kine, two kinds of failure get a line of their own, beside the nine promises.** On etcd nothing changes. One is an old answer that has every write confirmed before it was asked, but does not match the history at the revision it names. A read from cleaned-up history that is answered instead of refused is not of this kind: it breaks promise 8. The other is a "you are up to date" that is true, but older than what the watch already has. Counting either as one of the nine could accuse kine of the wrong thing. etcd's checker calls the second kind Bookmarkable, its name for a broken promise 4 too, so the result says which of the two it was. How often each kind was seen is always written down, also when it is never.
+
+Taken by the owner on 2026-12-26, for all milestones.
+
+9. **The owner makes no predictions.** Nothing waits for them, and results are told and published as soon as they are there. The notebook and the hunt for a planted mistake are optional and hold nothing up. Pages with results still say so at the top, for readers who want to predict first.
 
 ## Evidence
 

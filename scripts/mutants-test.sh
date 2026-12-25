@@ -104,14 +104,22 @@ expect fail $'INVERT_LOOPCTRL\tlived\t4\tif a < b \{ continue'
 expect fail 'internal/p/p.go:6:4 INVERT_LOOPCTRL lived'
 source_file && tests '1 2 2' '2 1 2'
 
-# A package can be run in two halves, to fit in the parts of CI: the negated conditions, and every other
-# kind. Each half looks only at its own allowed lines, and one of them at the changes by hand.
+# A package can be run in shares, to fit in the parts of CI: the negated conditions and every other kind,
+# or that other one in two again. Each share looks only at its own allowed lines, and one of them at the
+# changes by hand.
 printf 'package p\n\nfunc Max(a, b int) int {\n\tif a > b {\n\t\treturn a\n\t}\n\treturn b + 1\n}\n' >"$dir/internal/p/p.go"
 tests '1 2 3' '2 1 2' && allow "$equivalent" && hand "$(change 'return a' 'return b')"
 expect pass 'p:negation: 1 mutants, 1 killed, 0 allowed' p:negation
 expect pass 'p:rest: 3 mutants, 2 killed, 1 allowed' p:rest
 expect fail 'no mutants' p:other
-hand && source_file && tests '1 2 2' '2 1 2'
+printf 'package p\n\nfunc Max(a, b int) int {\n\tif a > b && b > 0 {\n\t\treturn a\n\t}\n\treturn b + 1\n}\n' >"$dir/internal/p/p.go"
+tests '1 2 3' '2 1 2' '2 0 1' && allow "$(row lived 'if a > b && b > 0 {' 'left alive for this test')"
+expect pass 'p:swaps: 3 mutants, 2 killed, 1 allowed' p:swaps
+expect pass 'p:others: 2 mutants, 2 killed, 0 allowed' p:others
+# A kind that no share takes would otherwise be a line that nobody looks at.
+allow "$(printf 'internal/p/p.go\tCONDITIONAL_BOUNDARY\tlived\t7\tif a > b {\ta wrong name')"
+for share in p p:rest p:others p:negation; do expect fail 'not needed' "$share"; done
+hand && allow "$equivalent" && source_file && tests '1 2 2' '2 1 2'
 
 # A TMPDIR that ends in a slash, as on a Mac, must not leave "//" in the paths that tests are given.
 printf 'package p\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\nfunc TestTemp(t *testing.T) {\n\tif strings.Contains(os.TempDir(), "//") || Max(1, 2) != 2 || Max(2, 1) != 2 {\n\t\tt.Error(os.TempDir())\n\t}\n}\n' \
