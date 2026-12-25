@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -92,8 +93,13 @@ func shuffled(l record.Log, random *rand.Rand) record.Log {
 	return l
 }
 
-// Whatever file is read, Check must not panic, and a break it accepts gave the change to nobody.
+// Whatever file is read, Check and CheckRow must not panic. A break that Check accepts gave the
+// change to nobody, one of rows 2 to 4 is about a change that did arrive, and what is accepted of
+// rows 5 to 9 has the property that checkAccepted asks of it.
 func FuzzCheck(f *testing.F) {
+	for _, l := range nearMisses() {
+		f.Add(write(f, l))
+	}
 	for _, variants := range goodRows {
 		for _, build := range variants {
 			f.Add(write(f, build()))
@@ -121,5 +127,77 @@ func FuzzCheck(f *testing.F) {
 				t.Errorf("accepted a break of row %d that no watch got: %+v", number, report)
 			}
 		}
+		for number := 5; number <= 9; number++ {
+			for _, variant := range []Variant{Break, Twin, Clean} {
+				if report, err := CheckRow(l, row(number), variant); err == nil {
+					checkAccepted(t, l, number, variant, report)
+				}
+			}
+		}
 	})
+}
+
+// nearMisses are logs that one rule each refuses. As seeds they make the fuzz test fail, without
+// any fuzzing, if that rule is gone and checkAccepted asks for what the rule gives.
+func nearMisses() []record.Log {
+	edited := func(build func() record.Log, e edit) record.Log {
+		l := build()
+		e(&l)
+		return l
+	}
+	held := did(1, 2, record.DidHeld)
+	// A second altered get on a higher stream: the first marked message is still the one of the
+	// good break, so only the rule that one is marked refuses these.
+	second := rpc(9, get, 8, read(keep), shows(5, 2))
+	theCall(second, record.DirRequest, func(m record.Message) record.Message {
+		return altered(m, func(r *record.CallRequest) { r.Asked = 4 })
+	})
+	twoMarks := add(second...)
+	return []record.Log{
+		edited(lostBreak, add(answer(2, 3, 2.6, 7, created))),
+		edited(conditionalBreak, twoMarks),
+		edited(staleBreak, twoMarks),
+		edited(restoreTwin, held),
+		edited(refusedBreak, held),
+		edited(lostClean, held),
+	}
+}
+
+// checkAccepted asks of an accepted log of rows 5 to 9 what must hold of it. It reads the lines
+// itself, so that it shares no code with the check.
+func checkAccepted(t *testing.T, l record.Log, number int, variant Variant, report Report) {
+	var marks []string
+	own, delivered := 0, false
+	for _, line := range l.Lines {
+		switch each := line.(type) {
+		case record.Open:
+			if each.For != 0 {
+				own++
+			}
+		case record.Message:
+			if each.Did != record.DidNothing {
+				marks = append(marks, each.Did)
+			}
+			if each.WatchResponse != nil {
+				for _, e := range each.EventsOut {
+					delivered = delivered || e.Revision == report.Revision
+				}
+			}
+		}
+	}
+	var broken bool
+	switch {
+	case variant == Clean || number == 7 || number == 8:
+		broken = len(marks) != 0
+	case number == 6 && variant == Break:
+		broken = delivered || own != 1
+	case variant == Break: // rows 5 and 9
+		broken = !slices.Equal(marks, []string{record.DidAltered})
+	default: // the twins of rows 5, 6 and 9
+		broken = !slices.Equal(marks, []string{record.DidHeld})
+	}
+	if broken {
+		t.Errorf("accepted a %s of row %d with marks %q, %d calls of minus, create sent: %t",
+			variant, number, marks, own, delivered)
+	}
 }

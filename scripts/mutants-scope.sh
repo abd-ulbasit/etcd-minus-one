@@ -5,13 +5,15 @@
 # It uses root, say, die and mutate of the script that sources it.
 # shellcheck disable=SC2154,SC2034 # set there and read there
 
-# Each line is one part of the CI job. agree takes longest, so it is in two halves in two parts. The
-# others are spread by their time in CI, and by where judge code is still to be added.
+# Each line is one part of the CI job. They are spread by their time in CI, so that no part takes over
+# 10 minutes. agree and fired take longest, so each is in two halves in two parts.
 parts=(
   "agree:rest"
   "agree:negation breaks noticed"
-  "questions storejudge follow"
-  "record fired runfolder rows"
+  "questions"
+  "record storejudge runfolder follow rows"
+  "fired:rest"
+  "fired:negation"
 )
 read -ra packages <<<"${parts[*]}"
 
