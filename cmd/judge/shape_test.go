@@ -1,0 +1,131 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"go.etcd.io/etcd/tests/v3/robustness/model"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+)
+
+var variants = []fired.Variant{fired.Break, fired.Twin, fired.Clean}
+
+func planOf(t *testing.T, number int, variant fired.Variant) plan {
+	t.Helper()
+	row, err := rows.ByNumber(number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan{row: row, variant: variant}
+}
+
+func TestShapeAcceptsTheRunOfEveryRow(t *testing.T) {
+	for _, row := range rows.All() {
+		for _, variant := range variants {
+			reports, stored := tell(row.Number, variant, "")
+			if err := checkShape(planOf(t, row.Number, variant), reports, stored); err != nil {
+				t.Errorf("row %d, %s: %v", row.Number, variant, err)
+			}
+		}
+	}
+}
+
+// A rule that has nothing to look at must not pass.
+func TestShapeRefusesNothing(t *testing.T) {
+	for _, row := range rows.All() {
+		for _, variant := range variants {
+			if parts[row.Number] == nil || shapes[row.Number] == nil {
+				t.Fatalf("row %d has no part or no rule", row.Number)
+			}
+			if err := checkShape(planOf(t, row.Number, variant), nil, nil); err == nil {
+				t.Errorf("row %d, %s: nothing was accepted", row.Number, variant)
+			}
+			reports, stored := tell(row.Number, variant, "")
+			reports[1].Watch = nil
+			if err := checkShape(planOf(t, row.Number, variant), reports, stored); err == nil {
+				t.Errorf("row %d, %s: a run without a watch was accepted", row.Number, variant)
+			}
+		}
+	}
+}
+
+func TestShapeRefusesNoWriteAfterTheRowsPart(t *testing.T) {
+	for _, row := range rows.All() {
+		for _, variant := range variants {
+			reports, stored := tell(row.Number, variant, "no last write")
+			refused(t, planOf(t, row.Number, variant), reports, stored, "no write after the row's part")
+		}
+	}
+}
+
+func refused(t *testing.T, p plan, reports reportsOf, stored []model.EtcdRequest, want string) {
+	t.Helper()
+	err := checkShape(p, reports, stored)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("row %d, %s: want an error with %q, got %v", p.row.Number, p.variant, want, err)
+		return
+	}
+	t.Logf("row %d, %s: %v", p.row.Number, p.variant, err)
+}
+
+// Each mistake is refused by the rule that is there for it.
+func TestShapeRefusesEachMistake(t *testing.T) {
+	all, held := variants, []fired.Variant{fired.Break, fired.Twin}
+	unheld := []fired.Variant{fired.Twin, fired.Clean}
+	only := []fired.Variant{fired.Break}
+	for _, c := range []struct {
+		row      int
+		variants []fired.Variant
+		mistake  string
+		want     string
+	}{
+		{1, all, "", ""},
+		{2, all, "no update", `are ["create" "delete"]`},
+		{2, all, "no delete", `are ["create" "update"]`},
+		{2, all, "a change in between", "between the update"},
+		{3, all, "no create", `are [], want ["create"]`},
+		{4, all, "updated too", `are ["create" "update"], want ["create"]`},
+		{5, all, "one update", `want ["create" "update" "update"]`},
+		{5, all, "one client", "only one client"},
+		{5, all, "another revision", "not from one"},
+		{5, all, "second too soon", "less than 500ms"},
+		{5, held, "second after the first came back", "never both in flight"},
+		{6, all, "no create", `the changes of`},
+		{6, all, "no read", "no read of " + ghost + " after its create"},
+		{6, only, "not deleted", `want ["create" "delete"]`},
+		{7, all, "no write after the put-back", "0 writes of " + keep + " after the put-back"},
+		{7, only, "copy after the create", "did not keep"},
+		{7, all, "create before the updates", "0 of the 5 updates"},
+		{7, all, "four updates", "4 of the 5 updates"},
+		{7, all, "no read", "no read of " + ghost},
+		{8, all, "no first list", "no list of"},
+		{8, all, "no second list", "no second list"},
+		{8, all, "nothing written", "was written after the list"},
+		{8, all, "no compaction", "the old list is still there"},
+		{8, all, "still there", "the old list is still there"},
+		{8, unheld, "answered", "want the old list refused"},
+		{8, only, "refused", "but it was refused"},
+		{9, all, "no update", "was updated"},
+		{9, all, "no read", "not two reads"},
+		{9, all, "one read", "not two reads"},
+		{9, all, "a write before the reads", "not two reads"},
+	} {
+		if c.mistake == "" {
+			continue
+		}
+		for _, variant := range c.variants {
+			reports, stored := tell(c.row, variant, c.mistake)
+			refused(t, planOf(t, c.row, variant), reports, stored, c.want)
+		}
+	}
+}
+
+// What cannot be seen: in a twin nothing is lost, wherever the copy was made.
+func TestShapeCannotSeeWhereTheCopyOfATwinWasMade(t *testing.T) {
+	reports, stored := tell(7, fired.Twin, "copy after the create")
+	if err := checkShape(planOf(t, 7, fired.Twin), reports, stored); err != nil {
+		t.Error(err)
+	}
+}
