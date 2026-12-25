@@ -22,13 +22,10 @@ var (
 
 func at(seconds int) int64 { return deleted.Add(time.Duration(seconds) * time.Second).UnixMicro() }
 
-func observation() record.Observation {
-	return record.Observation{Run: record.Run{ID: "r1"}, Lines: []record.ObservationLine{
-		record.Write{Start: at(-60), End: at(-59), Op: record.OpCreate, Name: "ghost", OK: true},
-		record.Write{Start: at(0), End: at(1), Op: record.OpDelete, Name: "ghost", OK: true},
-		record.Restart{Start: at(1200), Ready: at(1210)},
-	}}
-}
+// window is that of the run of these tests, and runID its ID.
+func window() Window { return Window{Change: "delete", From: at(0), To: at(1200)} }
+
+const runID = "r1"
 
 func sample(seconds int, name, value string) record.Metric {
 	return record.Metric{T: at(seconds), Name: name, Value: value}
@@ -54,7 +51,7 @@ const (
 
 func find(t *testing.T, m record.Metrics, log string) Set {
 	t.Helper()
-	set, err := Signals(observation(), m, strings.NewReader(before+log+after))
+	set, err := Signals(runID, window(), m, strings.NewReader(before+log+after))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +138,7 @@ func TestLogLevelsAndWindow(t *testing.T) {
 	for _, c := range cases {
 		log := header(c.level, c.seconds, "1") + "a.go:1] x\n"
 		// Order in the file does not matter: klog's lines are not always in order of time.
-		set, err := Signals(observation(), metrics(), strings.NewReader(after+log+before))
+		set, err := Signals(runID, window(), metrics(), strings.NewReader(after+log+before))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,15 +167,13 @@ func TestNumbersInAMessage(t *testing.T) {
 
 func TestLogOverNewYear(t *testing.T) {
 	end := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	o := observation()
-	o.Lines[1] = record.Write{Start: end.Add(-time.Minute).UnixMicro(), Op: record.OpDelete, OK: true}
-	o.Lines[2] = record.Restart{Start: end.Add(time.Minute).UnixMicro()}
-	m := record.Metrics{Run: o.Run, Lines: []record.Metric{
+	w := Window{Change: "delete", From: end.Add(-time.Minute).UnixMicro(), To: end.Add(time.Minute).UnixMicro()}
+	m := record.Metrics{Run: record.Run{ID: runID}, Lines: []record.Metric{
 		{T: end.Add(-90 * time.Second).UnixMicro(), Name: "a_total", Value: "1"},
 		{T: end.UnixMicro(), Name: "a_total", Value: "1"},
 	}}
 	log := "I1231 23:58:00.000000 1 a.go:1] start\nW0101 00:00:01.000000 1 a.go:1] x\nI0101 00:01:00.000000 1 a.go:1] stop\n"
-	set, err := Signals(o, m, strings.NewReader(log))
+	set, err := Signals(runID, w, m, strings.NewReader(log))
 	if err != nil || len(set) != 1 {
 		t.Fatalf("got %v, %v", set, err)
 	}
@@ -188,7 +183,7 @@ func TestLogOverNewYear(t *testing.T) {
 func TestLogReadError(t *testing.T) {
 	broken := errors.New("disk gone")
 	log := io.MultiReader(strings.NewReader(before+after), iotest.ErrReader(broken))
-	set, err := Signals(observation(), metrics(), log)
+	set, err := Signals(runID, window(), metrics(), log)
 	if set != nil || !errors.Is(err, broken) {
 		t.Fatalf("got %v, %v", set, err)
 	}
@@ -197,7 +192,7 @@ func TestLogReadError(t *testing.T) {
 // Each of these would otherwise give an empty or half set that looks like "nothing was noticed".
 func TestHolesAreRefused(t *testing.T) {
 	type run struct {
-		o   record.Observation
+		w   Window
 		m   record.Metrics
 		log string
 	}
@@ -205,15 +200,10 @@ func TestHolesAreRefused(t *testing.T) {
 		edit func(*run)
 		want string
 	}{
-		"no delete":            {func(r *run) { r.o.Lines = r.o.Lines[2:] }, "0 deletes"},
-		"a failed delete":      {func(r *run) { r.o.Lines[1] = record.Write{Start: at(0), Op: record.OpDelete} }, "failed"},
-		"two deletes":          {func(r *run) { r.o.Lines = append(r.o.Lines, r.o.Lines[1]) }, "2 deletes"},
-		"no restart":           {func(r *run) { r.o.Lines = r.o.Lines[:2] }, "0 restarts"},
-		"two restarts":         {func(r *run) { r.o.Lines = append(r.o.Lines, r.o.Lines[2]) }, "2 restarts"},
-		"restart too early":    {func(r *run) { r.o.Lines[2] = record.Restart{Start: at(0)} }, "not after"},
+		"restart too early":    {func(r *run) { r.w.To = at(0) }, "not after the delete"},
 		"another run":          {func(r *run) { r.m.Run.ID = "r2" }, "run r2"},
 		"metrics start late":   {func(r *run) { r.m.Lines = r.m.Lines[1:] }, "before the delete"},
-		"metrics stop early":   {func(r *run) { r.m.Lines = r.m.Lines[:1] }, "after the delete"},
+		"metrics stop early":   {func(r *run) { r.m.Lines = r.m.Lines[:1] }, "one after it"},
 		"metric times go back": {func(r *run) { r.m.Lines = append(r.m.Lines, sample(-40, "a_total", "1")) }, "go back"},
 		"a value":              {func(r *run) { r.m.Lines[1].Value = "many" }, "many"},
 		"empty log":            {func(r *run) { r.log = "" }, "no log line"},
@@ -229,18 +219,36 @@ func TestHolesAreRefused(t *testing.T) {
 		"a date that is not":   {func(r *run) { r.log += "E1345 13:00:00.000000 1 a.go:1] x\n" }, "1345"},
 	}
 	for name, c := range cases {
-		r := run{observation(), metrics(), before + after}
+		r := run{window(), metrics(), before + after}
 		c.edit(&r)
-		set, err := Signals(r.o, r.m, strings.NewReader(r.log))
+		set, err := Signals(runID, r.w, r.m, strings.NewReader(r.log))
 		if set != nil || err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, %v", name, set, err)
 		}
 	}
 }
 
+// The reasons name the change of the row, and the window starts where it is given.
+func TestAnotherKindOfChange(t *testing.T) {
+	for _, change := range []string{"create", "update"} {
+		w := Window{Change: change, From: at(100), To: at(1200)}
+		m := metrics(sample(90, "a_total", "1"), sample(110, "b_total", "1"))
+		early := header("E", 99, "1") + "a.go:1] early\n" + header("E", 100, "1") + "a.go:1] in time\n"
+		set, err := Signals(runID, w, m, strings.NewReader(before+early+after))
+		want := Set{{Kind: Metric, Name: "b_total"}: true, {Kind: LogLine, Name: "E a.go:#] in time"}: true}
+		if err != nil || !reflect.DeepEqual(set, want) {
+			t.Errorf("%s: got %v, %v", change, set, err)
+		}
+		if _, err := Signals(runID, w, m, strings.NewReader(after)); err == nil ||
+			!strings.Contains(err.Error(), "starts after the "+change) {
+			t.Errorf("%s: got %v", change, err)
+		}
+	}
+}
+
 // A reading at the delete is the state before it, and one at the restart still counts.
 func TestReadingsAtTheEndsOfTheWindow(t *testing.T) {
-	o := observation()
+	w, run := window(), record.Run{ID: runID}
 	lines := []record.Metric{sample(0, "a_total", "1")}
 	// Readings exactly as far apart as is still accepted.
 	for seconds := 90; seconds < 1200; seconds += 90 {
@@ -249,13 +257,13 @@ func TestReadingsAtTheEndsOfTheWindow(t *testing.T) {
 	lines = append(lines, sample(1200, "a_total", "2"))
 	// All series of one reading have the same time, which is not time going back.
 	lines = append(lines, sample(1200, "b_total", "1"))
-	set, err := Signals(o, record.Metrics{Run: o.Run, Lines: lines}, strings.NewReader(before+after))
+	set, err := Signals(runID, w, record.Metrics{Run: run, Lines: lines}, strings.NewReader(before+after))
 	want := Set{{Kind: Metric, Name: "a_total"}: true, {Kind: Metric, Name: "b_total"}: true}
 	if err != nil || !reflect.DeepEqual(set, want) {
 		t.Fatalf("got %v, %v", set, err)
 	}
 	// But a reading at the delete says nothing about what came after it.
-	if _, err := Signals(o, record.Metrics{Run: o.Run, Lines: lines[:1]}, strings.NewReader(before+after)); err == nil {
+	if _, err := Signals(runID, w, record.Metrics{Run: run, Lines: lines[:1]}, strings.NewReader(before+after)); err == nil {
 		t.Fatal("metrics that stop at the delete were accepted")
 	}
 }
@@ -270,7 +278,7 @@ func TestLastReadingBeforeTheRestart(t *testing.T) {
 			m.Lines = append(m.Lines, sample(seconds, "up_total", "1"))
 		}
 		m.Lines = append(m.Lines, sample(last, "up_total", "1"))
-		_, err := Signals(observation(), m, strings.NewReader(before+after))
+		_, err := Signals(runID, window(), m, strings.NewReader(before+after))
 		if (err == nil) != accepted {
 			t.Errorf("last reading at %ds: got %v", last, err)
 		}
@@ -280,11 +288,11 @@ func TestLastReadingBeforeTheRestart(t *testing.T) {
 // With a restart sooner than the longest silence, only the readings themselves say whether the
 // window was covered. A reading after the restart does not: the counters have fallen to 0 by then.
 func TestShortWindow(t *testing.T) {
-	o := observation()
-	o.Lines[2] = record.Restart{Start: at(60)}
+	w := window()
+	w.To = at(60)
 	for last, accepted := range map[int]bool{60: true, 0: false, 70: false} {
-		m := record.Metrics{Run: o.Run, Lines: []record.Metric{sample(-10, "up_total", "1"), sample(last, "up_total", "1")}}
-		_, err := Signals(o, m, strings.NewReader(before+after))
+		m := record.Metrics{Run: record.Run{ID: runID}, Lines: []record.Metric{sample(-10, "up_total", "1"), sample(last, "up_total", "1")}}
+		_, err := Signals(runID, w, m, strings.NewReader(before+after))
 		if (err == nil) != accepted {
 			t.Errorf("last reading at %ds: got %v", last, err)
 		}
@@ -292,16 +300,14 @@ func TestShortWindow(t *testing.T) {
 }
 
 func TestLogFromTheYearBeforeTheDelete(t *testing.T) {
-	o := observation()
 	start := time.Date(2027, 1, 1, 0, 0, 30, 0, time.UTC)
-	o.Lines[1] = record.Write{Start: start.UnixMicro(), Op: record.OpDelete, OK: true}
-	o.Lines[2] = record.Restart{Start: start.Add(time.Minute).UnixMicro()}
-	m := record.Metrics{Run: o.Run, Lines: []record.Metric{
+	w := Window{Change: "delete", From: start.UnixMicro(), To: start.Add(time.Minute).UnixMicro()}
+	m := record.Metrics{Run: record.Run{ID: runID}, Lines: []record.Metric{
 		{T: start.UnixMicro(), Name: "a_total", Value: "1"},
 		{T: start.UnixMicro() + 1, Name: "a_total", Value: "1"},
 	}}
 	log := "I1231 23:59:00.000000 1 a.go:1] start\nW0101 00:00:40.000000 1 a.go:1] x\nI0101 00:02:00.000000 1 a.go:1] stop\n"
-	set, err := Signals(o, m, strings.NewReader(log))
+	set, err := Signals(runID, w, m, strings.NewReader(log))
 	if err != nil || len(set) != 1 {
 		t.Fatalf("got %v, %v", set, err)
 	}
@@ -318,7 +324,7 @@ func TestCountersBehindAGauge(t *testing.T) {
 func TestTimesThatGoBackBehindTheRestart(t *testing.T) {
 	m := metrics()
 	m.Lines = append(m.Lines, sample(1201, "a_total", "1"), sample(10, "a_total", "1"))
-	_, err := Signals(observation(), m, strings.NewReader(before+after))
+	_, err := Signals(runID, window(), m, strings.NewReader(before+after))
 	if err == nil || !strings.Contains(err.Error(), "times go back") {
 		t.Fatalf("got %v", err)
 	}
@@ -326,7 +332,7 @@ func TestTimesThatGoBackBehindTheRestart(t *testing.T) {
 
 func TestLogThatStartsAsTheDeleteDoes(t *testing.T) {
 	log := header("I", 0, "1") + "a.go:1] first\n" + after
-	if _, err := Signals(observation(), metrics(), strings.NewReader(log)); err != nil {
+	if _, err := Signals(runID, window(), metrics(), strings.NewReader(log)); err != nil {
 		t.Fatal(err)
 	}
 }

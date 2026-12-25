@@ -20,12 +20,11 @@ type moment struct {
 	what string
 }
 
-// timeline tells what happened, each line with the time since the confirmed delete. Every time
+// timeline tells what happened, each line with the time since the confirmed change. Every time
 // is from the files. The times of minus and of the client are from clocks of one machine.
 func timeline(f *files, report fired.Report, healed questions.Healed) []string {
-	deleted, _ := ghostDelete(f.Observation)
 	moments := []moment{
-		{deleted.End, "delete confirmed"},
+		{f.change.End, f.change.Op + " confirmed"},
 		{report.FirstSeen, "first seen by minus"},
 	}
 	moments = append(moments, hiddenOrDelivered(f.LogB, report)...)
@@ -38,13 +37,13 @@ func timeline(f *files, report fired.Report, healed questions.Healed) []string {
 	slices.SortStableFunc(moments, func(a, b moment) int { return cmp.Compare(a.t, b.t) })
 	var lines []string
 	for _, m := range moments {
-		lines = append(lines, fmt.Sprintf("%12s  %s", sinceDelete(deleted, m.t), m.what))
+		lines = append(lines, fmt.Sprintf("%12s  %s", sinceChange(f.change, m.t), m.what))
 	}
 	return lines
 }
 
-func sinceDelete(deleted record.Write, t int64) time.Duration {
-	return (time.Duration(t-deleted.End) * time.Microsecond).Round(time.Millisecond)
+func sinceChange(change record.Write, t int64) time.Duration {
+	return (time.Duration(t-change.End) * time.Microsecond).Round(time.Millisecond)
 }
 
 // roundStart is when the first answer of a round was asked for, or 0 when there is no such round.
@@ -71,8 +70,8 @@ func hiddenOrDelivered(log record.Log, report fired.Report) []moment {
 }
 
 func answerMoments(o record.Observation) []moment {
-	writes := o.Writes()
-	var bad []moment
+	writes, page := o.Writes(), questions.PageRule(o)
+	var bad, gone []moment
 	var restart record.Restart
 	if restarts := restartsOf(o); len(restarts) > 0 {
 		restart = restarts[0]
@@ -82,12 +81,14 @@ func answerMoments(o record.Observation) []moment {
 	answers := o.Answers()
 	slices.SortStableFunc(answers, func(a, b record.Answer) int { return cmp.Compare(a.Start, b.Start) })
 	for _, a := range answers {
-		if !a.OK {
-			continue // it showed nothing, and question 1 says that it failed
+		if refusedAsExpired(a) {
+			gone = append(gone, moment{a.Start, "first page two refused as expired"})
 		}
-		shows := questions.Wrong(writes, a)
-		if shows != "" {
-			bad = append(bad, moment{a.Start, fmt.Sprintf("a %s shows %s", a.How, shows)})
+		if !a.OK {
+			continue // it showed nothing: it is a refused page two, or question 1 says that it failed
+		}
+		if wrong := wrongAnswer(writes, page, a); wrong != "" {
+			bad = append(bad, moment{a.Start, wrong})
 		} else if right.t == 0 && restart.Ready != 0 && a.Start >= restart.Ready && a.How == record.HowList {
 			right = moment{a.Start, "first right list after the restart"}
 		}
@@ -100,6 +101,9 @@ func answerMoments(o record.Observation) []moment {
 	}
 	if right.t != 0 {
 		moments = append(moments, right)
+	}
+	if len(gone) > 0 {
+		moments = append(moments, gone[0])
 	}
 	return moments
 }

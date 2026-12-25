@@ -39,8 +39,15 @@ func (r *run) wrong(a record.Answer) string {
 // does not state the rule a second time.
 func Wrong(writes []record.Write, a record.Answer) string {
 	names := []string{keep, ghost}
-	if a.How == record.HowGet {
+	switch a.How {
+	case record.HowGet:
 		names = []string{a.Name}
+	case record.HowPage:
+		// A page is a part of the list. Page one is judged for the objects it shows, and page two,
+		// which shows the past, by question 4 alone.
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return a.Page != 1 || objectNamed(a.Objects, name).Version == ""
+		})
 	}
 	for _, name := range names {
 		// A get of another object is not judged.
@@ -55,10 +62,7 @@ func Wrong(writes []record.Write, a record.Answer) string {
 
 // wrongShown judges what one answer or OPEN shows of one object.
 func wrongShown(writes []record.Write, objects record.Objects, name string, start, end int64) string {
-	object := record.Object{Name: name} // not there: no version
-	if i := slices.IndexFunc(objects, func(o record.Object) bool { return o.Name == name }); i >= 0 {
-		object = objects[i]
-	}
+	object := objectNamed(objects, name)
 	if !allowed(writes, name, object.Version, start, end) {
 		return told(name, object.Version)
 	}
@@ -66,6 +70,14 @@ func wrongShown(writes []record.Write, objects record.Objects, name string, star
 		return ""
 	}
 	return wrongMarks(writes, object, start, end)
+}
+
+// objectNamed is what these objects show of name. One that is not there has no version.
+func objectNamed(objects record.Objects, name string) record.Object {
+	if i := slices.IndexFunc(objects, func(o record.Object) bool { return o.Name == name }); i >= 0 {
+		return objects[i]
+	}
+	return record.Object{Name: name}
 }
 
 // allowed says whether an answer asked for at start, and here at end, may show this version of the

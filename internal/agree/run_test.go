@@ -12,6 +12,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
 func TestGoodRunsAreAccepted(t *testing.T) {
@@ -134,7 +135,8 @@ func TestRunRefusesAFolderThatIsNotWhole(t *testing.T) {
 			put("b/apiserver-2.log.gz", "text")(t, dir)
 		}},
 		{"unknown field", `unknown field "x"`, put("want.json", `{"row":1,"variant":"break","run":"id1","x":1}`)},
-		{"unknown row", "unknown row 2", put("want.json", `{"row":2,"variant":"break","run":"id1"}`)},
+		{"unknown row", "unknown row 10", put("want.json", `{"row":10,"variant":"break","run":"id1"}`)},
+		{"another row", "a/minus.jsonl: the flag", put("want.json", `{"row":2,"variant":"break","run":"id1"}`)},
 		{"unknown variant", `unknown variant "bad"`, put("want.json", `{"row":1,"variant":"bad","run":"id1"}`)},
 		{"no run ID", "no run ID", put("want.json", `{"row":1,"variant":"break"}`)},
 		{"not JSON", "want.json", put("want.json", "break")},
@@ -197,6 +199,13 @@ func TestRunRefuses(t *testing.T) {
 				return ok && w.Op == record.OpDelete
 			})
 		}},
+		{"a second change of ghost", fired.Break, "after the last write that row 1 has", func(f *folder) {
+			f.observation.Lines = append(f.observation.Lines,
+				write(record.OpUpdate, "ghost", "20", 1300, 1301))
+		}},
+		{"keep deleted", fired.Break, "keep was deleted", func(f *folder) {
+			f.observation.Lines = append(f.observation.Lines, write(record.OpDelete, "keep", "", 1300, 1301))
+		}},
 		{"twin without a list", fired.Twin, "no list began between", func(f *folder) {
 			f.without(func(l record.ObservationLine) bool {
 				a, ok := l.(record.Answer)
@@ -252,7 +261,7 @@ func TestBreakWhoseLaterMessageNeverReachedTheClientOfRunA(t *testing.T) {
 	t.Parallel()
 	f := good(fired.Break, "id1")
 	f.logA = cutRightAfter(f.logA)
-	if _, err := fired.Check(f.logA, rows[0].want(fired.Break)); err != nil {
+	if _, err := fired.Check(f.logA, wantFlag(rows.All()[0], fired.Break)); err != nil {
 		t.Fatalf("this test is about a log that fired accepts: %v", err)
 	}
 	// The client of run A got neither the delete nor the change after it.
@@ -267,7 +276,7 @@ func TestBreakWhoseLaterMessageNeverReachedTheClientOfRunB(t *testing.T) {
 	t.Parallel()
 	f := good(fired.Break, "id1")
 	f.logB = cutRightAfter(f.logB)
-	if _, err := fired.Check(f.logB, rows[0].want(fired.Break)); err != nil {
+	if _, err := fired.Check(f.logB, wantFlag(rows.All()[0], fired.Break)); err != nil {
 		t.Fatalf("this test is about a log that fired accepts: %v", err)
 	}
 	f.without(func(l record.ObservationLine) bool {

@@ -21,7 +21,9 @@ import (
 	"go.etcd.io/etcd/tests/v3/robustness/report"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
 
@@ -302,6 +304,12 @@ func zip(t *testing.T, path string) {
 	check(t, err)
 	check(t, w.Close())
 	check(t, os.Remove(path))
+}
+
+// ghostDelete is the change of row 1 in an observation made here.
+func ghostDelete(o record.Observation) (record.Write, bool) {
+	change, err := questions.Change(o, rows.All()[0])
+	return change, err == nil
 }
 
 func check(t testing.TB, err error) {

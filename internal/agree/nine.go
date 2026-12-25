@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
-	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
@@ -15,7 +14,7 @@ import (
 const (
 	runsPerVariant = 3
 	allRuns        = 3 * runsPerVariant
-	// watched is how long a run must look between the confirmed delete and the restart.
+	// watched is how long a run must look between the confirmed change and the restart.
 	watched = 20 * time.Minute
 )
 
@@ -81,15 +80,15 @@ func (f *files) dropLines() {
 // checkLength wants the run to be long enough for the history to be cleaned up.
 func (a *Agreement) checkLength(run Run) {
 	f := run.files
-	deleted, ok := ghostDelete(f.Observation)
 	restarts := restartsOf(f.Observation)
-	if !ok || len(restarts) != 1 {
-		a.refuse("%s: cannot measure the run: it needs the delete of ghost and one restart", run.Dir)
+	change := f.change
+	if change.Op == "" || len(restarts) != 1 {
+		a.refuse("%s: cannot measure the run: it needs the change of ghost and one restart", run.Dir)
 		return
 	}
 	restart := restarts[0].Start
-	if got := time.Duration(restart-deleted.End) * time.Microsecond; got < watched {
-		a.refuse("%s: %s between the delete and the restart, want %s or more", run.Dir, got, watched)
+	if got := time.Duration(restart-change.End) * time.Microsecond; got < watched {
+		a.refuse("%s: %s between the %s and the restart, want %s or more", run.Dir, got, change.Op, watched)
 	}
 	// A log that was refused has no clean-ups to count, and its refusal is listed already.
 	if f.flagB == nil {
@@ -97,7 +96,7 @@ func (a *Agreement) checkLength(run Run) {
 	}
 	var between []int64
 	for _, t := range f.flagB.Compactions {
-		if t >= deleted.End && t <= restart {
+		if t >= change.End && t <= restart {
 			between = append(between, t)
 		}
 	}
@@ -107,8 +106,8 @@ func (a *Agreement) checkLength(run Run) {
 			return
 		}
 	}
-	a.refuse("%s: no two history clean-ups about 5 minutes apart between the delete and the restart: "+
-		"%d successful Compact calls there", run.Dir, len(between))
+	a.refuse("%s: no two history clean-ups about 5 minutes apart between the %s and the restart: "+
+		"%d successful Compact calls there", run.Dir, change.Op, len(between))
 }
 
 func (a *Agreement) checkVariants() {
@@ -126,18 +125,20 @@ func (a *Agreement) checkVariants() {
 // checkIDs also finds one folder that is given twice, under whatever name.
 func (a *Agreement) checkIDs() {
 	seen := map[string]string{}
-	deletes := map[int64]string{} // a copy under another ID still has the times of the run
+	changes := map[int64]string{} // a copy under another ID still has the times of the run
 	for _, run := range a.Runs {
 		id := run.files.ID
 		if other, twice := seen[id]; twice && id != "" {
 			a.refuse("%s and %s have the same run ID %q: nine runs need nine IDs", other, run.Dir, id)
 		}
 		seen[id] = run.Dir
-		at := run.files.deletedAt
-		if other, twice := deletes[at]; twice && at != 0 {
-			a.refuse("%s and %s deleted ghost in the same microsecond: they are one run", other, run.Dir)
+		at := run.files.change.Start
+		if other, twice := changes[at]; twice && at != 0 {
+			// The d makes "created", "updated" or "deleted".
+			a.refuse("%s and %s %sd ghost in the same microsecond: they are one run", other, run.Dir,
+				run.files.change.Op)
 		}
-		deletes[at] = run.Dir
+		changes[at] = run.Dir
 	}
 }
 
@@ -180,12 +181,13 @@ func (a *Agreement) checkSame() {
 	}
 }
 
-// outcomeOf is what must be the same in the runs of one variant: the name, the three answers
+// outcomeOf is what must be the same in the runs of one variant: the name, the answers
 // and how it healed. The reasons and times differ from run to run.
 func outcomeOf(run Run) string {
-	verdicts := []questions.Verdict{
-		run.answers.Confirmed.Verdict, run.answers.Agreement.Verdict, run.answers.InOrder.Verdict,
+	var verdicts []string
+	for _, answer := range asked(run.answers) {
+		verdicts = append(verdicts, answer.Verdict.String())
 	}
-	return fmt.Sprintf("name %s, answers %s/%s/%s, healed %q", run.etcd.Name,
-		verdicts[0], verdicts[1], verdicts[2], run.answers.Healed.How)
+	return fmt.Sprintf("name %s, answers %s, healed %q", run.etcd.Name,
+		strings.Join(verdicts, "/"), run.answers.Healed.How)
 }
