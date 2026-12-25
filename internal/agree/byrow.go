@@ -20,19 +20,22 @@ type rowRule struct {
 	requests func(o record.Observation, change record.Write) []span
 	// met says why the client of a twin did not meet the delay, or nil. docs/milestones/2.md has the rule.
 	met func(o record.Observation, change record.Write, late time.Duration) error
+	// metInBreak is the same for a break, or nil where a break is not asked. Only row 4 holds its change
+	// in the break too, and without a list in that time its answers are right because nobody looked.
+	metInBreak func(o record.Observation, change record.Write, late time.Duration) error
 }
 
 var rowRules = map[int]rowRule{
-	1: {theChange, listWhileLate},
-	2: {theChange, listWhileLate},
-	3: {theChange, listWhileLate},
-	4: {theChange, listWhileLate},
+	1: {theChange, listWhileLate, nil},
+	2: {theChange, listWhileLate, nil},
+	3: {theChange, listWhileLate, nil},
+	4: {theChange, listWhileLate, listWhileHeld},
 	// In row 5 the log tells of the other update, which minus saw while the row's change was out.
-	5: {theChange, slowUpdateAroundAnother},
-	6: {theChange, slowCreate},
-	7: {theChange, watchGotCreate},
-	8: {pageTwos, slowRefusedPages},
-	9: {theChange, slowGet},
+	5: {theChange, slowUpdateAroundAnother, nil},
+	6: {theChange, slowCreate, nil},
+	7: {theChange, watchGotCreate, nil},
+	8: {pageTwos, slowRefusedPages, nil},
+	9: {theChange, slowGet, nil},
 }
 
 // seenLate is how long after the answer to a write minus may first see it. etcd sends the change to

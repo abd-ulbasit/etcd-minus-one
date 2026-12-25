@@ -1,6 +1,6 @@
 package agree
 
-// Did the client of a twin meet the delay? Without that, a twin shows that nothing happens when
+// Did the client of a twin, and of the break of row 4, meet the delay? Without that, a twin shows that nothing happens when
 // nobody looks. The rows 1 to 4 have their rule in answers.go.
 
 import (
@@ -15,6 +15,18 @@ import (
 
 func listWhileLate(o record.Observation, change record.Write, _ time.Duration) error {
 	return listedWhileLate(o, change)
+}
+
+// listWhileHeld is for the break of row 4. minus got the change after the client began to ask for it, so
+// it held the change until late after that at least. The watch is not asked: whether it was ever told is
+// what the break is run for.
+func listWhileHeld(o record.Observation, change record.Write, late time.Duration) error {
+	for _, a := range o.Answers() {
+		if a.OK && a.How == record.HowList && a.Start >= change.End && took(change.Start, a.Start) < late {
+			return nil
+		}
+	}
+	return fmt.Errorf("no list began while minus held the %s", change.Op)
 }
 
 func took(start, end int64) time.Duration { return time.Duration(end-start) * time.Microsecond }

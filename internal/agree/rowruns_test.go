@@ -156,7 +156,7 @@ func (c *client) steps(number int, variant fired.Variant) {
 		c.ask(0, "", ready+0.1, ready+0.2)
 	}
 	switch {
-	case number <= 4 && twin:
+	case number <= 4 && twin, number == 4 && variant == fired.Break:
 		c.ask(0, "", 40.01, 40.11)
 	case number == 7 && variant != fired.Clean:
 		back := record.WhatPutBackOld

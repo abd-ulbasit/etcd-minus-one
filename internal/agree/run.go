@@ -112,10 +112,15 @@ func (f *files) checkRunB() {
 	}
 	f.checkSameChange()
 	f.checkRestartLogs()
-	if f.Variant == fired.Twin {
-		if err := rowRules[f.row.Number].met(f.Observation, change, f.row.Late); err != nil {
-			f.Fail("b/observation.jsonl: %v", err)
-		}
+	met := rowRules[f.row.Number].met
+	if f.Variant == fired.Break {
+		met = rowRules[f.row.Number].metInBreak
+	}
+	if f.Variant == fired.Clean || met == nil {
+		return
+	}
+	if err := met(f.Observation, change, f.row.Late); err != nil {
+		f.Fail("b/observation.jsonl: %v", err)
 	}
 }
 
