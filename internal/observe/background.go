@@ -60,14 +60,17 @@ type watching struct {
 	ended  chan struct{} // closed once the CLOSED line is written
 }
 
-// stillOpen is an error once the watch has ended, which nothing but a restart should make it do.
-func (w *watching) stillOpen() error {
-	select {
-	case <-w.ended:
-		return fmt.Errorf("watch %d ended before its time", w.number)
-	default:
-		return nil
+// stillOpen is an error once one of the watches has ended, which nothing but a restart should
+// make it do.
+func stillOpen(watches []*watching) error {
+	for _, w := range watches {
+		select {
+		case <-w.ended:
+			return fmt.Errorf("watch %d ended before its time", w.number)
+		default:
+		}
 	}
+	return nil
 }
 
 // openWatch lists, and opens a watch from that list.
@@ -93,8 +96,13 @@ func (r *run) openWatch(ctx context.Context, number int) (*watching, error) {
 }
 
 // rounds reads a round now and then every so often, for this long. It reads at least one. The
-// watch must still be open at the end.
-func (r *run) rounds(ctx context.Context, watch *watching, length, every time.Duration) error {
+// watches, one or two, must still be open at the end.
+func (r *run) rounds(ctx context.Context, watches []*watching, length, every time.Duration) error {
+	// A nil channel never fires, so with one watch the second case waits for nothing.
+	var ended [2]<-chan struct{}
+	for i, w := range watches {
+		ended[i] = w.ended
+	}
 	deadline := time.Now().Add(length)
 	over := time.After(length)
 	tick := time.NewTicker(every)
@@ -110,11 +118,12 @@ func (r *run) rounds(ctx context.Context, watch *watching, length, every time.Du
 				continue
 			}
 		case <-over:
-		case <-watch.ended:
+		case <-ended[0]:
+		case <-ended[1]:
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		}
 		// One exit: an ended watch and the end of the time can be ready together.
-		return watch.stillOpen()
+		return stillOpen(watches)
 	}
 }

@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -29,7 +30,11 @@ func FuzzParseMetrics(f *testing.F) {
 }
 
 func FuzzParseEvent(f *testing.F) {
-	for _, line := range []string{event("ADDED", "keep", "1"), event("BOOKMARK", "", "2"), gone, `{}`, `null`} {
+	with := func(name, data string) string {
+		return strings.Replace(event("MODIFIED", name, "1"), `}}}`, `},"data":`+data+`}}`, 1)
+	}
+	for _, line := range []string{event("ADDED", "keep", "1"), event("BOOKMARK", "", "2"), gone, `{}`, `null`,
+		with("keep", `{"w1":"","w2":""}`), with("keep", `{"w1":"","at":""}`), with("ghost", `{"w01":""}`)} {
 		f.Add([]byte(line))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -44,6 +49,22 @@ func FuzzParseEvent(f *testing.F) {
 		}
 		if line.Objects != nil {
 			t.Fatalf("%q gave objects", data)
+		}
+		if checkEvent(data) != nil {
+			return
+		}
+		// An accepted event of our objects holds nothing but marks.
+		var sent struct{ Object object }
+		if err := json.Unmarshal(data, &sent); err != nil {
+			t.Fatalf("%q was accepted: %v", data, err)
+		}
+		if name := sent.Object.Metadata.Name; name != Keep && name != Ghost {
+			return
+		}
+		for field := range sent.Object.Data {
+			if len(field) < 2 || field[0] != 'w' || field[1] == '0' || strings.Trim(field[1:], "0123456789") != "" {
+				t.Fatalf("%q was accepted with the field %q", data, field)
+			}
 		}
 	})
 }

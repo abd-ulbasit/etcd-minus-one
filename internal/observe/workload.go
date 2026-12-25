@@ -39,11 +39,12 @@ func (s Schedule) afterDelete(deleted time.Time) []phase {
 	return []phase{{deleted.Add(min(s.Dense, s.Wait)), s.Round}, {deleted.Add(s.Wait), s.Sparse}}
 }
 
-// Run is run B: create, watch, delete, wait, restart, look again. restartCommand is run by sh and
-// must return only when the new API server is ready.
+// Run is run B: create, watch, the row's step, a second client, wait, restart, look again.
+// restartCommand is run by sh and must return only when the new API server is ready.
 //
-// Rounds are numbered from 1. A list outside the rounds, such as the one a watch starts from, has
-// round 0, so that it does not look like a round without its gets.
+// Rounds are numbered from 1. What is read outside the rounds, such as the list a watch starts
+// from and the gets of the second client, has round 0, so that it does not look like a round with
+// something missing.
 //
 // Any failure ends the run with an error, and then the caller must not end the files. One Client
 // runs one Run.
@@ -56,14 +57,24 @@ func (c *Client) Run(parent context.Context, s Schedule, restartCommand string) 
 }
 
 func (r *run) steps(ctx context.Context, restartCommand string) error {
-	watch, err := r.begin(ctx)
+	first, err := r.begin(ctx)
 	if err != nil {
 		return err
 	}
-	if err := r.deleteAndWait(ctx, watch); err != nil {
+	if err := r.rowSteps(ctx); err != nil {
 		return err
 	}
-	if err := r.restart(ctx, watch, restartCommand); err != nil {
+	stepped := time.Now()
+	second, err := r.secondClient(ctx)
+	if err != nil {
+		return fmt.Errorf("second client: %w", err)
+	}
+	// The two watches that the restart has to end.
+	watches := []*watching{first, second}
+	if err := r.wait(ctx, watches, stepped); err != nil {
+		return err
+	}
+	if err := r.restart(ctx, watches, restartCommand); err != nil {
 		return err
 	}
 	return r.lookAgain(ctx)
@@ -83,47 +94,51 @@ func (r *run) begin(ctx context.Context) (*watching, error) {
 	if err != nil {
 		return nil, err
 	}
-	return watch, r.rounds(ctx, watch, r.schedule.Quiet, r.schedule.Round)
+	return watch, r.rounds(ctx, []*watching{watch}, r.schedule.Quiet, r.schedule.Round)
 }
 
-// deleteAndWait makes the last two writes and then only reads, until it is time to restart.
-func (r *run) deleteAndWait(ctx context.Context, watch *watching) error {
-	if err := r.client.Delete(ctx, Ghost); err != nil {
-		return err
-	}
-	deleted := time.Now()
-	// This list may be held back as long as the change is, so the update does not wait for it.
-	listed := make(chan struct{})
-	r.background.Go(func() {
-		defer close(listed)
-		if _, err := r.client.List(ctx, 0); err != nil {
-			r.fail(fmt.Errorf("list after the delete: %w", err))
+// rowSteps does what the row is about. Row 1, the only row so far, deletes ghost.
+func (r *run) rowSteps(ctx context.Context) error {
+	return r.client.Delete(ctx, Ghost)
+}
+
+// secondClient reads once after the row's steps, and watches from what it listed: watch 3. It is
+// the same in every row. Its list may be held back as long as a change is, and then what comes
+// next waits too.
+func (r *run) secondClient(ctx context.Context) (*watching, error) {
+	for _, name := range []string{Keep, Ghost} {
+		if err := r.client.Get(ctx, 0, name); err != nil {
+			return nil, err
 		}
-	})
+	}
+	return r.openWatch(ctx, 3)
+}
+
+// wait makes the later message, the last write, and then only reads until it is time to restart.
+func (r *run) wait(ctx context.Context, watches []*watching, stepped time.Time) error {
 	if err := r.client.Update(ctx, Keep); err != nil {
 		return err
 	}
-	for i, p := range r.schedule.afterDelete(deleted) {
+	for i, p := range r.schedule.afterDelete(stepped) {
 		// The first phase reads its round even when the update left no time for it.
 		if left := time.Until(p.until); i == 0 || left > 0 {
-			if err := r.rounds(ctx, watch, left, p.every); err != nil {
+			if err := r.rounds(ctx, watches, left, p.every); err != nil {
 				return err
 			}
 		}
 	}
-	<-listed
-	return context.Cause(ctx)
+	return nil
 }
 
 // restart runs the command and writes when it began and when it returned. No request is in flight
-// meanwhile, but for the watch, which the restart has to end.
-func (r *run) restart(ctx context.Context, watch *watching, command string) error {
+// meanwhile, but for the watches, which the restart has to end.
+func (r *run) restart(ctx context.Context, watches []*watching, command string) error {
 	r.stopMetrics()
 	// One last reading: the counters start at 0 again, and what grew since the last one would be lost.
 	if err := r.client.scrape(ctx); err != nil {
 		return fmt.Errorf("reading /metrics: %w", err)
 	}
-	if err := watch.stillOpen(); err != nil {
+	if err := stillOpen(watches); err != nil {
 		return err
 	}
 	limited, cancel := context.WithTimeout(ctx, r.schedule.RestartLimit)
@@ -140,16 +155,24 @@ func (r *run) restart(ctx context.Context, watch *watching, command string) erro
 	if err := r.client.config.Observations.Add(record.Restart{Start: start, Ready: ready}); err != nil {
 		return err
 	}
-	// Its CLOSED line must be in the file. A watch that lives on was not cut off by any restart.
-	select {
-	case <-watch.ended:
-		return nil
-	case <-time.After(r.schedule.CloseLimit):
-		return fmt.Errorf("watch 1 did not end within %s of the restart command: was the API server restarted?",
-			r.schedule.CloseLimit)
-	case <-ctx.Done():
-		return context.Cause(ctx)
+	return r.awaitClosed(ctx, watches)
+}
+
+// awaitClosed waits for the CLOSED line of each watch. A watch that lives on was not cut off by
+// any restart.
+func (r *run) awaitClosed(ctx context.Context, watches []*watching) error {
+	limit := time.After(r.schedule.CloseLimit)
+	for _, w := range watches {
+		select {
+		case <-w.ended:
+		case <-limit:
+			return fmt.Errorf("watch %d did not end within %s of the restart command: was the API server restarted?",
+				w.number, r.schedule.CloseLimit)
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
 	}
+	return nil
 }
 
 // lookAgain reads the new API server with a new watch.
@@ -161,5 +184,5 @@ func (r *run) lookAgain(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.rounds(ctx, watch, r.schedule.After, r.schedule.Round)
+	return r.rounds(ctx, []*watching{watch}, r.schedule.After, r.schedule.Round)
 }

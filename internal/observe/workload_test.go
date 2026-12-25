@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,7 +84,7 @@ func TestTheStepsOfARun(t *testing.T) {
 	}
 	var watches []string
 	var opened int64
-	var from []record.Watch // the two OPEN lines
+	var from []record.Watch // the three OPEN lines
 	for _, w := range o.Watches() {
 		watches = append(watches, w.Type+string(rune('0'+w.Watch)))
 		if opened == 0 {
@@ -95,16 +94,21 @@ func TestTheStepsOfARun(t *testing.T) {
 			from = append(from, w)
 		}
 	}
-	if want := []string{"OPEN1", "CLOSED1", "OPEN2", "CLOSED2"}; !slices.Equal(watches, want) {
+	// The restart ends watches 1 and 3, in either order.
+	if len(watches) > 3 {
+		slices.Sort(watches[2:4])
+	}
+	if want := []string{"OPEN1", "OPEN3", "CLOSED1", "CLOSED3", "OPEN2", "CLOSED2"}; !slices.Equal(watches, want) {
 		t.Fatalf("watches %q", watches)
 	}
 	// Each watch starts from the list just before it: at its version, with its objects.
 	for i, want := range []Listed{
-		{"2", record.Objects{{Name: Ghost, Version: "2"}, {Name: Keep, Version: "1"}}},
-		{"4", record.Objects{{Name: Keep, Version: "4"}}},
+		{"2", record.Objects{marked(Ghost, "2", "w1"), marked(Keep, "1", "w1")}},
+		{"3", record.Objects{marked(Keep, "1", "w1")}},
+		{"4", record.Objects{marked(Keep, "4", "w1", "w2")}},
 	} {
 		if from[i].Version != want.Version || !reflect.DeepEqual(from[i].Objects, want.Objects) {
-			t.Errorf("watch %d opened from version %q with %v, want %v", i+1, from[i].Version, from[i].Objects, want)
+			t.Errorf("OPEN %d is from version %q with %v, want %v", i+1, from[i].Version, from[i].Objects, want)
 		}
 	}
 	restart, deleted := restartOf(t, o), writes[2]
@@ -116,6 +120,59 @@ func TestTheStepsOfARun(t *testing.T) {
 	}
 	if d := time.Duration(restart.Ready-restart.Start) * time.Microsecond; d < 200*time.Millisecond {
 		t.Errorf("the restart line spans %s, but the command took at least 200ms", d)
+	}
+}
+
+func marked(name, version string, marks ...string) record.Object {
+	return record.Object{Name: name, Version: version, Marks: marks}
+}
+
+// After the row's step a second client gets both, lists and watches, and only then comes the later
+// message. The second list is slow here, so an update that did not wait would be seen before it.
+func TestTheSecondClientComesBeforeTheUpdate(t *testing.T) {
+	c := newCluster(t)
+	c.fault = func(what string, _ int, _ http.ResponseWriter, _ *http.Request) bool {
+		if what == "LIST" && slices.Contains(c.seen(), "DELETE ghost") && !slices.Contains(c.seen(), "WATCH") {
+			t.Error("there is no first watch")
+		}
+		if what == "LIST" && slices.Contains(c.seen(), "DELETE ghost") && !c.exists("down") {
+			time.Sleep(100 * time.Millisecond)
+		}
+		return false
+	}
+	if err := c.Run(context.Background(), short, c.restartCommand()); err != nil {
+		t.Fatal(err)
+	}
+	requests := slices.DeleteFunc(c.seen(), func(what string) bool { return what == "METRICS" })
+	after := requests[slices.Index(requests, "DELETE ghost")+1:]
+	want := []string{"GET keep", "GET ghost", "LIST", "WATCH", "PATCH keep"}
+	if len(after) < len(want) || !slices.Equal(after[:len(want)], want) {
+		t.Fatalf("after the delete came %q", after[:min(len(after), 8)])
+	}
+	o := record.Observation{Lines: c.lines(t)}
+	update := o.Writes()[3]
+	for _, w := range o.Watches() {
+		if w.Watch == 3 && w.Type == record.TypeOpen && w.T >= update.Start {
+			t.Errorf("watch 3 opened at %d, not before the update at %d", w.T, update.Start)
+		}
+	}
+}
+
+// Each update adds its mark to those that are there.
+func TestTheMarksAfterThreeUpdates(t *testing.T) {
+	c := newCluster(t)
+	ctx := context.Background()
+	for _, write := range []func(context.Context, string) error{c.Create, c.Update, c.Update, c.Update} {
+		if err := write(ctx, Keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := c.List(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (record.Objects{marked(Keep, "4", "w1", "w2", "w3", "w4")}); !reflect.DeepEqual(listed.Objects, want) {
+		t.Errorf("listed %v, want %v", listed.Objects, want)
 	}
 }
 
@@ -159,12 +216,16 @@ func TestTheRounds(t *testing.T) {
 	if before == 0 || between == 0 || after == 0 {
 		t.Errorf("rounds: %d before the delete, %d before the restart, %d after it", before, between, after)
 	}
-	// The lone lists: the one each watch starts from, and the one right after the delete.
-	if len(lone) != 3 || lone[0].How != record.HowList || lone[1].How != record.HowList || lone[2].Start < restart.Ready {
-		t.Fatalf("lone lists %+v", lone)
+	// Outside the rounds: the list each watch starts from, and the gets of the second client.
+	var asked []string
+	for _, a := range lone {
+		asked = append(asked, a.How+" "+a.Name)
 	}
-	if lone[1].Start < deleted.End {
-		t.Errorf("the list after the delete began before the delete was confirmed: %+v", lone[1])
+	if want := []string{"list ", "get keep", "get ghost", "list ", "list "}; !slices.Equal(asked, want) {
+		t.Fatalf("outside the rounds: %q", asked)
+	}
+	if lone[1].Start < deleted.End || lone[4].Start < restart.Ready {
+		t.Errorf("the second client began before the delete was confirmed, or watch 2 before the restart: %+v", lone)
 	}
 }
 
@@ -223,65 +284,31 @@ func TestARunGoesOverToSparseRounds(t *testing.T) {
 	}
 }
 
-// The list right after the delete is asked for before the update, which is therefore held here
-// until that list arrives. The restart waits for its answer, also when its time has come.
-func TestTheListAfterTheDelete(t *testing.T) {
-	s := short
-	s.Dense, s.Wait = 50*time.Millisecond, 50*time.Millisecond
-	c := newCluster(t)
-	came := make(chan struct{})
-	var held atomic.Bool // only the first: a sync.Once would hold the next round's list too
-	c.fault = func(what string, _ int, _ http.ResponseWriter, _ *http.Request) bool {
-		switch {
-		case what == "LIST" && slices.Contains(c.seen(), "DELETE ghost"):
-			if held.CompareAndSwap(false, true) {
-				close(came)
-				time.Sleep(time.Second) // long past the time of the restart
-			}
-		case what == "PUT keep":
-			select {
-			case <-came:
-			case <-time.After(8 * time.Second):
-				t.Error("the update was sent before the list after the delete")
-			}
-		}
-		return false
-	}
-	if err := c.Run(context.Background(), s, c.restartCommand()); err != nil {
-		t.Fatal(err)
-	}
-	o := record.Observation{Lines: c.lines(t)}
-	restart := restartOf(t, o)
-	for _, a := range o.Answers() {
-		if a.End > restart.Start && a.Start < restart.Ready {
-			t.Errorf("a request during the restart: %+v", a)
-		}
-	}
-}
-
 // A watch that has ended stops the run, also when the time of the rounds is over too.
 func TestAnEndedWatchIsNotOverlooked(t *testing.T) {
 	c := newCluster(t)
 	r := &run{client: c.Client, schedule: short, stopMetrics: func() {}}
-	watch := &watching{number: 1, ended: make(chan struct{})}
+	alive := &watching{number: 1, ended: make(chan struct{})}
+	watch := &watching{number: 3, ended: make(chan struct{})}
 	close(watch.ended)
+	both := []*watching{alive, watch}
 	ctx := context.Background()
 	for _, name := range []string{Keep, Ghost} {
 		if err := c.Create(ctx, name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	says := "watch 1 ended"
-	if err := r.rounds(ctx, watch, time.Nanosecond, time.Hour); err == nil || !strings.Contains(err.Error(), says) {
+	says := "watch 3 ended"
+	if err := r.rounds(ctx, both, time.Nanosecond, time.Hour); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("rounds: error %v, want %q in it", err, says)
 	}
 	// An ended watch also stops rounds that have an hour to go: only its end can bring these back.
 	done := make(chan error, 1)
-	go func() { done <- r.rounds(ctx, watch, time.Hour, time.Hour) }()
+	go func() { done <- r.rounds(ctx, both, time.Hour, time.Hour) }()
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("rounds with time left: error %v, want %q in it", err, says)
 	}
-	err := r.restart(ctx, watch, c.restartCommand())
+	err := r.restart(ctx, both, c.restartCommand())
 	if err == nil || !strings.Contains(err.Error(), says) || c.exists("down") {
 		t.Errorf("restart: error %v, and the command ran: %v", err, c.exists("down"))
 	}
@@ -305,7 +332,7 @@ func TestHowOftenToReadAfterTheDelete(t *testing.T) {
 func TestRoundsKeepTheDistanceAsked(t *testing.T) {
 	c := newCluster(t)
 	r := &run{client: c.Client}
-	watch := &watching{number: 1, ended: make(chan struct{})}
+	watches := []*watching{{number: 1, ended: make(chan struct{})}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	for _, name := range []string{Keep, Ghost} {
@@ -313,7 +340,7 @@ func TestRoundsKeepTheDistanceAsked(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.rounds(ctx, watch, 50*time.Millisecond, time.Hour); err != nil || r.round != 1 {
+	if err := r.rounds(ctx, watches, 50*time.Millisecond, time.Hour); err != nil || r.round != 1 {
 		t.Fatalf("an hour apart: %d rounds, %v", r.round, err)
 	}
 	c.mu.Lock()
@@ -324,31 +351,8 @@ func TestRoundsKeepTheDistanceAsked(t *testing.T) {
 		return false
 	}
 	c.mu.Unlock()
-	if err := r.rounds(ctx, watch, time.Hour, time.Millisecond); err == nil || r.round != 4 {
+	if err := r.rounds(ctx, watches, time.Hour, time.Millisecond); err == nil || r.round != 4 {
 		t.Errorf("a millisecond apart: %d rounds, %v", r.round, err)
-	}
-}
-
-// The list right after the delete may be held back for as long as the twin holds the change. The
-// update, which is the later message, must not wait for it.
-func TestTheUpdateDoesNotWaitForTheListAfterTheDelete(t *testing.T) {
-	c := newCluster(t)
-	updated := make(chan struct{})
-	c.fault = func(what string, before int, _ http.ResponseWriter, _ *http.Request) bool {
-		switch {
-		case what == "PUT keep":
-			close(updated)
-		case what == "LIST" && before > 0 && slices.Contains(c.seen(), "DELETE ghost"):
-			select { // the first list after the delete waits for the update, or gives up
-			case <-updated:
-			case <-time.After(8 * time.Second):
-				t.Error("the update waited for a list")
-			}
-		}
-		return false
-	}
-	if err := c.Run(context.Background(), short, c.restartCommand()); err != nil {
-		t.Fatal(err)
 	}
 }
 
