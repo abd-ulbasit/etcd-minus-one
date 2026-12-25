@@ -25,12 +25,19 @@ type fileFormat struct {
 	format int
 }
 
-func readFolder(dir string) *files {
+func rowNumbers() []int {
 	var numbers []int
 	for _, row := range rows.All() {
 		numbers = append(numbers, row.Number)
 	}
-	f := &files{Folder: runfolder.Read(dir, numbers)}
+	return numbers
+}
+
+// namedRow is the row that want.json of the folder names, or 0. It reads nothing else.
+func namedRow(dir string) int { return runfolder.RowOf(dir, rowNumbers()) }
+
+func readFolder(dir string) *files {
+	f := &files{Folder: runfolder.Read(dir, rowNumbers())}
 	// Without a row the zero Row is left, and runfolder has said why.
 	if row, err := rows.ByNumber(f.RowNumber); err == nil {
 		f.row = row

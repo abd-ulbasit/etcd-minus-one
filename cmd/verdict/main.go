@@ -1,5 +1,6 @@
 // Command verdict judges one run folder, or says whether the nine runs of a row agree. Package
-// internal/agree holds every rule and the exit codes. This command only reads the command line.
+// internal/agree holds every rule, the exit codes and what is told where. This command only reads the
+// command line.
 //
 // It exists so that scripts and CI can ask for a verdict and act on the exit code. If it read the
 // command line wrongly, for example by taking a flag for a folder, something else would be judged
@@ -7,6 +8,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,23 +20,25 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
-const usage = `usage: verdict run DIR
-       verdict agree [-rules DIR] [ROW] DIR...
+const usage = `usage: verdict run [-o FILE] DIR
+       verdict agree [-rules DIR] [-o FILE] [ROW] DIR...
 
 ROW is the number of a row. Without it the folders are those of row 1.
 A folder whose name is a number is written ./NAME.
+With -o the verdict goes into FILE, which must be new. Rows 2 to 9 need it.
 `
 
-// verdict does what the arguments say, prints to out and returns the exit code.
-func verdict(args []string, out, errors io.Writer) int {
+// verdict does what the arguments say and returns the exit code.
+func verdict(args []string, out, stderr io.Writer) int {
 	switch {
-	case len(args) == 2 && args[0] == "run" && !strings.HasPrefix(args[1], "-"):
-		run := agree.Judge(args[1])
-		fmt.Fprint(out, run)
-		return run.ExitCode()
+	case len(args) > 0 && args[0] == "run":
+		set, file := flags("run", stderr)
+		if set.Parse(args[1:]) != nil || set.NArg() != 1 || strings.HasPrefix(set.Arg(0), "-") {
+			break
+		}
+		return agree.TellRun(set.Arg(0), *file, out, stderr)
 	case len(args) > 0 && args[0] == "agree":
-		set := flag.NewFlagSet("agree", flag.ContinueOnError)
-		set.SetOutput(errors)
+		set, file := flags("agree", stderr)
 		rules := set.String("rules", "", "folder with the alert rules of kube-prometheus-stack")
 		if set.Parse(args[1:]) != nil {
 			break
@@ -42,21 +46,35 @@ func verdict(args []string, out, errors io.Writer) int {
 		// Go stops reading flags at the first folder. A later one must not pass as a folder.
 		for _, dir := range set.Args() {
 			if strings.HasPrefix(dir, "-") {
-				fmt.Fprintf(errors, "flags go before the folders: %s\n%s", dir, usage)
+				fmt.Fprintf(stderr, "flags go before the folders: %s\n%s", dir, usage)
 				return agree.ExitUsage
 			}
 		}
 		row, dirs, err := askedRow(set.Args())
 		if err != nil {
-			fmt.Fprintf(errors, "%v\n%s", err, usage)
+			fmt.Fprintf(stderr, "%v\n%s", err, usage)
 			return agree.ExitUsage
 		}
-		agreement := agree.AgreeRow(row, dirs, *rules)
-		fmt.Fprint(out, agreement)
-		return agreement.ExitCode()
+		return agree.TellRow(row, dirs, *rules, *file, out, stderr)
 	}
-	fmt.Fprint(errors, usage)
+	fmt.Fprint(stderr, usage)
 	return agree.ExitUsage
+}
+
+// flags is a flag set with -o, which run and agree share.
+func flags(name string, stderr io.Writer) (*flag.FlagSet, *string) {
+	set := flag.NewFlagSet(name, flag.ContinueOnError)
+	set.SetOutput(stderr)
+	file := new(string)
+	set.Func("o", "new file for the verdict", func(value string) error {
+		// An empty name, from a variable that is not set, would put the verdict on the screen.
+		if value == "" {
+			return errors.New("the name is empty")
+		}
+		*file = value
+		return nil
+	})
+	return set, file
 }
 
 // askedRow takes the row from the words after the flags: the first one, if it is a number. Without

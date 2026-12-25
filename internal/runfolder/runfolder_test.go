@@ -262,3 +262,16 @@ func TestErrorAboutTheSavedRunNamesItsFolder(t *testing.T) {
 		t.Errorf("want %q in %q", want, f.Problems)
 	}
 }
+
+// RowOf reads want.json alone and takes a row under the same rules as Read.
+func TestRowOf(t *testing.T) {
+	dir := t.TempDir()
+	for text, want := range map[string]int{`{"row":2,"variant":"twin","run":"x"}`: 2, `{"row":10}`: 0, `{`: 0} {
+		if err := os.WriteFile(filepath.Join(dir, "want.json"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := RowOf(dir, []int{1, 2}); got != want {
+			t.Errorf("%s: row %d, want %d", text, got, want)
+		}
+	}
+}

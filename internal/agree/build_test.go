@@ -233,6 +233,13 @@ func (f *folder) editWrite(op string, edit func(*record.Write)) {
 func (f *folder) write(t testing.TB) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "run")
+	f.writeTo(t, dir)
+	return dir
+}
+
+// writeTo makes the folder at dir.
+func (f *folder) writeTo(t testing.TB, dir string) {
+	t.Helper()
 	for _, sub := range []string{"a", "b"} {
 		check(t, os.MkdirAll(filepath.Join(dir, sub), 0o700))
 	}
@@ -251,7 +258,6 @@ func (f *folder) write(t testing.TB) string {
 	result, err := storejudge.Judge(reports, stored)
 	check(t, err)
 	check(t, storejudge.Save(filepath.Join(dir, "a", "saved"), f.savedRun, reports, stored, result))
-	return dir
 }
 
 func writeRecord[T record.Line](t testing.TB, dir, name string, kind record.File, run record.Run, lines []T) {

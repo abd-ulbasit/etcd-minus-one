@@ -52,7 +52,9 @@ func (f *Folder) Fail(format string, args ...any) {
 }
 
 // Read reads the run folder dir. rows are the numbers of the rows that want.json may name.
-// It reads everything, also after a failure, so that all reasons are told at once.
+// It reads everything, also after a failure, so that all reasons are told at once. Only what run A
+// saved is left alone when the row is not known: judging it prints what etcd's validators found, and
+// the folder may be of a row whose answers must not be shown.
 func Read(dir string, rows []int) *Folder {
 	f := &Folder{Dir: dir}
 	f.readWant(filepath.Join(dir, "want.json"), rows)
@@ -62,7 +64,9 @@ func Read(dir string, rows []int) *Folder {
 		func(o record.Observation) record.Run { return o.Run })
 	f.Metrics = readLines(f, dir, "b/metrics.jsonl", record.PartB, record.ReadMetrics,
 		func(m record.Metrics) record.Run { return m.Run })
-	f.readSaved(filepath.Join(dir, "a", "saved"))
+	if f.RowNumber != 0 {
+		f.readSaved(filepath.Join(dir, "a", "saved"))
+	}
 	for _, name := range []string{"b/apiserver-1.log", "b/apiserver-2.log"} {
 		id, err := readServerLog(filepath.Join(dir, name))
 		if err != nil {
@@ -77,6 +81,13 @@ func Read(dir string, rows []int) *Folder {
 		}
 	}
 	return f
+}
+
+// RowOf is the RowNumber that Read would give, read from want.json alone.
+func RowOf(dir string, rows []int) int {
+	f := &Folder{}
+	f.readWant(filepath.Join(dir, "want.json"), rows)
+	return f.RowNumber
 }
 
 func (f *Folder) readWant(path string, rows []int) {
