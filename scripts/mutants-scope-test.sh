@@ -46,7 +46,7 @@ expect pass 'every package under internal/ is mutated or has a reason' check
 # A name that no real package will take.
 package unlistedplant
 expect fail 'unlistedplant: in no part and not in the list of packages that are not mutated' check
-expect fail 'unlistedplant: in no part' part 1 7
+expect fail 'unlistedplant: in no part' part 1 8
 expect fail 'unlistedplant: in no part' list HEAD HEAD
 expect fail 'unlistedplant: in no part' affected HEAD HEAD
 expect fail 'unlistedplant: in no part'
@@ -60,10 +60,19 @@ scope 's/"record storejudge /"record storejudge record /'
 expect fail 'record: in the parts twice' check
 scope 's/"record storejudge /"storejudge /'
 expect fail 'record: in no part' check
-scope 's/"agree:rest"/"follow"/'
-expect fail 'agree: one half is in no part' check
-scope 's/"agree:rest"/"agree:rest agree"/'
-expect fail 'agree: whole and in halves' check
+# The shares of a package have to make a whole: negation and rest, or negation, swaps and others.
+scope 's/"fired:rest"/"runfolder"/'
+expect fail 'fired: its shares do not make a whole: negation$' check
+scope 's/"agree:others"/"runfolder"/'
+expect fail 'agree: its shares do not make a whole: negation swaps$' check
+scope 's/"agree:swaps"/"agree:rest"/'
+expect fail 'agree: its shares do not make a whole: negation others rest$' check
+scope 's/"fired:rest"/"fired:rest fired:swaps"/'
+expect fail 'fired: its shares do not make a whole: negation rest swaps$' check
+scope 's/"fired:rest"/"fired:remainder"/'
+expect fail 'fired: its shares do not make a whole: negation remainder$' check
+scope 's/"fired:rest"/"fired:rest fired"/'
+expect fail 'fired: whole and in shares' check
 scope 's/"fakeetcd: /"record: /'
 expect fail 'record: mutated and in the list of packages that are not' check
 scope 's/"fakeetcd: .*"/"fakeetcd"/'
@@ -89,21 +98,21 @@ every=$(printf -- '--%s=true\n' arithmetic-base conditionals-boundary conditiona
   invert-assignments invert-bitwise invert-bwassign invert-logical invert-loopctrl invert-negatives \
   remove-self-assignments)
 : >"$tmp/ran" && : >"$tmp/flags"
-for i in 1 2 3 4 5 6 7; do
-  expect pass 'mutants, ' part "$i" 7
+for i in 1 2 3 4 5 6 7 8; do
+  expect pass 'mutants, ' part "$i" 8
   sed -n 's/^\([a-z]*\)[:a-z]*: [0-9]* mutants, .*/\1/p' "$tmp/out" >>"$tmp/ran"
 done
 ran=$(LC_ALL=C sort -u "$tmp/ran" | tr '\n' ' ')
-[ "$ran" = "${judge[*]} " ] || fail "the seven parts ran: $ran"
+[ "$ran" = "${judge[*]} " ] || fail "the eight parts ran: $ran"
 for name in "${judge[@]}"; do
   got=$(grep "/internal/$name\$" "$tmp/flags" | tr ' ' '\n' | grep '=true$' | LC_ALL=C sort) || got=''
   [ "$got" = "$every" ] || fail "$name: not every kind of mutant once: $got"
 done
-expect fail 'there are 7 parts' part 1 6
-expect fail 'usage' part 8 7
-expect fail 'usage' part 0 7
-expect fail 'usage' part 1 7 affected HEAD
-expect fail 'usage' part 1 7 other HEAD HEAD
+expect fail 'there are 8 parts' part 1 7
+expect fail 'usage' part 9 8
+expect fail 'usage' part 0 8
+expect fail 'usage' part 1 8 affected HEAD
+expect fail 'usage' part 1 8 other HEAD HEAD
 unset MUTANTS_GREMLINS
 
 # What a change can reach. fired imports record, questions imports fired, noticed imports record only
@@ -139,11 +148,11 @@ reaches() {
   change "$@"
   tried "$want" "$*"
 }
-all='agree:negation agree:rest breaks fired:negation fired:rest follow noticed questions:negation questions:rest record rows runfolder storejudge'
-reaches 'agree:negation agree:rest fired:negation fired:rest follow noticed questions:negation questions:rest record' internal/record/p.go
+all='agree:negation agree:others agree:swaps breaks fired:negation fired:rest follow noticed questions:negation questions:rest record rows runfolder storejudge'
+reaches 'agree:negation agree:others agree:swaps fired:negation fired:rest follow noticed questions:negation questions:rest record' internal/record/p.go
 reaches 'breaks' internal/breaks/p_test.go
 reaches 'questions:negation questions:rest' internal/questions/testdata/a.json
-reaches 'agree:negation agree:rest' internal/minus/p.go
+reaches 'agree:negation agree:others agree:swaps' internal/minus/p.go
 reaches '' docs/a.md README.md specs/watch.qnt cmd/a/main.go lab/run.sh contract/requests.txt scripts/scrub.sh
 for path in scripts/mutants.sh scripts/mutants-allowed.txt go.mod go.sum Makefile .github/workflows/check.yml \
   internal/README.md somewhere/new.go; do
@@ -174,7 +183,7 @@ base=$fork
 
 # A failure of git or of go list is a failure, never "nothing is affected".
 expect fail 'cannot compare' list no-such-commit HEAD
-expect fail 'cannot compare' part 1 7 affected no-such-commit HEAD
+expect fail 'cannot compare' part 1 8 affected no-such-commit HEAD
 change internal/record/p.go
 echo 'not Go' >"$dir/internal/shape/p.go"
 expect fail 'go list failed' list "$base" "$head"
@@ -183,11 +192,11 @@ package shape
 
 # Nothing to try is said in words, and only the packages of the part are tried.
 change docs/a.md
-expect pass 'NOTHING WAS TRIED: no package of part 7 of 7 is reached' part 7 7 affected "$base" "$head"
+expect pass 'NOTHING WAS TRIED: no package of part 7 of 8 is reached' part 7 8 affected "$base" "$head"
 expect pass 'NOTHING WAS TRIED: no package is reached' affected "$base" "$head"
 change internal/breaks/p.go
-expect pass 'NOTHING WAS TRIED: no package of part 1 of 7' part 1 7 affected "$base" "$head"
-expect pass '^breaks: [0-9]+ mutants' part 2 7 affected "$base" "$head"
+expect pass 'NOTHING WAS TRIED: no package of part 1 of 8' part 1 8 affected "$base" "$head"
+expect pass '^breaks: [0-9]+ mutants' part 7 8 affected "$base" "$head"
 
 # A mutant that survives in a package that only imports the changed one. The real gremlins.
 imports agree/i.go agree shape

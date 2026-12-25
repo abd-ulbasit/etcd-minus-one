@@ -9,6 +9,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
 
@@ -31,13 +32,14 @@ type Run struct {
 // Judge judges one run folder from its raw files.
 func Judge(dir string) Run {
 	f := readFolder(dir)
+	f.checkFormat()
 	f.didTheFlagWork()
 	f.checkRunB()
 	return f.verdicts()
 }
 
 // verdicts judges a folder that was read and checked. It is apart from Judge so that a test can
-// give it a row that package fired does not let through yet.
+// give it another row than the one package fired was asked about.
 func (f *files) verdicts() Run {
 	run := Run{Dir: f.Dir, files: f}
 	// A run with any of these problems is never judged: an answer about it would mean nothing.
@@ -56,6 +58,18 @@ func (f *files) verdicts() Run {
 // ExitCode is 0 only for a run that is what its variant must be.
 func (r Run) ExitCode() int { return exitCode(r.Refusals) }
 
+// checkFormat wants format 2 in every file of rows 2 to 9: only it has the marks and the second client.
+func (f *files) checkFormat() {
+	if f.row.Number <= 1 {
+		return
+	}
+	for _, file := range f.formats {
+		if file.format != record.Format2 {
+			f.Fail("%s: a run of row %d is in format 2, this file is not", file.file, f.row.Number)
+		}
+	}
+}
+
 // didTheFlagWork asks package fired about both logs of minus. Of run A only the refusal counts.
 func (f *files) didTheFlagWork() {
 	// Without these, the reason is already in problems and there is nothing to ask.
@@ -63,14 +77,14 @@ func (f *files) didTheFlagWork() {
 		return
 	}
 	if f.LogA.Run.ID != "" {
-		if _, err := fired.Check(f.LogA, wantFlag(f.row, f.Variant)); err != nil {
+		if _, err := fired.CheckRow(f.LogA, f.row, f.Variant); err != nil {
 			f.Fail("a/minus.jsonl: the flag: %v", err)
 		}
 	}
 	if f.LogB.Run.ID == "" {
 		return
 	}
-	report, err := fired.Check(f.LogB, wantFlag(f.row, f.Variant))
+	report, err := fired.CheckRow(f.LogB, f.row, f.Variant)
 	if err != nil {
 		f.Fail("b/minus.jsonl: the flag: %v", err)
 		return
@@ -98,11 +112,15 @@ func (f *files) checkRunB() {
 	}
 	f.checkSameChange()
 	f.checkRestartLogs()
-	// The twin of row 7 has nothing late: what it has to meet are its outages.
-	if f.Variant == fired.Twin && f.row.Late > 0 {
-		if err := listedWhileLate(f.Observation, change); err != nil {
-			f.Fail("b/observation.jsonl: %v", err)
-		}
+	met := rowRules[f.row.Number].met
+	if f.Variant == fired.Break {
+		met = rowRules[f.row.Number].metInBreak
+	}
+	if f.Variant == fired.Clean || met == nil {
+		return
+	}
+	if err := met(f.Observation, change, f.row.Late); err != nil {
+		f.Fail("b/observation.jsonl: %v", err)
 	}
 }
 
@@ -124,7 +142,9 @@ func (f *files) questions() questions.Report {
 	return questions.JudgeRow(f.Observation, f.row)
 }
 
-// mustBe holds the verdicts against what the variant has to show.
+// mustBe holds the verdicts against what the variant has to show. A break of row 1 also has to answer
+// one question no. In rows 2 to 9 the answers of a break are what the run is for: whatever they are,
+// they are no reason to refuse it. Only a question that could not be judged is.
 func mustBe(f *files, etcd storejudge.Result, answers questions.Report) []string {
 	var refusals []string
 	name := "pass"
@@ -148,7 +168,7 @@ func mustBe(f *files, etcd storejudge.Result, answers questions.Report) []string
 		}
 	}
 	isNo := func(r questions.Result) bool { return r.Verdict == questions.No }
-	if f.Variant == fired.Break && !slices.ContainsFunc(all, isNo) {
+	if f.row.Number == 1 && f.Variant == fired.Break && !slices.ContainsFunc(all, isNo) {
 		refusals = append(refusals, "a break wants at least one question answered no")
 	}
 	return refusals

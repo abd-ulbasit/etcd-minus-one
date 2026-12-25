@@ -47,6 +47,7 @@ type folder struct {
 	log1, log2     string
 	savedRun       storejudge.Run
 	events         func([]model.WatchEvent) []model.WatchEvent // what the watch of run A got
+	damage         func([]report.ClientReport)                 // done to the history of run A, or nil
 	restartSecond  float64
 }
 
@@ -232,6 +233,13 @@ func (f *folder) editWrite(op string, edit func(*record.Write)) {
 func (f *folder) write(t testing.TB) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "run")
+	f.writeTo(t, dir)
+	return dir
+}
+
+// writeTo makes the folder at dir.
+func (f *folder) writeTo(t testing.TB, dir string) {
+	t.Helper()
 	for _, sub := range []string{"a", "b"} {
 		check(t, os.MkdirAll(filepath.Join(dir, sub), 0o700))
 	}
@@ -244,10 +252,12 @@ func (f *folder) write(t testing.TB) string {
 	writeRecord(t, dir, "b/observation.jsonl", record.ObservationFile, f.observation.Run, f.observation.Lines)
 	writeRecord(t, dir, "b/metrics.jsonl", record.MetricsFile, f.metrics.Run, f.metrics.Lines)
 	reports, stored := history(f.events)
+	if f.damage != nil {
+		f.damage(reports)
+	}
 	result, err := storejudge.Judge(reports, stored)
 	check(t, err)
 	check(t, storejudge.Save(filepath.Join(dir, "a", "saved"), f.savedRun, reports, stored, result))
-	return dir
 }
 
 func writeRecord[T record.Line](t testing.TB, dir, name string, kind record.File, run record.Run, lines []T) {

@@ -4,24 +4,26 @@ package agree
 
 import (
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/runfolder"
 )
 
-// seenLate is how long after the answer to the change minus may first see it. etcd sends the
-// change to the watch at about the time it answers, so this leaves room for a slow machine only.
-const seenLate = 5 * time.Second
-
-// checkSameChange wants the log of minus and the observation to tell of one change. Both clocks
-// are those of one machine.
+// checkSameChange wants the log of minus and the observation to tell of one run: minus first saw what
+// the log is about while the client's request for it was out. The row says which request that is.
 func (f *files) checkSameChange() {
 	if f.flagB == nil {
 		return // refused already
 	}
 	seen := f.flagB.FirstSeen
-	if seen < f.change.Start || seen > f.change.End+seenLate.Microseconds() {
+	inside := func(s span) bool { return seen >= s.from && seen <= s.to }
+	switch {
+	case slices.ContainsFunc(rowRules[f.row.Number].requests(f.Observation, f.change), inside):
+	case sawARefusal(f.row):
+		f.Fail("b/minus.jsonl: not of this run: no page two was out when etcd refused the read")
+	default:
 		f.Fail("b/minus.jsonl: not of this %s: minus first saw it %s after the answer to it",
 			f.change.Op, time.Duration(seen-f.change.End)*time.Microsecond)
 	}
