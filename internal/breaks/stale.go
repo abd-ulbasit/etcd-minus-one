@@ -98,14 +98,16 @@ func (b *Break) pickRead() Call {
 	}
 }
 
-// readsNewest says that the request is a get of the one key that names no revision. A list is not,
-// and nor is a count, whose answer shows no version of the key.
+// readsNewest says that the request is a get of the one key that names no revision and wants the
+// newest. A list is not, nor is a count, whose answer shows no version of the key, and nor is a
+// serializable get: etcd may answer that with old data anyway, so old data would break nothing.
 func readsNewest(request []byte, key string) (bool, error) {
 	var read pb.RangeRequest
 	if err := proto.Unmarshal(request, &read); err != nil {
 		return false, fmt.Errorf("decoding a Range request of %d bytes: %w", len(request), err)
 	}
-	return string(read.Key) == key && len(read.RangeEnd) == 0 && read.Revision == 0 && !read.CountOnly, nil
+	return string(read.Key) == key && len(read.RangeEnd) == 0 && read.Revision == 0 && !read.CountOnly &&
+		!read.Serializable, nil
 }
 
 // askedAt adds the revision at the end of the request. The last value of a field wins, so no byte

@@ -110,6 +110,8 @@ func TestStaleLeavesOtherReadsAlone(t *testing.T) {
 		"another key":            {Key: []byte(keep)},
 		"a read at a revision":   {Key: []byte(ghost), Revision: 9},
 		"a count of the one key": {Key: []byte(ghost), CountOnly: true},
+		// etcd may answer such a read with old data anyway, so showing it old data breaks nothing.
+		"a serializable read": {Key: []byte(ghost), Serializable: true},
 	} {
 		if _, v := reads(t, b, marshaled(t, r)); !untouched(v) {
 			t.Errorf("%s: %+v", name, v)

@@ -28,8 +28,13 @@ func acceptedAt(t testing.TB, rev int64) []byte {
 	return marshalled(t, &pb.TxnResponse{Header: &pb.ResponseHeader{Revision: rev}, Succeeded: true})
 }
 
-func removedAt(t testing.TB, rev, keys int64) [][]byte {
-	return [][]byte{marshalled(t, &pb.DeleteRangeResponse{Header: &pb.ResponseHeader{Revision: rev}, Deleted: keys})}
+// removedAt is etcd's answer to the delete of minus. was is where the removed key had last changed.
+func removedAt(t testing.TB, rev, keys, was int64) [][]byte {
+	said := &pb.DeleteRangeResponse{Header: &pb.ResponseHeader{Revision: rev}, Deleted: keys}
+	if was != 0 {
+		said.PrevKvs = []*mvccpb.KeyValue{{Key: []byte(ghost), ModRevision: was}}
+	}
+	return [][]byte{marshalled(t, said)}
 }
 
 // ownDelete wants the verdict to ask for one delete of exactly the key, and returns it.
@@ -39,7 +44,7 @@ func ownDelete(t *testing.T, v Verdict) Ask {
 		t.Fatalf("want one request of its own and nothing else: %+v", v)
 	}
 	a := v.First[0]
-	want := marshalled(t, &pb.DeleteRangeRequest{Key: []byte(ghost)})
+	want := marshalled(t, &pb.DeleteRangeRequest{Key: []byte(ghost), PrevKv: true})
 	if a.Method != "/etcdserverpb.KV/DeleteRange" || string(a.Request) != string(want) || a.Check == nil {
 		t.Fatalf("asks %s %x", a.Method, a.Request)
 	}
@@ -52,7 +57,7 @@ func lost(t *testing.T, b *Break) {
 	call := b.Call(methodTxn)
 	asks(t, call, t0, update(t, 0))
 	v := answers(t, call, t0, acceptedAt(t, 4), nil)
-	if err := ownDelete(t, v).Check(removedAt(t, 5, 1), nil); err != nil {
+	if err := ownDelete(t, v).Check(removedAt(t, 5, 1, 4), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -136,11 +141,15 @@ func TestLoseRefusesAnyOtherWordAboutItsDelete(t *testing.T) {
 		refused error
 		says    string
 	}{
-		"no key removed":   {removedAt(t, 5, 0), nil, "removed 0 keys"},
-		"two keys removed": {removedAt(t, 5, 2), nil, "removed 2 keys"},
-		"refused":          {nil, errors.New("no"), "no"},
-		"no answer":        {nil, nil, "0 answers"},
-		"not readable":     {[][]byte{{0xff}}, nil, "decoding"},
+		"no key removed":   {removedAt(t, 5, 0, 0), nil, "removed 0 keys"},
+		"two keys removed": {removedAt(t, 5, 2, 4), nil, "removed 2 keys"},
+		// A second client wrote between the create and the delete. Its change would be shown and the
+		// delete behind it hidden: a watch would keep a key that is gone.
+		"changed in between": {removedAt(t, 6, 1, 5), nil, "changed again, at revision 5"},
+		"not said what was":  {removedAt(t, 5, 1, 0), nil, "does not say what it removed"},
+		"refused":            {nil, errors.New("no"), "no"},
+		"no answer":          {nil, nil, "0 answers"},
+		"not readable":       {[][]byte{{0xff}}, nil, "decoding"},
 	} {
 		b := losing(0)
 		call := b.Call(methodTxn)

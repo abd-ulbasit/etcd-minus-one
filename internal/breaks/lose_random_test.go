@@ -52,7 +52,7 @@ func (l *lossy) client(t *testing.T) {
 	case 2:
 		l.delete = ownDelete(t, answers(t, l.create, time.Now(), acceptedAt(t, l.revision(l.created)), nil))
 	case 4:
-		if err := l.delete.Check(removedAt(t, l.revision(l.created+2), 1), nil); err != nil {
+		if err := l.delete.Check(removedAt(t, l.revision(l.created+2), 1, l.revision(l.created)), nil); err != nil {
 			t.Fatal(err)
 		}
 	}

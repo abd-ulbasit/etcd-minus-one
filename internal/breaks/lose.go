@@ -22,7 +22,9 @@ const (
 
 // lostWrite is what -lose-write knows beside the revision of the create. Guarded by Break.mu.
 type lostWrite struct {
-	onTheWay int           // creates of the key sent to etcd and not yet answered
+	// Creates of the key sent to etcd and not answered. One that the client gave up on stays counted:
+	// minus is not told how it ended, and etcd may have made the key.
+	onTheWay int
 	deleted  int64         // the revision of the delete of minus, 0 until it is known
 	changed  chan struct{} // closed, and made anew, when one of these changes
 	limit    time.Duration // waitLimit, unless a test sets another
@@ -82,14 +84,17 @@ func (b *Break) createAnswered(now time.Time, answer []byte, refused error) (Ver
 	if b.flag.Late > 0 {
 		return Verdict{Until: now.Add(b.flag.Late)}, nil
 	}
-	request, err := proto.Marshal(&pb.DeleteRangeRequest{Key: []byte(b.flag.Key)})
+	// prev_kv says what was removed, so that learnDelete can see a change that came in between.
+	request, err := proto.Marshal(&pb.DeleteRangeRequest{Key: []byte(b.flag.Key), PrevKv: true})
 	if err != nil {
 		return Verdict{}, fmt.Errorf("writing the delete of %s: %w", b.flag.Key, err)
 	}
 	return Verdict{First: []Ask{{Method: methodDelete, Request: request, Check: b.learnDelete}}}, nil
 }
 
-// learnDelete wants etcd to have removed the one key, or the run is not what the flag says.
+// learnDelete wants etcd to have removed the one key, as the create wrote it, or the run is not
+// what the flag says. A change in between would reach the watches and the delete behind it would
+// not: they would keep a key that is gone, and a second confirmed write would be lost.
 func (b *Break) learnDelete(answers [][]byte, refused error) error {
 	var said pb.DeleteRangeResponse
 	switch {
@@ -106,6 +111,13 @@ func (b *Break) learnDelete(answers [][]byte, refused error) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	switch {
+	case len(said.PrevKvs) != 1:
+		return fmt.Errorf("deleting %s: etcd does not say what it removed", b.flag.Key)
+	case said.PrevKvs[0].ModRevision != b.revision:
+		return fmt.Errorf("deleting %s, created at revision %d: it was changed again, at revision %d",
+			b.flag.Key, b.revision, said.PrevKvs[0].ModRevision)
+	}
 	b.lost.deleted = said.GetHeader().GetRevision()
 	b.tell()
 	return nil
@@ -123,6 +135,10 @@ func (b *Break) unknown() bool { return b.lost.deleted == 0 && (b.found || b.los
 // hideLost cuts the create and the delete out of what a watch is sent. A response with a change
 // of the key waits until both revisions are known, and so do those behind it on its stream, for
 // the order of a stream is kept. Nothing else waits. b.mu is held.
+//
+// The wait is inside the decision, so minus does not read this stream on: the t_in of what is
+// behind is stamped late. A response that waited and has nothing to hide has no did, so the log
+// does not show the wait. internal/fired allows no mark but hid in this break.
 func (s *Stream) hideLost(now time.Time, response []byte, events []*mvccpb.Event) ([]Out, error) {
 	b := s.b
 	ofKey := func(e *mvccpb.Event) bool { return string(e.GetKv().GetKey()) == b.flag.Key }
@@ -158,7 +174,8 @@ func (b *Break) waitForBoth() error {
 		case <-limit.C:
 			b.mu.Lock()
 			return fmt.Errorf("a change of %s waited %v and it is still not known whether it is to be hidden: "+
-				"%d creates are not answered, the accepted one is at revision %d, the delete at %d",
+				"%d creates are not answered, the accepted one is at revision %d, the delete at %d. etcd says "+
+				"no more of a create that the client gave up on, so nobody knows whether it made the key",
 				b.flag.Key, b.lost.limit, b.lost.onTheWay, b.revision, b.lost.deleted)
 		}
 	}

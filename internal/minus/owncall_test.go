@@ -45,7 +45,8 @@ func create(t *testing.T) []byte {
 }
 
 func removed(t *testing.T, keys int64) []byte {
-	return marshal(t, &pb.DeleteRangeResponse{Header: &pb.ResponseHeader{Revision: 5}, Deleted: keys})
+	return marshal(t, &pb.DeleteRangeResponse{Header: &pb.ResponseHeader{Revision: 5}, Deleted: keys,
+		PrevKvs: []*mvccpb.KeyValue{{Key: []byte(ghost), ModRevision: 4}}}) // accepted says 4
 }
 
 func losing(late time.Duration) *breaks.Break {
@@ -104,7 +105,7 @@ func TestLosesTheWriteForAWatchBeforeAndAfterTheAnswer(t *testing.T) {
 		}
 	}
 	log := p.finished(t)
-	want := marshal(t, &pb.DeleteRangeRequest{Key: []byte(ghost)})
+	want := marshal(t, &pb.DeleteRangeRequest{Key: []byte(ghost), PrevKv: true})
 	if got := sent(etcd, deleteMethod); !slices.EqualFunc(got, [][]byte{want}, slices.Equal) {
 		t.Errorf("etcd was asked to delete %x", got)
 	}
@@ -168,6 +169,27 @@ func TestStopsWhenItsDeleteRemovesNothing(t *testing.T) {
 		return
 	}
 	wantStop(t, "MINUS_NOTHING", "^TestStopsWhenItsDeleteRemovesNothing$", "it removed 0 keys")
+}
+
+// A create that the client gives up on: minus hears no more of it, and etcd may or may not have
+// made the key. So nobody knows what to hide, and minus stops at the next change of the key.
+func TestStopsAtAChangeAfterAGivenUpCreate(t *testing.T) {
+	if os.Getenv("MINUS_GIVEN_UP") != "" {
+		arrived, never := make(chan struct{}), make(chan struct{})
+		etcd := &script{replies: map[string]func([]byte) ([][]byte, error){
+			txnMethod: func([]byte) ([][]byte, error) { close(arrived); <-never; return nil, nil },
+			rawWatch:  always(nil, watched(t, put(ghost, 4, 4)))}}
+		p := startFlag(t, etcd, losing(0))
+		t.Cleanup(func() { close(never) })
+		ctx, cancel := context.WithCancel(context.Background())
+		given := call(ctx, t, p.addr, txnMethod, create(t))
+		<-arrived
+		cancel()
+		receive(given)
+		receive(call(context.Background(), t, p.addr, rawWatch, nil))
+		return
+	}
+	wantStop(t, "MINUS_GIVEN_UP", "^TestStopsAtAChangeAfterAGivenUpCreate$", "the client gave up on")
 }
 
 const configmaps = "/registry/configmaps/"
