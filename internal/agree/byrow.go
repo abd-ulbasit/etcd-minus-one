@@ -20,8 +20,9 @@ type rowRule struct {
 	requests func(o record.Observation, change record.Write) []span
 	// met says why the client of a twin did not meet the delay, or nil. docs/milestones/2.md has the rule.
 	met func(o record.Observation, change record.Write, late time.Duration) error
-	// metInBreak is the same for a break, or nil where a break is not asked. Only row 4 holds its change
-	// in the break too, and without a list in that time its answers are right because nobody looked.
+	// metInBreak is the same for a break, or nil where a break is not asked. Row 4 keeps its change from
+	// the watches in the break too, and without a list in that time its answers could be right only
+	// because nobody looked.
 	metInBreak func(o record.Observation, change record.Write, late time.Duration) error
 }
 

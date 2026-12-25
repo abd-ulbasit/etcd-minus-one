@@ -86,15 +86,17 @@ func Read(dir string, known []int) *Folder {
 }
 
 // ranTheFlagOfTheRow says that the log of run A was read and does not speak against the row of
-// want.json: its flag is the row's, or the run is a clean one and has none. Row 7 has no flag. A
-// folder where it says no is refused by whoever checks the flag.
+// want.json: its flag is the row's, or the run is a clean one and has none. Row 7 has no flag, but
+// its break and twin stop etcd, which no clean run does. A folder where it says no is refused by
+// whoever checks the flag and the stops.
 func (f *Folder) ranTheFlagOfTheRow() bool {
 	setting := f.LogA.Run.Setting
 	if setting == nil {
 		return false
 	}
 	row, err := rows.ByNumber(f.RowNumber)
-	clean := setting.Flag == "" && f.Variant == fired.Clean
+	clean := setting.Flag == "" && f.Variant == fired.Clean &&
+		f.Observation.Run.ID != "" && len(f.Observation.Outages()) == 0
 	return clean || (err == nil && setting.Flag == row.Flag)
 }
 

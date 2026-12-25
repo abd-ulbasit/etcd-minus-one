@@ -321,6 +321,10 @@ func TestScreenOfAFolderThatSaysItIsRow1(t *testing.T) {
 		// Row 7 has no flag, as a clean run has none.
 		"a break of row 7": {7, fired.Break, `{"row":1,"variant":"break","run":"id1"}`},
 		"a twin of row 7":  {7, fired.Twin, `{"row":1,"variant":"twin","run":"id1"}`},
+		// Two wrong words: only its flag, or in row 7 the stops of etcd, tell that it is no clean run.
+		"a break of row 2 as clean": {2, fired.Break, `{"row":1,"variant":"clean","run":"id1"}`},
+		"a break of row 7 as clean": {7, fired.Break, `{"row":1,"variant":"clean","run":"id1"}`},
+		"a twin of row 7 as clean":  {7, fired.Twin, `{"row":1,"variant":"clean","run":"id1"}`},
 	} {
 		f := goodRow(c.number, c.variant, "id1")
 		f.want, f.damage = c.want, brokenStore["Reliable"]
