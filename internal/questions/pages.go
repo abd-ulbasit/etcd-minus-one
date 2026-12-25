@@ -1,6 +1,7 @@
 package questions
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -14,7 +15,29 @@ import (
 
 func paged(row rows.Row) bool { return slices.Contains(row.Steps, rows.PageOne) }
 
-func expired(a record.Answer) bool { return a.Expired != nil && *a.Expired }
+// Expired says whether a page was refused because its history is gone. For a page two that is an
+// answer, not a failure.
+func Expired(a record.Answer) bool { return a.Expired != nil && *a.Expired }
+
+// PageRule is the rule of question 4 for the page twos of this file: what one shows that it must not,
+// or "". It is exported for package agree, which looks at single answers, as with Wrong. In a file
+// where it cannot be worked out what page two has to show, it says "": JudgeRow answers "cannot
+// judge" about such a file, and agree refuses that.
+func PageRule(o record.Observation) func(record.Answer) string {
+	nothing := func(record.Answer) string { return "" }
+	answers := o.Answers()
+	i := slices.IndexFunc(answers, func(a record.Answer) bool { return a.How == record.HowPage && a.Page == 1 })
+	if i < 0 {
+		return nothing
+	}
+	writes := slices.DeleteFunc(o.Writes(), func(w record.Write) bool { return !ours(w.Name) })
+	slices.SortStableFunc(writes, func(a, b record.Write) int { return cmp.Compare(a.Start, b.Start) })
+	r := &run{writes: writes, pageOne: answers[i]}
+	if r.findRest() != nil {
+		return nothing
+	}
+	return r.wrongPage
+}
 
 // checkPages wants page one and every page two where the row has them, and no page anywhere else.
 // It also works out what every page two has to show.
@@ -44,7 +67,8 @@ func (r *run) checkPages() error {
 	return r.checkPageTwos()
 }
 
-// checkPageOne wants a page one that question 1 has something to look at, asked before the update.
+// checkPageOne wants a page one that question 1 has something to look at, asked before the update, and
+// that leaves something of ours for page two to show.
 func (r *run) checkPageOne() error {
 	one := r.pageOne
 	named := func(o record.Object) bool { return ours(o.Name) }
@@ -54,11 +78,23 @@ func (r *run) checkPageOne() error {
 	case one.End >= r.change.Start:
 		return fmt.Errorf("page one did not end before the %s of ghost", r.change.Op)
 	}
+	if err := r.findRest(); err != nil {
+		return err
+	}
+	// Against an empty rest, a page two with current data and an empty one would both be a yes.
+	if len(r.rest) == 0 {
+		return fmt.Errorf("page one at %d leaves nothing of ours: page two has nothing to show", one.Start)
+	}
+	return nil
+}
+
+// findRest works out what every page two has to show: what was there at page one and is not on it.
+func (r *run) findRest() error {
 	held, err := r.heldAtPageOne()
 	if err != nil {
 		return err
 	}
-	for _, o := range one.Objects {
+	for _, o := range r.pageOne.Objects {
 		delete(held, o.Name)
 	}
 	r.rest = held
@@ -127,7 +163,7 @@ func (r *run) pages() *Result {
 // wrongPage says what a page two shows that it must not, or "". Refused as expired is a right answer.
 // Any other answer than a page two is right here.
 func (r *run) wrongPage(a record.Answer) string {
-	if a.Page != 2 || expired(a) { // only a page has a number
+	if a.Page != 2 || Expired(a) { // only a page has a number
 		return ""
 	}
 	if a.Version != r.pageOne.Version {

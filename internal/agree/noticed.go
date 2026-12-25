@@ -62,7 +62,7 @@ func tell(table []noticed.Row, rulesDir string, rules noticed.Rules) []string {
 		lines = append(lines, "No folder of alert rules was given (-rules), so no alert was looked up.")
 	}
 	if len(table) == 0 {
-		lines = append(lines, "No signal was more frequent in the breaks than in the other runs.")
+		lines = append(lines, "No signal was in more of the breaks than of the twins and than of the clean runs.")
 	}
 	for _, row := range table {
 		lines = append(lines, row.String())

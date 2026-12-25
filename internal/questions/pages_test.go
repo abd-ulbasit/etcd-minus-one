@@ -85,16 +85,16 @@ func TestPageTwo(t *testing.T) {
 	})
 }
 
-// Each of these is a good run in which keep has another past before page one.
+// Each of these is a good run in which keep has another past before page one. It was deleted and made
+// again in one, so page two must not show the one that was deleted: it was not there.
 func TestWhatWasThereAtPageOne(t *testing.T) {
 	deleted := write(record.OpDelete, "keep", "", 5, 5.5)
 	again := write(record.OpCreate, "keep", "", 5.6, 5.8)
 	updated := write(record.OpUpdate, "keep", "", 5, 5.5)
-	without, created, newer := play(8, deleted), play(8, deleted, again), play(8, updated)
+	created, newer := play(8, deleted, again), play(8, updated)
 	checkPaged(t, []pageCase{
-		{"deleted before page one", without, unchanged, allYes, Yes, ""},
-		{"one that was not there", without, pageTwos(60, 61, showing(thing("keep", "12", "w2"))), allYes, No,
-			"keep at version 12"},
+		{"one that was not there: deleted and made again", created, pageTwos(60, 61, showing(oldKeep)), allYes, No,
+			"keep at version 10"},
 		{"created again: the old mark is gone", created, unchanged, allYes, Yes, ""},
 		{"updated before page one: both marks", newer, unchanged, allYes, Yes, ""},
 		{"updated before page one: the state before", newer, pageTwos(0, 999, showing(oldKeep)), allYes, No,
@@ -140,6 +140,10 @@ func TestPagesThatCannotBeJudged(t *testing.T) {
 		line("page one twice", play(8), insert(isOne, page(1, 0, 20.7, record.Objects{oldGhost})), "2 of page one"),
 		line("page one shows nothing of ours", play(8),
 			edits(pageOne(showing()), pageTwos(0, 999, showing(oldKeep, oldGhost))), "neither keep nor ghost"),
+		line("page one shows all of ours", play(8),
+			edits(pageOne(showing(oldKeep, oldGhost)), pageTwos(0, 999, showing())), "nothing to show"),
+		line("keep was deleted before page one", play(8, write(record.OpDelete, "keep", "", 5, 5.5)), unchanged,
+			"nothing to show"),
 		line("page one expired", play(8), pageOne(expire), "neither keep nor ghost"),
 		line("page one after the update", playPaged(8, 45.5), unchanged, "before the update"),
 		line("page one ends as the update starts", playPaged(8, 40.5),
@@ -195,5 +199,45 @@ func TestHealedPages(t *testing.T) {
 	}
 	if got := wrong(60, 999); got != (Healed{How: Never}) {
 		t.Errorf("to the end: %+v", got)
+	}
+}
+
+// The rule of one page two, for package agree. It takes the writes in the order they started, although
+// a file has them as they came back, and it says nothing where page two cannot be worked out.
+func TestPageRule(t *testing.T) {
+	marked := func(w record.Write, mark string) record.Write {
+		w.Mark = mark
+		return w
+	}
+	created := marked(write(record.OpCreate, "keep", "10", 1, 2), "w0")
+	updated := marked(write(record.OpUpdate, "keep", "12", 3, 4), "w1")
+	one := page(1, 0, 5, record.Objects{})
+	right := page(2, 1, 6, record.Objects{thing("keep", "12", "w0", "w1")})
+	wrong := page(2, 1, 6, record.Objects{oldKeep})
+	says := func(a record.Answer, lines ...record.ObservationLine) string {
+		return PageRule(record.Observation{Lines: lines})(a)
+	}
+	// Another object is under way at page one: it is not ours.
+	other := write(record.OpCreate, "other", "13", 4.5, 5.5)
+	for _, lines := range [][]record.ObservationLine{
+		{one, created, updated}, // page one is the first answer
+		{updated, created, other, page(2, 1, 4.6, record.Objects{}), one},
+	} {
+		if got := says(right, lines...); got != "" {
+			t.Errorf("the rest as it was: %q", got)
+		}
+		if got := says(wrong, lines...); !strings.Contains(got, "keep at version 10") {
+			t.Errorf("an old keep: %q", got)
+		}
+	}
+	during := write(record.OpUpdate, "keep", "14", 4.5, 5.5)
+	for name, lines := range map[string][]record.ObservationLine{
+		"no page one":           {created, updated, wrong},
+		"a write under way":     {created, updated, during, one},
+		"only a list of page 0": {created, updated, answer(0, record.HowList, "", 5, nil)},
+	} {
+		if got := says(wrong, lines...); got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }

@@ -4,6 +4,8 @@
 // somebody is, or point at a signal that healthy runs raise too.
 //
 // What is left out, so that no report may claim more:
+//   - A signal that the twins, or the clean runs, raise in as many runs as the breaks, or in more. It
+//     is not listed, although the other of the two groups may never raise it.
 //   - Gauges. They go up and down in healthy runs.
 //   - A counter is known by its name ending in _total or _count. One named otherwise is not seen.
 //   - Metrics are read every so often, and fall to 0 at the restart. What grew after the last

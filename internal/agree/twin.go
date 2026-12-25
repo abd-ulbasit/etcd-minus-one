@@ -56,7 +56,7 @@ func watchGotCreate(o record.Observation, change record.Write, _ time.Duration) 
 func slowRefusedPages(o record.Observation, _ record.Write, late time.Duration) error {
 	refused := false
 	for _, a := range o.Answers() {
-		if !expired(a) {
+		if !refusedAsExpired(a) {
 			continue
 		}
 		refused = true

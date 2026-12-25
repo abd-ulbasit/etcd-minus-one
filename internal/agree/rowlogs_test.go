@@ -31,8 +31,8 @@ func seenBy(pos int, t float64, revision int64, events ...record.Event) record.M
 	return m
 }
 
-// marked is m with a mark of the flag, leaving at second t. Events that left otherwise make other bytes.
-func marked(m record.Message, did string, t float64, out ...record.Event) record.Message {
+// flagged is m with a mark of the flag, leaving at second t. Events that left otherwise make other bytes.
+func flagged(m record.Message, did string, t float64, out ...record.Event) record.Message {
 	m.Did, m.TOut = did, at(t)
 	if out != nil {
 		m.EventsOut, m.HashOut = out, "dd"
@@ -57,9 +57,9 @@ func swapped(variant fired.Variant) []record.LogLine {
 	first, second := seenBy(2, 39.9, 5, update), seenBy(3, 41.2, 6, gone)
 	switch variant {
 	case fired.Break:
-		first, second = marked(first, record.DidSwapped, 41.3), marked(second, record.DidSwapped, 41.25)
+		first, second = flagged(first, record.DidSwapped, 41.3), flagged(second, record.DidSwapped, 41.25)
 	case fired.Twin:
-		first, second = marked(first, record.DidHeld, 42), sentAt(second, 42)
+		first, second = flagged(first, record.DidHeld, 42), sentAt(second, 42)
 	}
 	return []record.LogLine{first, second, seenBy(4, 51.6, 7, changed4(record.EventPut, keepKey, 7, 2))}
 }
@@ -69,9 +69,9 @@ func doubled(variant fired.Variant) []record.LogLine {
 	m := seenBy(2, 39.9, 5, created)
 	switch variant {
 	case fired.Break:
-		m = marked(m, record.DidDoubled, 39.91, created, created)
+		m = flagged(m, record.DidDoubled, 39.91, created, created)
 	case fired.Twin:
-		m = marked(m, record.DidHeld, 42)
+		m = flagged(m, record.DidHeld, 42)
 	}
 	return []record.LogLine{m}
 }
@@ -82,10 +82,10 @@ func early(variant fired.Variant) []record.LogLine {
 	later := seenBy(4, 40.2, 7, changed4(record.EventPut, keepKey, 7, 2))
 	switch variant {
 	case fired.Break:
-		return []record.LogLine{marked(held, record.DidHeld, 42), marked(progress, record.DidOvertook, 40.11),
+		return []record.LogLine{flagged(held, record.DidHeld, 42), flagged(progress, record.DidOvertook, 40.11),
 			sentAt(later, 42.1)}
 	case fired.Twin:
-		return []record.LogLine{marked(held, record.DidHeld, 42), sentAt(progress, 42.01), sentAt(later, 42.02)}
+		return []record.LogLine{flagged(held, record.DidHeld, 42), sentAt(progress, 42.01), sentAt(later, 42.02)}
 	}
 	return []record.LogLine{held, progress}
 }

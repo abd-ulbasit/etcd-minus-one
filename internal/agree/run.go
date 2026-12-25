@@ -32,17 +32,23 @@ type Run struct {
 // Judge judges one run folder from its raw files.
 func Judge(dir string) Run {
 	f := readFolder(dir)
-	run := Run{Dir: dir, files: f}
 	f.checkFormat()
 	f.didTheFlagWork()
 	f.checkRunB()
+	return f.verdicts()
+}
+
+// verdicts judges a folder that was read and checked. It is apart from Judge so that a test can
+// give it another row than the one package fired was asked about.
+func (f *files) verdicts() Run {
+	run := Run{Dir: f.Dir, files: f}
 	// A run with any of these problems is never judged: an answer about it would mean nothing.
 	if len(f.Problems) > 0 {
 		run.Refusals = f.Problems
 		return run
 	}
 	run.judged = true
-	run.etcd, run.answers = f.Saved, questions.JudgeRow(f.Observation, f.row)
+	run.etcd, run.answers = f.Saved, f.questions()
 	run.healedAfter = sinceChange(f.change, roundStart(f.Observation, run.answers.Healed.Round))
 	run.timeline = timeline(f, *f.flagB, run.answers.Healed)
 	run.Refusals = mustBe(f, run.etcd, run.answers)
@@ -124,6 +130,11 @@ func (f *files) checkOutages() {
 		f.Fail("b/observation.jsonl: a %s run of row %d stops etcd like this: %q, the file has %q",
 			f.Variant, f.row.Number, want, got)
 	}
+}
+
+// questions asks them about run B, as a run of the folder's row.
+func (f *files) questions() questions.Report {
+	return questions.JudgeRow(f.Observation, f.row)
 }
 
 // mustBe holds the verdicts against what the variant has to show. A break of row 1 also has to answer

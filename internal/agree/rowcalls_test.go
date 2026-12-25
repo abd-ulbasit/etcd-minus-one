@@ -84,7 +84,7 @@ func conditional(variant fired.Variant) []record.LogLine {
 	late := rpc(4, txnMethod, 39.2, put(4), answer)
 	edited(late, record.DirRequest, func(m record.Message) record.Message {
 		if variant == fired.Twin {
-			return marked(m, record.DidHeld, 41.3)
+			return flagged(m, record.DidHeld, 41.3)
 		}
 		return altered(m, 41.3, func(r *record.CallRequest) { r.Condition.N = -1 })
 	})
@@ -102,7 +102,7 @@ func lost(variant fired.Variant) []record.LogLine {
 	switch variant {
 	case fired.Twin:
 		edited(create, record.DirResponse, func(m record.Message) record.Message {
-			return marked(m, record.DidHeld, 41.7)
+			return flagged(m, record.DidHeld, 41.7)
 		})
 		return joined(create, []record.LogLine{seenBy(2, 39.6, 5, created)})
 	case fired.Clean:
@@ -183,7 +183,7 @@ func stale(variant fired.Variant) []record.LogLine {
 		})
 	case fired.Twin:
 		edited(read, record.DirResponse, func(m record.Message) record.Message {
-			return marked(m, record.DidHeld, 42.4)
+			return flagged(m, record.DidHeld, 42.4)
 		})
 	}
 	return joined(rpc(3, txnMethod, 3.5, put(0), told(4)), rpc(4, txnMethod, 39.5, put(4), told(5)), read)
