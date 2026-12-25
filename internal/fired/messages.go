@@ -26,7 +26,7 @@ func (x index) checkMessages(rules flagRules, variant Variant, target sightings)
 			if passes {
 				floor = ahead
 			}
-			err := x.checkMessage(m, rules)
+			err := x.checkMessage(m, rules, variant)
 			switch {
 			case m.Pos != i+1:
 				err = fmt.Errorf("rule: no gap in pos: want pos %d", i+1)
@@ -56,16 +56,16 @@ func hidAll(m record.Message) bool {
 	return m.Did == record.DidHid && m.WatchResponse != nil && len(m.EventsOut) == 0
 }
 
-func (x index) checkMessage(m record.Message, rules flagRules) error {
+func (x index) checkMessage(m record.Message, rules flagRules, variant Variant) error {
 	// A watch response that was not decoded could hold the change without anyone seeing it here.
 	isWatch := m.Dir == record.DirResponse && x.opens[m.Stream].Method == methodWatch
 	if isWatch != (m.WatchResponse != nil) {
 		return fmt.Errorf("rule: every watch response is decoded, and nothing else has watch fields")
 	}
-	if m.Did != record.DidNothing && !isWatch {
+	if m.Did != record.DidNothing && !isWatch && rules.marks[variant] != (callMark{m.Dir, m.Did}) {
 		return fmt.Errorf("rule: only a watch response can be touched by the flag: did %q", m.Did)
 	}
-	if m.Did != record.DidNothing && m.Did != record.DidHeld && m.Did != rules.mark {
+	if isWatch && m.Did != record.DidNothing && m.Did != record.DidHeld && m.Did != rules.mark {
 		return fmt.Errorf("rule: a message has no mark of another row's flag: did %q", m.Did)
 	}
 	if err := x.checkTimes(m); err != nil {
@@ -77,6 +77,12 @@ func (x index) checkMessage(m record.Message, rules flagRules) error {
 	case record.DidSwapped, record.DidDoubled:
 		// What these may change depends on the target: the break of their row checks it,
 		// and a twin or a clean run refuses the mark.
+		return nil
+	case record.DidAltered:
+		// Which field may differ depends on the row, which checks it.
+		if m.TOut != 0 && m.HashIn == m.HashOut {
+			return fmt.Errorf("rule: altered changes the bytes: hash_out equals hash_in")
+		}
 		return nil
 	}
 	return checkUntouched(m)
@@ -108,6 +114,9 @@ func checkUntouched(m record.Message) error {
 	if m.TOut != 0 && m.HashIn != m.HashOut {
 		return fmt.Errorf("rule: hash_in equals hash_out unless the flag hid something")
 	}
+	if m.TOut != 0 && m.CallIn != nil && !sameCall(m.CallIn, m.CallOut) {
+		return fmt.Errorf("rule: a call goes out as it came in unless the flag altered it")
+	}
 	if m.WatchResponse == nil || slices.Equal(m.EventsIn, m.EventsOut) {
 		return nil
 	}
@@ -116,6 +125,14 @@ func checkUntouched(m record.Message) error {
 		return nil
 	}
 	return fmt.Errorf("rule: events in equal events out unless the flag hid something")
+}
+
+// sameCall compares the parts, of which each direction has one.
+func sameCall(a, b *record.Call) bool {
+	if a.CallRequest != nil {
+		return *a.CallRequest == *b.CallRequest
+	}
+	return *a.CallAnswer == *b.CallAnswer
 }
 
 func checkHid(m record.Message) error {

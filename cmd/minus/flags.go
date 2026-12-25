@@ -29,6 +29,9 @@ type promise struct {
 // promises are the flags of which at most one may be given.
 var promises = []promise{
 	{"skip-change", "hide one change from everybody: TYPE:KEY", breaks.Parse},
+	{"swap-change", "send the next change of a key before this one: UPDATE:KEY", breaks.ParseSwap},
+	{"double-change", "send one change twice in its message: CREATE:KEY", breaks.ParseDouble},
+	{"early-progress", `hold one change and let "up to date" pass it: CREATE:KEY`, breaks.ParseEarlyProgress},
 }
 
 // given is a promise flag as the command line has it.

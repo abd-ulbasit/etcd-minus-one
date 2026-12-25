@@ -12,6 +12,15 @@
 // The change held in rows 2 and 4 may be marked "held", and in row 4 it must be, while each
 // message that passed it is marked "overtook". In row 4 no watch is sent the change before the
 // delay of the row has gone by since minus first saw it.
+//
+// Rows 5, 6 and 9 mark at most one message of a call. An altered request is marked "altered":
+// in the break of rows 5 and 9. A held message is marked "held": the request in the twin of row
+// 5, the answer in the twins of rows 6 and 9. The break of row 6 marks no message of a call: it
+// marks watch responses "hid" and makes one delete of its own.
+//
+// Rows 7 and 8 mark no message. Row 7 has no flag: the log shows etcd stopping as streams that
+// end Unavailable. In row 8 the close line says what was done to a refusal: "answered" in the
+// break, "held" in the twin, and it says that etcd refused because the history is compacted.
 package fired
 
 import (
@@ -54,6 +63,10 @@ type Want struct {
 }
 
 // Report is what an accepted log says. Times are those of the log, microseconds since 1970.
+// For rows 5 to 9 Got is empty. In rows 5, 6, 7 and 9, Revision and FirstSeen are those of one
+// write of the key: in row 5 the update that was confirmed during the hold, or in a clean run the first
+// after the create; in rows 6 and 7 the create; in row 9 the update the read was to show. In row 8
+// they are the revision the first refused read asked for, and when etcd refused it.
 type Report struct {
 	Revision    int64 // of the target: hidden, held, or in a clean run just seen
 	FirstSeen   int64 // when minus first got it
@@ -94,7 +107,10 @@ func CheckRow(log record.Log, row rows.Row, variant Variant) (Report, error) {
 	if variant == Twin {
 		want.Late = row.Late
 	}
-	typ, key, _ := strings.Cut(row.Target, ":")
+	typ, key, typed := strings.Cut(row.Target, ":")
+	if !typed {
+		typ, key = "", row.Target // row 8 names a prefix, and row 7 nothing
+	}
 	return check(log, row.Flag, sightings{typ: typ, key: key}, want)
 }
 
@@ -103,7 +119,7 @@ func check(log record.Log, flag string, target sightings, want Want) (Report, er
 	if err := checkSetting(log.Run.Setting, flag, want); err != nil {
 		return Report{}, err
 	}
-	if err := checkNothingOfItsOwn(log); err != nil {
+	if err := checkNothingOfItsOwn(log, rules.own && want.Variant == Break, rules.ends[want.Variant]); err != nil {
 		return Report{}, err
 	}
 	index, err := indexLog(log)
@@ -112,6 +128,9 @@ func check(log record.Log, flag string, target sightings, want Want) (Report, er
 	}
 	if err := index.checkMessages(rules, want.Variant, target); err != nil {
 		return Report{}, err
+	}
+	if rules.calls != nil {
+		return rules.calls(index, want.Variant, target.key, want.hold.Microseconds())
 	}
 	seen, err := index.find(target.typ, target.key)
 	if err != nil {

@@ -102,7 +102,7 @@ jobs:
       max-parallel: 2
       fail-fast: false
       matrix:
-        part: ["part 1 4", "part 2 4", "part 3 4", "part 4 4", "fuzz"]
+        part: ["part 1 6", "part 2 6", "part 3 6", "part 4 6", "part 5 6", "part 6 6", "fuzz"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
