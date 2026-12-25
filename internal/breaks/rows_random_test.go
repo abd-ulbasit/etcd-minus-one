@@ -36,14 +36,26 @@ type sim struct {
 	out   []Out
 	next  map[int64]int // how far each watch has read the history
 	given []time.Time
+	falls map[int64]fall // how each watch was sent the two changes of row 2
+	ended bool           // Step refused to go on, as it has to
+}
+
+// fall is how etcd's responses to a watch fall around the change and the next one of row 2.
+type fall struct {
+	at           int  // the change is this event of its response
+	one, refused bool // both are in one response; moving them would move other events
 }
 
 func (s *sim) feed(t *testing.T, now time.Time, response []byte) {
 	t.Helper()
+	if s.ended {
+		return
+	}
 	s.in, s.given = append(s.in, response), append(s.given, now)
 	outs, err := s.step.Step(now, response)
-	if err != nil {
-		t.Fatal(err)
+	watch, _ := revisions(t, response)
+	if s.ended = s.falls[watch].refused; s.ended != (err != nil) {
+		t.Fatalf("watch %d fell %+v, and Step said %v", watch, s.falls[watch], err)
 	}
 	for _, o := range outs {
 		if o.Keep {
@@ -60,7 +72,24 @@ func (s *sim) send(t *testing.T, now time.Time, all []*mvccpb.Event, watch int64
 	at := s.next[watch]
 	size = min(size, len(all)-at)
 	s.next[watch] = at + size
+	if s.falls != nil {
+		s.falls[watch] = fallOf(all, at, at+size, s.falls[watch])
+	}
 	s.feed(t, now, encodeFor(t, watch, all[at:at+size]...))
+}
+
+// fallOf says what the response with all[from:to] adds to what is known of a watch.
+func fallOf(all []*mvccpb.Event, from, to int, c fall) fall {
+	_, change, next := wantSwapped(all)
+	i, j := int(change)-1, int(next)-1 // the history has one change a revision, from 1 on
+	hasChange, hasNext := from <= i && i < to, from <= j && j < to
+	if hasChange {
+		c.at, c.one = i-from, hasNext
+	}
+	if hasNext && !c.one {
+		c.refused = c.at > 0 || to-from > 1
+	}
+	return c
 }
 
 // delivered is the order the client gets it in: the earliest At first, else as Step said.
@@ -86,9 +115,16 @@ func revisions(t *testing.T, data []byte) (watch int64, revs []int64) {
 // watch to the end, so that nothing has a reason to wait any more.
 func streams(t *testing.T, r *rand.Rand, b *Break, all []*mvccpb.Event, size int) []*sim {
 	now := t0
+	newSim := func(next map[int64]int) *sim {
+		s := &sim{step: b.NewStream(), next: next}
+		if b.flag.Name == record.FlagSwapChange {
+			s.falls = map[int64]fall{}
+		}
+		return s
+	}
 	sims := make([]*sim, 1+r.Intn(3))
 	for i := range sims {
-		sims[i] = &sim{step: b.NewStream(), next: map[int64]int{}}
+		sims[i] = newSim(map[int64]int{})
 		for watch := range int64(1 + r.Intn(3)) {
 			sims[i].next[watch] = 0
 		}
@@ -96,7 +132,7 @@ func streams(t *testing.T, r *rand.Rand, b *Break, all []*mvccpb.Event, size int
 	for range 80 {
 		now = now.Add(time.Duration(r.Intn(400)) * time.Millisecond)
 		if r.Intn(30) == 0 { // a watch that comes back, on a new stream, and reads from the start
-			sims = append(sims, &sim{step: b.NewStream(), next: map[int64]int{0: 0}})
+			sims = append(sims, newSim(map[int64]int{0: 0}))
 		}
 		s := sims[r.Intn(len(sims))]
 		s.send(t, now, all, int64(r.Intn(len(s.next))), r.Intn(size+1))
@@ -137,19 +173,22 @@ func checkOnceAndInOrder(t *testing.T, s *sim) {
 	}
 }
 
-// eachWatch is what each watch was sent: the revisions of its events in the order they got there.
-func eachWatch(t *testing.T, s *sim) map[int64][]int64 {
-	got := map[int64][]int64{}
+// eachWatch is what each watch was sent: its events in the order they got there.
+func eachWatch(t *testing.T, s *sim) map[int64][]*mvccpb.Event {
+	got := map[int64][]*mvccpb.Event{}
 	for _, o := range s.delivered() {
-		watch, revs := revisions(t, o.Bytes)
-		got[watch] = append(got[watch], revs...)
+		var r pb.WatchResponse
+		if err := proto.Unmarshal(o.Bytes, &r); err != nil {
+			t.Fatal(err)
+		}
+		got[r.WatchId] = append(got[r.WatchId], r.Events...)
 	}
 	return got
 }
 
 // wantSwapped is etcd's order with the next change of ghost moved directly ahead of the first
-// update, which is what one event a message must give.
-func wantSwapped(all []*mvccpb.Event) (want []int64, change, next int64) {
+// update, which is what two responses must give.
+func wantSwapped(all []*mvccpb.Event) (want []*mvccpb.Event, change, next int64) {
 	for _, e := range all {
 		rev := e.Kv.ModRevision
 		if string(e.Kv.Key) == ghost && e.Kv.CreateRevision != rev {
@@ -159,26 +198,35 @@ func wantSwapped(all []*mvccpb.Event) (want []int64, change, next int64) {
 				next = rev
 			}
 		}
-		want = append(want, rev)
 	}
-	i, j := slices.Index(want, change), slices.Index(want, next)
-	return slices.Insert(slices.Delete(want, j, j+1), i, next), change, next
+	i, j := int(change)-1, int(next)-1
+	return slices.Insert(slices.Delete(slices.Clone(all), j, j+1), i, all[j]), change, next
 }
 
+// swapRound holds every watch of every stream that did not end to the exact order.
 func swapRound(t *testing.T, r *rand.Rand) (swaps int) {
 	all, size := rowHistory(r), 1+r.Intn(2)*4
-	want, change, next := wantSwapped(all)
+	apart, change, next := wantSwapped(all)
+	together := slices.Clone(all) // both in one response: they change places
+	together[change-1], together[next-1] = together[next-1], together[change-1]
+	same := func(a, b *mvccpb.Event) bool { return proto.Equal(a, b) }
 	for _, s := range streams(t, r, swapBreak(0), all, size) {
+		if s.ended {
+			continue
+		}
 		checkOnceAndInOrder(t, s)
 		for watch, got := range eachWatch(t, s) {
-			if i, j := slices.Index(got, change), slices.Index(got, next); j < 0 || j > i {
-				t.Fatalf("watch %d got %v: %d is not before %d", watch, got, next, change)
+			want := apart
+			if s.falls[watch].one {
+				want = together
 			}
-			if size == 1 && !slices.Equal(got, want) {
-				t.Fatalf("watch %d got %v, want %v", watch, got, want)
+			// Decoded as the watch decodes it, so that the bytes etcd does not name count too.
+			var r pb.WatchResponse
+			if err := proto.Unmarshal(encodeFor(t, watch, want...), &r); err != nil {
+				t.Fatal(err)
 			}
-			if len(got) != len(all) {
-				t.Fatalf("watch %d got %d of %d changes: %v", watch, len(got), len(all), got)
+			if !slices.EqualFunc(got, r.Events, same) {
+				t.Fatalf("watch %d, fall %+v, got %v, want %v", watch, s.falls[watch], got, want)
 			}
 			swaps++
 		}

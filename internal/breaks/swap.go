@@ -23,11 +23,16 @@ type kept struct {
 	waits bool // it has the change, and the watch has not been sent the next one
 	bytes []byte
 	did   string
+	// Where the change is in it, if it waits: event at, counted from 0, of events.
+	at, events int
 }
 
 // swap sends each watch the next change of the key before the picked one. The response with
 // the next change goes right before the one with the picked change, and everything else stays
 // in line: nothing leaves past a response that still waits.
+//
+// Responses move whole. So between two of them the change has to be the first event of its
+// response and the next one alone in its own, or other events would move too.
 func (s *Stream) swap(now time.Time, response []byte, decoded *pb.WatchResponse) ([]Out, error) {
 	change := slices.IndexFunc(decoded.Events, s.b.isChange)
 	next := slices.IndexFunc(decoded.Events, s.b.isNext)
@@ -42,8 +47,15 @@ func (s *Stream) swap(now time.Time, response []byte, decoded *pb.WatchResponse)
 		}
 		given.did = record.DidSwapped
 	case change >= 0:
-		given.waits = true
+		given.waits, given.at, given.events = true, change, len(decoded.Events)
 	case waiting >= 0 && next >= 0:
+		// The judge would refuse the run. Ending it here says why.
+		if k := s.queue[waiting]; k.at > 0 || len(decoded.Events) > 1 {
+			return nil, fmt.Errorf("swapping on watch %d would move other events too: the change at revision %d "+
+				"is event %d of %d in one response, the next one at revision %d event %d of %d in a later one",
+				decoded.WatchId, s.b.revision, k.at+1, k.events,
+				decoded.Events[next].GetKv().GetModRevision(), next+1, len(decoded.Events))
+		}
 		given.did, place = record.DidSwapped, waiting
 		s.queue[waiting].waits, s.queue[waiting].did = false, record.DidSwapped
 	case waiting >= 0 && decoded.Canceled:
