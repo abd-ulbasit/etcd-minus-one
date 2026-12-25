@@ -24,7 +24,7 @@ type round struct {
 
 // groupRounds makes the rounds. Answers of round 0 are those outside the rounds: the list each
 // watch begins from, the one right after the delete, the gets of the second client, the get of ghost
-// and the list that end an outage, and the get of row 9.
+// and the list that end an outage, the get of row 9 and page one of row 8.
 func (r *run) groupRounds() error {
 	for _, a := range r.answers {
 		if a.Round == 0 {

@@ -79,8 +79,8 @@ sed '/runs\/clean-3/d' "$tmp/short" >"$tmp/eight"
 # words FILE...: the words this script relies on that are not in the files.
 words() {
   local w
-  for w in '%s: %s between the delete and the restart, want %s or more' \
-    '%s: no two history clean-ups about 5 minutes apart between the delete and the restart: ' \
+  for w in '%s: %s between the %s and the restart, want %s or more' \
+    '%s: no two history clean-ups about 5 minutes apart between the %s and the restart: ' \
     '%d successful Compact calls there' '%s: not judged\n' 'refused: %s\n' '%s: %s, %s\n'; do
     grep -qF -- "$w" "$@" || echo "$w"
   done

@@ -6,14 +6,15 @@
 # shellcheck disable=SC2154,SC2034 # set there and read there
 
 # Each line is one part of the CI job. They are spread by their time in CI, so that no part takes over
-# 10 minutes. agree and fired take longest, so each is in two halves in two parts.
+# 10 minutes. agree, fired and questions take longest, so each is in two halves in two parts.
 parts=(
   "agree:rest"
   "agree:negation breaks noticed"
-  "questions"
+  "questions:rest"
   "record storejudge runfolder follow rows"
   "fired:rest"
   "fired:negation"
+  "questions:negation"
 )
 read -ra packages <<<"${parts[*]}"
 
