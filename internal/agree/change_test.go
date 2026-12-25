@@ -1,7 +1,7 @@
 package agree
 
-// The change of a row may be a create, an update or a delete. package fired lets only runs of row 1
-// through, so the other rows are tried on the parts of agree that come after it.
+// The change of a row may be a create, an update or a delete. These tests try each on the parts of
+// agree that come after package fired.
 
 import (
 	"slices"
@@ -65,12 +65,26 @@ func filesOf(t *testing.T, row int, f *folder) *files {
 	return read
 }
 
+// readAfter gives the twin of row 9 what it has to have: a get of ghost right after the update that
+// took as long as the hold.
+func (f *folder) readAfter() {
+	for i, line := range f.observation.Lines {
+		if a, ok := line.(record.Answer); ok && a.Start == at(40.01) {
+			a.How, a.Name, a.End, a.Objects = record.HowGet, ghost, at(42.1), record.Objects{}
+			f.observation.Lines[i] = a
+		}
+	}
+}
+
 func TestEveryKindOfChange(t *testing.T) {
 	t.Parallel()
 	for op, row := range rowOf {
 		for _, variant := range variants {
 			f := good(variant, "id1")
 			f.changed(op)
+			if op == record.OpUpdate && variant == fired.Twin {
+				f.readAfter()
+			}
 			read := filesOf(t, row, f)
 			if len(read.Problems) > 0 || read.change.Op != op || read.change.End != at(40) {
 				t.Fatalf("%s, %s: %+v, %q", op, variant, read.change, read.Problems)
@@ -124,9 +138,17 @@ func TestRefusalsNameTheChange(t *testing.T) {
 				})
 			},
 		}
+		// Row 9 has no rule about lists: its twin is about its get, which twins_test.go tries.
+		if op == record.OpUpdate {
+			delete(cases, "the update of ghost never arrived")
+			delete(cases, "between the confirmed update and its arrival")
+		}
 		for want, edit := range cases {
 			f := good(fired.Twin, "id1")
 			f.changed(op)
+			if op == record.OpUpdate {
+				f.readAfter()
+			}
 			edit(f)
 			read := filesOf(t, row, f)
 			if len(read.Problems) != 1 || !strings.Contains(read.Problems[0], want) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,12 +33,34 @@ func TestCommandLine(t *testing.T) {
 		{[]string{"run", "no-such-folder"}, agree.ExitRefused, "refused: want.json"},
 		{[]string{"agree"}, agree.ExitRefused, "want exactly 9 folders, got 0"},
 		{[]string{"agree", "-rules", "no-such-rules", "x"}, agree.ExitRefused, "no-such-rules"},
+		// A first word that is a number is the row. A folder of that name is written ./2.
+		{[]string{"agree", "2"}, agree.ExitRefused, "want exactly 9 folders, got 0"},
+		{[]string{"agree", "-rules", "no-such-rules", "2", "x"}, agree.ExitRefused, "no-such-rules"},
+		{[]string{"agree", "./2"}, agree.ExitRefused, "want exactly 9 folders, got 1"},
+		{[]string{"agree", "10", "x"}, agree.ExitUsage, "there is no such row"},
+		{[]string{"agree", "0"}, agree.ExitUsage, "there is no such row"},
+		{[]string{"agree", "2", "-rules", "b"}, agree.ExitUsage, "flags go before"},
 	}
 	for _, c := range cases {
 		var out, errors strings.Builder
 		code := verdict(c.args, &out, &errors)
 		if text := out.String() + errors.String(); code != c.code || !strings.Contains(text, c.want) {
 			t.Errorf("%q: exit %d, want %d and %q in:\n%s", c.args, code, c.code, c.want, text)
+		}
+	}
+}
+
+// The row reaches the judge: a folder of another row is named.
+func TestAgreeAsksForTheRow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "want.json"), []byte(`{"row":4,"variant":"clean","run":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]string{"3": "row 3 was asked for", "": "row 1 was asked for"} {
+		var out, errors strings.Builder
+		line := append([]string{"agree"}, strings.Fields(args)...)
+		if code := verdict(append(line, dir), &out, &errors); code != agree.ExitRefused || !strings.Contains(out.String(), want) {
+			t.Errorf("%q: exit %d, want %q in:\n%s", args, code, want, out.String())
 		}
 	}
 }

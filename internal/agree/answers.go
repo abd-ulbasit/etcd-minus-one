@@ -24,7 +24,7 @@ func deletedKeep(o record.Observation) bool {
 func wrongBefore(o record.Observation, change record.Write) string {
 	writes := o.Writes()
 	for _, a := range o.Answers() {
-		if !a.OK && a.Start < change.Start {
+		if !a.OK && !expired(a) && a.Start < change.Start {
 			return fmt.Sprintf("a %s failed before the %s: %s", a.How, change.Op, a.Error)
 		}
 		if shows := questions.Wrong(writes, a); shows != "" && a.Start < change.Start {
@@ -81,16 +81,23 @@ func wrongEvents(o record.Observation, change record.Write) string {
 	return ""
 }
 
+// arrival is when watch 1 was told of the change, or 0.
+func arrival(o record.Observation, change record.Write) int64 {
+	for _, w := range o.Watches() {
+		if w.Watch == 1 && questions.Causes(change, w) {
+			return w.T
+		}
+	}
+	return 0
+}
+
+// expired says that a page was refused because its history is gone, which is an answer.
+func expired(a record.Answer) bool { return a.Expired != nil && *a.Expired }
+
 // listedWhileLate says whether a list began after the change was confirmed and before the watch
 // was told of it. Without one, the twin never showed what a list says while the change is late.
 func listedWhileLate(o record.Observation, change record.Write) error {
-	arrived := int64(0)
-	for _, w := range o.Watches() {
-		if w.Watch == 1 && questions.Causes(change, w) {
-			arrived = w.T
-			break
-		}
-	}
+	arrived := arrival(o, change)
 	if arrived == 0 {
 		return fmt.Errorf("the %s of ghost never arrived on the watch", change.Op)
 	}
