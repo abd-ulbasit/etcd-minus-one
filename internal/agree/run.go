@@ -40,7 +40,7 @@ func Judge(dir string) Run {
 		return run
 	}
 	run.judged = true
-	run.etcd, run.answers = f.Saved, questions.JudgeRow(f.Observation, f.row)
+	run.etcd, run.answers = f.Saved, f.questions()
 	run.healedAfter = sinceChange(f.change, roundStart(f.Observation, run.answers.Healed.Round))
 	run.timeline = timeline(f, *f.flagB, run.answers.Healed)
 	run.Refusals = mustBe(f, run.etcd, run.answers)
@@ -111,6 +111,11 @@ func (f *files) checkOutages() {
 		f.Fail("b/observation.jsonl: a %s run of row %d stops etcd like this: %q, the file has %q",
 			f.Variant, f.row.Number, want, got)
 	}
+}
+
+// questions asks them about run B, as a run of the folder's row.
+func (f *files) questions() questions.Report {
+	return questions.JudgeRow(f.Observation, f.row)
 }
 
 // mustBe holds the verdicts against what the variant has to show.

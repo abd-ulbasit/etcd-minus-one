@@ -90,7 +90,7 @@ func (r *run) add(line record.ObservationLine) error {
 func (r *run) addAnswer(a record.Answer) error {
 	switch {
 	// A page two that is refused because its history is gone is an answer.
-	case !a.OK && !expired(a):
+	case !a.OK && !Expired(a):
 		return fmt.Errorf("a %s failed at %d: %s", a.How, a.Start, a.Error)
 	case a.End < a.Start:
 		return fmt.Errorf("times go back: a %s ends at %d, before it starts", a.How, a.End)

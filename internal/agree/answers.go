@@ -19,16 +19,28 @@ func deletedKeep(o record.Observation) bool {
 	})
 }
 
+// wrongAnswer says what an answer shows that it must not, by question 1 or, for a page two, by
+// question 4, or "". page is the rule of question 4 for the file.
+func wrongAnswer(writes []record.Write, page func(record.Answer) string, a record.Answer) string {
+	if shows := questions.Wrong(writes, a); shows != "" {
+		return fmt.Sprintf("a %s shows %s", a.How, shows)
+	}
+	return page(a)
+}
+
+// refusedAsExpired is the one answer that is not OK and no failure.
+func refusedAsExpired(a record.Answer) bool { return a.Page == 2 && questions.Expired(a) }
+
 // wrongBefore says what was already wrong before the change, or "". The break cannot be the
 // cause of that.
 func wrongBefore(o record.Observation, change record.Write) string {
-	writes := o.Writes()
+	writes, page := o.Writes(), questions.PageRule(o)
 	for _, a := range o.Answers() {
-		if !a.OK && a.Start < change.Start {
+		if !a.OK && !refusedAsExpired(a) && a.Start < change.Start {
 			return fmt.Sprintf("a %s failed before the %s: %s", a.How, change.Op, a.Error)
 		}
-		if shows := questions.Wrong(writes, a); shows != "" && a.Start < change.Start {
-			return fmt.Sprintf("already wrong before the %s: a %s shows %s", change.Op, a.How, shows)
+		if wrong := wrongAnswer(writes, page, a); wrong != "" && a.Start < change.Start {
+			return fmt.Sprintf("already wrong before the %s: %s", change.Op, wrong)
 		}
 	}
 	if reason := wrongEvents(o, change); reason != "" {

@@ -182,7 +182,8 @@ func TestBlindRunAfterOneThatWasNotJudged(t *testing.T) {
 
 func TestWhatIsToldOfWhoNoticed(t *testing.T) {
 	t.Parallel()
-	const none, noAlert = "No signal was more frequent", "no alert of these rules"
+	const none, noAlert = "No signal was in more of the breaks than of the twins and than of the clean runs.",
+		"no alert of these rules"
 	metric := noticed.Row{Signal: noticed.Signal{Kind: noticed.Metric, Name: "m_total"}, Breaks: 3}
 	logged := noticed.Row{Signal: noticed.Signal{Kind: noticed.LogLine, Name: "E a.go"}, Breaks: 3}
 	says := func(rows []noticed.Row, rulesDir, words string) bool {

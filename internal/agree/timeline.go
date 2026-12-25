@@ -70,8 +70,8 @@ func hiddenOrDelivered(log record.Log, report fired.Report) []moment {
 }
 
 func answerMoments(o record.Observation) []moment {
-	writes := o.Writes()
-	var bad []moment
+	writes, page := o.Writes(), questions.PageRule(o)
+	var bad, gone []moment
 	var restart record.Restart
 	if restarts := restartsOf(o); len(restarts) > 0 {
 		restart = restarts[0]
@@ -81,12 +81,14 @@ func answerMoments(o record.Observation) []moment {
 	answers := o.Answers()
 	slices.SortStableFunc(answers, func(a, b record.Answer) int { return cmp.Compare(a.Start, b.Start) })
 	for _, a := range answers {
-		if !a.OK {
-			continue // it showed nothing, and question 1 says that it failed
+		if refusedAsExpired(a) {
+			gone = append(gone, moment{a.Start, "first page two refused as expired"})
 		}
-		shows := questions.Wrong(writes, a)
-		if shows != "" {
-			bad = append(bad, moment{a.Start, fmt.Sprintf("a %s shows %s", a.How, shows)})
+		if !a.OK {
+			continue // it showed nothing: it is a refused page two, or question 1 says that it failed
+		}
+		if wrong := wrongAnswer(writes, page, a); wrong != "" {
+			bad = append(bad, moment{a.Start, wrong})
 		} else if right.t == 0 && restart.Ready != 0 && a.Start >= restart.Ready && a.How == record.HowList {
 			right = moment{a.Start, "first right list after the restart"}
 		}
@@ -99,6 +101,9 @@ func answerMoments(o record.Observation) []moment {
 	}
 	if right.t != 0 {
 		moments = append(moments, right)
+	}
+	if len(gone) > 0 {
+		moments = append(moments, gone[0])
 	}
 	return moments
 }
