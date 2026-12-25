@@ -1,7 +1,8 @@
 # etcd minus one: what we are building
 
-Status: accepted by the owner on 2026-12-23. Being built, one milestone at a time.
-Three points of milestone 3 were changed later, with the owner's yes: see [Decisions](#decisions).
+Status: accepted by the owner on 2026-12-23. Being built, one milestone at a time. On 2026-12-26 the owner decided to stop
+after milestone 2 for now. Milestones 3 to 5 stay in the plan.
+Three points of milestone 3 and two of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
 ## In one minute
@@ -126,7 +127,7 @@ The API server restart ends both watches, so question 3 stops there. Questions 1
 new watch, and clean runs and twins must be right there too. In the break and the twin of row 7 etcd is stopped
 twice. After each stop the client only tries a get and a list, until both succeed, for at most 60 seconds. A failed try is not an
 answer. The pair that succeeds is judged like any other. The time is written down. All questions must be yes on every
-clean run and every legal twin. A break only counts if the log shows that the flag did its work.
+clean run and every legal twin; decision 7 [below](#decisions) is about kine, not etcd. A break only counts if the log shows that the flag did its work.
 
 ### In a whole cluster
 
@@ -260,6 +261,12 @@ Taken by the owner on 2026-12-25, for milestone 3. Each one asks for less than t
 4. **One real node instead of several.** None of the four rows needs a second one, and each one more costs memory.
 5. **No watch of our own is judged in a cluster, and there is no second client.** Other programs write the same objects. So milestone 3 does not show missed watch events directly, and its results say so.
 6. **What the node runs counts from 3 minutes after the last request, stop or restart, and a difference between it and the lists needs two rounds in a row.** Programs in a cluster retry at growing intervals, and the kubelet starts a container before it reports it.
+
+Taken by the owner on 2026-12-26, for milestone 4. The first takes back a rule for kine that stays as it is for etcd. The second
+takes something out of the count of broken promises.
+
+7. **A "no" on kine is a result.** On etcd a clean run in which a question is answered no is thrown away, because it means that something of ours is wrong. On kine it could also mean that kine did not keep a promise, and that is what milestone 4 asks. So there the run counts, and the "no" is written down. One such run is not enough to call a promise of kine broken: that needs more runs to compare with, without `minus` and on etcd. The design of milestone 4 says how many, before the first run that counts.
+8. **Two kinds of failure get a line of their own, beside the nine promises.** One is an old answer that has every write confirmed before it was asked, but does not match the history at the revision it names. The other is a "you are up to date" that is true, but older than what the watch already has. Neither is what one of the nine promises says, so counting it there could accuse kine of the wrong thing. Both are always shown.
 
 ## Evidence
 
