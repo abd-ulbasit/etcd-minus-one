@@ -71,8 +71,11 @@ story, and names the first of these that it fails:
 4. the held change is not the key's first write;
 5. progress overtakes at two moments with a sent change between them.
 
-A replay of these files does not cover what the script refuses. Rules 2 and 5 refuse more than they must: in some
-such stories a reconnect drops the messages before the client could see the difference. The script has no rule
+A replay of these files does not cover what the script refuses. Rules 2 and 5 refuse more than they must. In some
+stories that rule 2 refuses, a reconnect drops the messages before the client could see the difference. A story
+that only rule 5 refuses has a reconnect between the two moments: without one, the client would have to take the
+first progress message to make room, and that already breaks the promise. So the change that was sent can be the
+held one again, and the flag can play that. We keep both rules as they are. The script has no rule
 for a progress message that overtakes an earlier one with another revision. That one has already left `minus`, so
 the replay of such a story fails. The replay needs the 2 seconds not to run out
 before the progress message reaches `minus`. If the machine pauses that long, the test says "not tested" and is

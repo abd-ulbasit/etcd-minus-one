@@ -5,7 +5,7 @@
 #        specs/stories.sh write    replace specs/stories/
 #        specs/stories.sh seeds MODULE N
 #                                  try the seeds 1 to N of drop or overtake, say which are refused
-#                                  and why, and count them. Saves nothing.
+#                                  and why, and count them. Saves nothing. Stops if a tool fails.
 # Needs: Node 22 or newer. No Java and no download: quint's "typescript" backend needs neither.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -22,7 +22,8 @@ OVERTAKE_SEEDS=(1 2 5 30 49 60)
 mode=${1:-compare}
 case $mode in
 compare | write) ;;
-seeds) [ $# -eq 3 ] || { echo "usage: specs/stories.sh seeds MODULE N" >&2; exit 2; } ;;
+seeds)
+  [[ $# -eq 3 && ($2 == drop || $2 == overtake) ]] || { echo "usage: specs/stories.sh seeds drop|overtake N" >&2; exit 2; } ;;
 *) echo "usage: specs/stories.sh [write | seeds MODULE N]" >&2; exit 2 ;;
 esac
 [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --silent
@@ -95,9 +96,10 @@ const overtake = () => {
 };
 
 const why = { drop, overtake }[main]?.();
+// 3 says "this seed is refused". Any other failure is of a tool, and node's own is 1.
 if (why) {
   console.error(`${main} seed ${seed}: ${why}`);
-  process.exit(1);
+  process.exit(3);
 }
 const lines = states.map((s) => JSON.stringify(s)).join(',\n');
 console.log(`{"main":"${main}","seed":${Number(seed)},"states":[\n${lines}\n]}`);
@@ -105,19 +107,30 @@ JS
 }
 
 # make_story MODULE INVARIANT SEED [SAMPLES]: prints a story in which the model checker breaks INVARIANT.
+# Returns 3 if the seed gives no story we can use.
 make_story() {
   rm -f "$out/raw.json"
   npx --no-install quint run watch.qnt --main="$1" --invariant="$2" --mbt --backend=typescript \
     --seed="$3" --max-samples="${4:-20000}" --out-itf="$out/raw.json" >"$out/log" 2>&1 || true
   # Without a violation the story does not reach the case it is saved for.
-  grep -q '\[violation\]' "$out/log" || { cat "$out/log" >&2; echo "$1 seed $3: $2 was not broken" >&2; exit 1; }
+  if ! grep -q '\[violation\]' "$out/log"; then
+    cat "$out/log" >&2
+    grep -q '\[ok\]' "$out/log" || { echo "$1 seed $3: quint failed" >&2; exit 1; }
+    echo "$1 seed $3: $2 was not broken" >&2
+    exit 3
+  fi
   tidy "$out/raw.json" "$1" "$3"
 }
 
 if [ "$mode" = seeds ]; then
   for ((seed = 1; seed <= $3; seed++)); do
-    if (make_story "$2" copyIsTrue "$seed") >/dev/null 2>"$out/why"; then echo "$2 seed $seed: accepted"
-    else tail -1 "$out/why"; fi
+    status=0
+    (make_story "$2" copyIsTrue "$seed") >/dev/null 2>"$out/why" || status=$?
+    case $status in
+    0) echo "$2 seed $seed: accepted" ;;
+    3) tail -1 "$out/why" ;;
+    *) cat "$out/why" >&2; exit 1 ;;
+    esac
   done | tee "$out/seeds"
   sed 's/^.* seed [0-9]*: //' "$out/seeds" | sort | uniq -c
   exit 0
@@ -143,6 +156,16 @@ refused "not the key's first write" overtake copyIsTrue 11
 refused "at two moments with a sent change between them" overtake copyIsTrue 79
 # intact cannot break the promise, so a few samples are enough to get no violation.
 refused "copyIsTrue was not broken" intact copyIsTrue 1 100
+
+# seeds counts refusals, and only those: a wrong module name or a tool that failed must stop it.
+mkdir "$out/broken"
+printf '#!/bin/sh\nexit 1\n' >"$out/broken/npx"
+chmod +x "$out/broken/npx"
+if ./stories.sh seeds intact 1 >/dev/null 2>&1; then echo "seeds took the module intact" >&2; exit 1; fi
+if PATH="$out/broken:$PATH" ./stories.sh seeds overtake 1 >/dev/null 2>&1; then
+  echo "seeds counted a failed quint as a refused seed" >&2
+  exit 1
+fi
 
 # For drop and overtake the promise itself fails. For intact it cannot, so ask for the model's interesting case.
 for seed in "${DROP_SEEDS[@]}"; do make_story drop copyIsTrue "$seed" >"$out/new/drop-$seed.json"; done

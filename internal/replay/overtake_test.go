@@ -22,8 +22,8 @@ func overtakes(before state) bool {
 }
 
 // planOvertake finds the held change, the first one overtaken. It refuses the stories in which the
-// flag could not hold that change at all. specs/stories.sh refuses more, and the replay of such a
-// story finds the client and the model to differ.
+// flag could not hold that change at all. specs/stories.sh refuses more, and specs/README.md says which
+// of those the flag could play all the same.
 func planOvertake(s story) (plan, error) {
 	p := plan{early: true}
 	for i := 1; i < len(s.States); i++ {
@@ -54,8 +54,8 @@ func planOvertake(s story) (plan, error) {
 func isProgress(l logLine) bool { return l.Watch != nil && *l.Watch == -1 }
 
 // passed waits until minus has logged the progress message just sent, so that nothing the story
-// does next can get between the two. It only tells a pause of the machine apart; whether the
-// message overtook is for the client and the log check to judge.
+// does next can get between the two. A message that had to overtake and did not is judged here, at
+// once: it waited the two seconds out, so every later one would look like a pause of the machine.
 func (p *player) passed(overtaking bool) error {
 	if overtaking {
 		p.moments++
@@ -64,10 +64,15 @@ func (p *player) passed(overtaking bool) error {
 	if err != nil {
 		return fmt.Errorf("waiting for progress message %d in minus's log: %w", p.progresses, err)
 	}
-	if came := lines[p.progresses-1]; overtaking && came.Did != record.DidOvertook && p.ranOut(came) {
+	came := lines[p.progresses-1]
+	if !overtaking || came.Did == record.DidOvertook {
+		return nil
+	}
+	if p.ranOut(came) {
 		return errTooSlow
 	}
-	return nil
+	return fmt.Errorf("%w: progress message %d did not pass the held change, and two seconds had not run out",
+		errDiffers, p.progresses)
 }
 
 // ranOut says whether two seconds lay between the arrival of the held change and of this message,

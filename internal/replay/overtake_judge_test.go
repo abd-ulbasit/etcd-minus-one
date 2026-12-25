@@ -87,28 +87,58 @@ func TestProgressCannotPassAnEarlierProgress(t *testing.T) {
 }
 
 // A story is only left out if minus's clock shows that the two seconds really ran out. A flag that
-// does not hold, or holds progress too, must reach the comparison with the client.
+// does not hold, or holds progress too, is wrong, and passed says so at once.
 func TestOnlyAPauseLeavesAStoryOut(t *testing.T) {
 	pl := plan{target: change{"a", 1}, early: true}
 	target := (&player{plan: pl}).event(pl.target)
 	all := int64(-1)
 	held := logLine{TIn: 100, EventsIn: record.Events{target}}
 	late := 100 + twin.Microseconds()
+	// A reconnect brings the change a second time. The two seconds count from the first.
+	again := logLine{TIn: late - 1, EventsIn: record.Events{target}}
 	for _, c := range []struct {
 		change     string
 		lines      []logLine
 		overtaking bool
-		slow       bool
+		want       error
 	}{
-		{"it overtook", []logLine{held, {Watch: &all, TIn: late, Did: record.DidOvertook}}, true, false},
-		{"it did not, and in time", []logLine{held, {Watch: &all, TIn: late - 1}}, true, false},
-		{"it did not, and too late", []logLine{held, {Watch: &all, TIn: late}}, true, true},
-		{"it had nothing to pass", []logLine{held, {Watch: &all, TIn: late}}, false, false},
-		{"the change was never seen", []logLine{{Watch: &all, TIn: late}}, true, false},
+		{"it overtook", []logLine{held, {Watch: &all, TIn: late, Did: record.DidOvertook}}, true, nil},
+		{"it did not, and in time", []logLine{held, {Watch: &all, TIn: late - 1}}, true, errDiffers},
+		{"it did not, and too late", []logLine{held, {Watch: &all, TIn: late}}, true, errTooSlow},
+		{"too late, the change came twice", []logLine{held, again, {Watch: &all, TIn: late}}, true, errTooSlow},
+		{"it had nothing to pass", []logLine{held, {Watch: &all, TIn: late}}, false, nil},
+		{"the change was never seen", []logLine{{Watch: &all, TIn: late}}, true, errDiffers},
 	} {
 		p := &player{plan: pl, progresses: 1, minus: &proxy{read: slices.Clone(c.lines)}}
-		if err := p.passed(c.overtaking); errors.Is(err, errTooSlow) != c.slow || (!c.slow && err != nil) {
-			t.Errorf("%s: passed says %v, want too slow=%v", c.change, err, c.slow)
+		if err := p.passed(c.overtaking); !errors.Is(err, c.want) {
+			t.Errorf("%s: passed says %v, want %v", c.change, err, c.want)
 		}
+	}
+}
+
+// overtake-30 overtakes twice. A break that does not let progress pass must fail at the first: by
+// the second, the two seconds that it made progress wait are over, and would pass for a pause. The
+// twin's flag, treated as the break, is such a break.
+func TestABreakThatHoldsProgressBackIsNotAPause(t *testing.T) {
+	t.Parallel()
+	s, err := readStory(stories + "/overtake-30.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, err := planOf(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := newPlayer(t, pl, twin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.broken = true
+	err = p.play(s, hide)
+	if errors.Is(err, errTooSlow) && p.moments == 1 {
+		t.Skip("not tested:", err)
+	}
+	if !errors.Is(err, errDiffers) || p.moments != 1 {
+		t.Errorf("replay: %v after %d moments, want the client and the model to differ at the first", err, p.moments)
 	}
 }
