@@ -7,7 +7,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
-// The good logs of rows 2 to 4. They are in format 2, which says when a key was created.
+// The good logs of rows 2 to 4, and the table of all of them. They are in format 2, which says when a key was created.
 
 func change2(typ, key string, revision, created int64) record.Event {
 	return record.Event{Type: typ, Key: key, Revision: revision,
@@ -135,6 +135,11 @@ var goodRows = map[int]map[Variant]func() record.Log{
 	2: {Break: swapBreak, Twin: swapTwin, Clean: swapClean},
 	3: {Break: doubleBreak, Twin: doubleTwin, Clean: doubleClean},
 	4: {Break: earlyBreak, Twin: earlyTwin, Clean: earlyClean},
+	5: {Break: conditionalBreak, Twin: conditionalTwin, Clean: conditionalClean},
+	6: {Break: lostBreak, Twin: lostTwin, Clean: lostClean},
+	7: {Break: restoreBreak, Twin: restoreTwin, Clean: restoreClean},
+	8: {Break: refusedBreak, Twin: refusedTwin, Clean: refusedClean},
+	9: {Break: staleBreak, Twin: staleTwin, Clean: staleClean},
 }
 
 // reversed is the events of a message that left in the other order.

@@ -62,8 +62,6 @@ func TestCheckRowRefuses(t *testing.T) {
 		format  int
 		rule    string
 	}{
-		"a row that is not checked yet": {5, Clean, record.Format2, "not checked yet"},
-		"row 7":                         {7, Clean, record.Format2, "not checked yet"},
 		"an unknown variant":            {2, "row", record.Format2, "break, twin or clean"},
 		"format 1":                      {2, Clean, 0, "in format 2"},
 		"another row's flag and target": {3, Break, record.Format2, "flag, target and delay"},
@@ -74,6 +72,16 @@ func TestCheckRowRefuses(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.rule) {
 			t.Errorf("%s: want %q, got %v", name, c.rule, err)
 		}
+	}
+}
+
+// Every row of the table is checked. A flag that no row has is not.
+func TestCheckRowRefusesAnUnknownFlag(t *testing.T) {
+	unknown := row(2)
+	unknown.Flag = "drop-everything"
+	_, err := CheckRow(swapBreak(), unknown, Break)
+	if err == nil || !strings.Contains(err.Error(), "not checked yet") {
+		t.Errorf("want refusal, got %v", err)
 	}
 }
 
@@ -88,7 +96,7 @@ func TestHidAndDoubledKeepTheOrder(t *testing.T) {
 
 // The delay of a twin is the one of its row, whatever its log says.
 func TestTwinHasTheDelayOfItsRow(t *testing.T) {
-	for _, number := range []int{2, 3, 4} {
+	for _, number := range []int{2, 3, 4, 5, 6, 8, 9} {
 		for _, late := range []int64{0, 1_000_000} {
 			l := goodRows[number][Twin]()
 			l.Run.Setting.LateUS = late
