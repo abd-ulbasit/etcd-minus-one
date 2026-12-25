@@ -1,6 +1,6 @@
 // Package breaks decides what happens to the messages between a client and etcd: to each watch
-// response, which change is cut out of it and when it may leave; to a call of the KV service,
-// what is held, changed or asked besides.
+// response, what is cut out, moved or copied in it and when it may leave; to a call of the KV
+// service, what is held, changed or asked besides.
 //
 // It exists so that the one broken promise is decided in one place, without a network, where
 // every order of events can be tested. If it were wrong, a run would break something else
@@ -18,6 +18,8 @@ import (
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
 // Flag is one promise to break and where. Late > 0 makes it the legal twin.
@@ -32,10 +34,25 @@ func Parse(value string, late time.Duration) (Flag, error) {
 	if _, known := mvccpb.Event_EventType_value[typ]; !known || key == "" {
 		return Flag{}, fmt.Errorf("reading the flag value %q: want PUT:key or DELETE:key", value)
 	}
+	return withDelay(Flag{Name: record.FlagSkipChange, Type: typ, Key: key}, late)
+}
+
+// parseAs reads TYPE:KEY for a flag that takes one type only. etcd calls both a create and an
+// update PUT, so these two names are our own.
+func parseAs(name, typ, value string, late time.Duration) (Flag, error) {
+	got, key, _ := strings.Cut(value, ":")
+	if got != typ || key == "" {
+		return Flag{}, fmt.Errorf("reading the value %q of %s: want %s:key", value, name, typ)
+	}
+	return withDelay(Flag{Name: name, Type: typ, Key: key}, late)
+}
+
+func withDelay(f Flag, late time.Duration) (Flag, error) {
 	if late < 0 {
 		return Flag{}, fmt.Errorf("reading the delay %v: it cannot be negative", late)
 	}
-	return Flag{Name: "skip-change", Type: typ, Key: key, Late: late}, nil
+	f.Late = late
+	return f, nil
 }
 
 // Out is what becomes of one watch response.
@@ -112,10 +129,12 @@ func New(f Flag) *Break {
 // Late is the delay of the flag, 0 if it is not a twin.
 func (b *Break) Late() time.Duration { return b.flag.Late }
 
-// Stream is the state of one Watch call.
+// Stream is the state of one Watch call. All but b is guarded by b.mu.
 type Stream struct {
-	b    *Break
-	last time.Time // At of the latest message, guarded by b.mu
+	b     *Break
+	last  time.Time // At of the latest message that waits its turn
+	given int       // how many responses Step was given
+	queue []kept    // what the swap keeps back, in the order it is to leave
 }
 
 // NewStream returns the state for one more Watch call.
@@ -136,14 +155,29 @@ func (s *Stream) Step(now time.Time, response []byte) ([]Out, error) {
 
 	s.b.mu.Lock()
 	defer s.b.mu.Unlock()
+	s.given++
 	matched, count := s.b.match(now, decoded.Events)
+	// The twin is the same for every flag: the change and what is behind it are late.
 	if s.b.flag.Late > 0 {
-		return []Out{s.hold(now, response, count > 0)}, nil
+		return []Out{s.hold(now, response, s.b.flag.Late, count > 0)}, nil
 	}
+	switch s.b.flag.Name {
+	case record.FlagSwapChange:
+		return s.swap(now, response, &decoded)
+	case record.FlagDoubleChange:
+		return s.double(now, response, matched, count)
+	case record.FlagEarlyProgress:
+		return []Out{s.early(now, response, &decoded, count > 0)}, nil
+	}
+	return s.skip(now, response, matched, count)
+}
+
+// skip hides the picked change. A response with nothing else in it is not sent at all.
+func (s *Stream) skip(now time.Time, response []byte, matched []bool, count int) ([]Out, error) {
 	if count == 0 {
 		return []Out{s.send(now, response, "")}, nil
 	}
-	if count == len(decoded.Events) {
+	if count == len(matched) {
 		return nil, nil
 	}
 	rest, err := cut(response, matched)
@@ -158,7 +192,7 @@ func (b *Break) match(now time.Time, events []*mvccpb.Event) (matched []bool, co
 	matched = make([]bool, len(events))
 	for i, e := range events {
 		sameKey := string(e.GetKv().GetKey()) == b.flag.Key
-		if !b.found && sameKey && e.GetType().String() == b.flag.Type {
+		if !b.found && sameKey && is(e, b.flag.Type) {
 			b.found, b.revision, b.seen = true, e.GetKv().GetModRevision(), now
 		}
 		if b.found && sameKey && e.GetKv().GetModRevision() == b.revision {
@@ -169,13 +203,26 @@ func (b *Break) match(now time.Time, events []*mvccpb.Event) (matched []bool, co
 	return matched, count
 }
 
-// hold is the twin: the picked change leaves no earlier than Late after it was first seen.
-func (s *Stream) hold(now time.Time, response []byte, hasChange bool) Out {
-	due := s.b.seen.Add(s.b.flag.Late)
+// is says that the event is of the type the flag names. A put makes a key when it was created at
+// the revision of the put, and updates it otherwise.
+func is(e *mvccpb.Event, typ string) bool {
+	made := e.GetKv().GetCreateRevision() == e.GetKv().GetModRevision()
+	switch typ {
+	case "CREATE":
+		return e.GetType() == mvccpb.Event_PUT && made
+	case "UPDATE":
+		return e.GetType() == mvccpb.Event_PUT && !made
+	}
+	return e.GetType().String() == typ
+}
+
+// hold is the twin: the picked change leaves no earlier than late after it was first seen.
+func (s *Stream) hold(now time.Time, response []byte, late time.Duration, hasChange bool) Out {
+	due := s.b.seen.Add(late)
 	if !hasChange || !due.After(now) {
 		return s.send(now, response, "")
 	}
-	return s.send(due, response, "held")
+	return s.send(due, response, record.DidHeld)
 }
 
 // send keeps the order of a stream: nothing leaves before what came before it.

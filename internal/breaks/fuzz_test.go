@@ -19,13 +19,50 @@ func matches(response *pb.WatchResponse, rev int64) (n int) {
 	return n
 }
 
+// fuzzRows gives the flags of rows 2 to 4 the same response twice. They may keep it, move its
+// events or copy one, and must not lose any or make one up.
+func fuzzRows(t *testing.T, data []byte) {
+	for _, b := range []*Break{
+		flagged("swap-change", "UPDATE", 0), flagged("double-change", "CREATE", 0), earlyBreak(0),
+	} {
+		s := b.NewStream()
+		var given, got int
+		for range 2 {
+			out, err := s.Step(t0, data)
+			if err != nil {
+				return
+			}
+			var in pb.WatchResponse
+			if err := proto.Unmarshal(data, &in); err != nil {
+				t.Fatalf("accepted what cannot be decoded: %v", err)
+			}
+			given += len(in.Events)
+			for _, o := range out {
+				var sent pb.WatchResponse
+				if err := proto.Unmarshal(o.Bytes, &sent); err != nil {
+					t.Fatalf("sent what cannot be decoded: %v", err)
+				}
+				got += len(sent.Events)
+				if b.flag.Name == "double-change" && o.Did != "" {
+					given += matches(&in, b.revision)
+				}
+			}
+		}
+		if len(s.queue) == 0 && got != given {
+			t.Fatalf("%s: %d events in, %d out", b.flag.Name, given, got)
+		}
+	}
+}
+
 func FuzzStep(f *testing.F) {
 	f.Add(encode(f))
 	f.Add(encode(f, del(5)))
 	f.Add(encode(f, put("k", 4), del(5), put("k", 6)))
 	f.Add([]byte{0x38, 0x01})
 	f.Add([]byte{0xff, 0xff})
+	f.Add(encode(f, created(ghost, 3), updated(ghost, 5), del(8)))
 	f.Fuzz(func(t *testing.T, data []byte) {
+		fuzzRows(t, data)
 		for _, late := range []time.Duration{0, time.Second} {
 			b := newBreak(late)
 			out, err := b.NewStream().Step(t0, data)
