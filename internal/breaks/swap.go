@@ -94,7 +94,7 @@ func (b *Break) isNext(e *mvccpb.Event) bool {
 
 // exchange returns response with its events i and j in each other's place.
 func exchange(response []byte, i, j int) ([]byte, error) {
-	fields, events, err := split(response)
+	fields, events, err := split(response, eventsField)
 	if err != nil {
 		return nil, err
 	}
