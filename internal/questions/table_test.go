@@ -83,6 +83,16 @@ func writeAt(seconds float64) func(record.Write) bool {
 
 func theRestart(record.Restart) bool { return true }
 
+// Every line of this table is run as written, and again in format 2.
+func edited(e edit, v2 bool) record.Observation {
+	o := good()
+	e(&o)
+	if v2 {
+		o = inFormat2(o)
+	}
+	return o
+}
+
 // verdicts are the three answers in the order of the questions.
 type verdicts [3]Verdict
 
@@ -104,15 +114,15 @@ type row struct {
 func check(t *testing.T, rows []row) {
 	for _, c := range rows {
 		t.Run(c.name, func(t *testing.T) {
-			o := good()
-			c.edit(&o)
-			report := Judge(o)
-			if got := judged(report); got != c.want {
-				t.Errorf("got %v, want %v\n%+v", got, c.want, report)
-			}
-			for _, r := range []Result{report.Confirmed, report.Agreement, report.InOrder} {
-				if (r.Verdict == Yes) != (r.Reason == "") {
-					t.Errorf("a yes has no reason and every other answer has one: %+v", r)
+			for _, v2 := range []bool{false, true} {
+				report := Judge(edited(c.edit, v2))
+				if got := judged(report); got != c.want {
+					t.Errorf("format 2 %v: got %v, want %v\n%+v", v2, got, c.want, report)
+				}
+				for _, r := range []Result{report.Confirmed, report.Agreement, report.InOrder} {
+					if (r.Verdict == Yes) != (r.Reason == "") {
+						t.Errorf("a yes has no reason and every other answer has one: %+v", r)
+					}
 				}
 			}
 		})

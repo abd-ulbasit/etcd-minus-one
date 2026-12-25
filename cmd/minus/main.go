@@ -46,7 +46,7 @@ func run(o options) error {
 	if err != nil {
 		return fmt.Errorf("creating the request log: %w", err)
 	}
-	config := minus.Options{Etcd: o.etcd, Requests: requests}
+	config := minus.Options{Etcd: o.etcd, Requests: requests, Format2: true}
 	if o.flag != nil {
 		config.Break = breaks.New(*o.flag)
 	}

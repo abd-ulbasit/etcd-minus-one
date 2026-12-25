@@ -16,11 +16,11 @@ type hole struct {
 func refused(t *testing.T, holes []hole) {
 	for _, h := range holes {
 		t.Run(h.name, func(t *testing.T) {
-			o := good()
-			h.edit(&o)
-			report := Judge(o)
-			if got := judged(report); got != cannot || !strings.Contains(report.Confirmed.Reason, h.because) {
-				t.Errorf("want cannot judge because %q, got %+v", h.because, report)
+			for _, v2 := range []bool{false, true} {
+				report := Judge(edited(h.edit, v2))
+				if got := judged(report); got != cannot || !strings.Contains(report.Confirmed.Reason, h.because) {
+					t.Errorf("format 2 %v: want cannot judge because %q, got %+v", v2, h.because, report)
+				}
 			}
 		})
 	}
@@ -51,6 +51,10 @@ func TestFailures(t *testing.T) {
 		{"a write failed", change(writeAt(42.5), func(w *record.Write) { w.OK, w.Version, w.Error = false, "", "refused" }), `the update of keep failed`},
 		{"a get failed", change(in(60, record.HowGet, "keep"), failAnswer), `a get failed`},
 		{"a list outside the rounds failed", change(lone(5), failAnswer), `a list failed`},
+		{"a page failed and had not expired", change(lone(5), func(a *record.Answer) {
+			failAnswer(a)
+			a.How, a.Page, a.Expired = record.HowPage, 2, new(bool)
+		}), `a page failed`},
 		{"an answer shows ghost twice", shows(80, record.HowList, "",
 			append(state{ghost: "11"}.list(), record.Object{Name: "ghost", Version: "11"})), `shows ghost twice`},
 		{"an answer shows an object twice", shows(80, record.HowList, "", append(after.list(), after.list()...)), `shows keep twice`},
@@ -84,7 +88,7 @@ func TestWatches(t *testing.T) {
 		{"the second watch opened after the first round", change(second, func(w *record.Watch) { w.T = at(230) }), `began before watch 2`},
 		{"an event before the OPEN", change(eventAt(40.5), func(w *record.Watch) { w.T = at(6) }), `times go back on watch 1`},
 		{"a type nobody knows", change(eventAt(40.5), func(w *record.Watch) { w.Type = "MOVED" }), `unknown type`},
-		{"a watch that is not 1 or 2", change(eventAt(40.5), func(w *record.Watch) { w.Watch = 3 }), `is not 1 or 2`},
+		{"a watch that does not exist", change(eventAt(40.5), func(w *record.Watch) { w.Watch = 4 }), `is not 1`},
 	})
 }
 

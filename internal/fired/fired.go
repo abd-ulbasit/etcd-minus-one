@@ -6,6 +6,12 @@
 // where minus changed more than it said, would be judged and its row would be about nothing.
 //
 // It trusts what minus logged. A test of minus compares the bytes at both ends for that.
+//
+// It also says what it wants minus to log. A swap marks every message it moved or rewrote
+// "swapped", at least the one that left first. A doubled change marks its message "doubled".
+// The change held in rows 2 and 4 may be marked "held", and in row 4 it must be, while each
+// message that passed it is marked "overtook". In row 4 no watch is sent the change before the
+// delay of the row has gone by since minus first saw it.
 package fired
 
 import (
@@ -15,6 +21,7 @@ import (
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
 const (
@@ -37,12 +44,13 @@ const (
 	Clean Variant = "clean"
 )
 
-// Want says what the run was meant to do. The log of a clean run has no flag and no target,
+// Want says what a run of row 1 was meant to do. The log of a clean run has no flag and no target,
 // so the target must come from here.
 type Want struct {
 	Variant Variant
 	Target  string        // TYPE:KEY, as given to the flag
 	Late    time.Duration // the delay of the twin, 0 for the others
+	hold    time.Duration // the delay of the row, for a break that holds the change
 }
 
 // Report is what an accepted log says. Times are those of the log, microseconds since 1970.
@@ -60,27 +68,56 @@ type Got struct {
 	T      int64
 }
 
-// Check refuses a log that does not show what want says. A refused log gives no report.
+// Check refuses a log of row 1 that does not show what want says. A refused log gives no report.
 func Check(log record.Log, want Want) (Report, error) {
 	typ, key, err := checkWant(want)
 	if err != nil {
 		return Report{}, err
 	}
-	if err := checkSetting(log.Run.Setting, want); err != nil {
+	return check(log, record.FlagSkipChange, sightings{typ: typ, key: key}, want)
+}
+
+// CheckRow is Check for a row of the table: the row says the flag, the target and the delay.
+func CheckRow(log record.Log, row rows.Row, variant Variant) (Report, error) {
+	if _, known := rulesOf(row.Flag); !known {
+		return Report{}, fmt.Errorf("rule: the flag of row %d is not checked yet: %q", row.Number, row.Flag)
+	}
+	if !slices.Contains([]Variant{Break, Twin, Clean}, variant) {
+		return Report{}, fmt.Errorf("reading what is wanted of row %d, %q: want break, twin or clean",
+			row.Number, variant)
+	}
+	// Only format 2 says when a key was created, which tells a create from an update.
+	if row.Flag != record.FlagSkipChange && log.Run.Format != record.Format2 {
+		return Report{}, fmt.Errorf("rule: a log of row %d is in format 2", row.Number)
+	}
+	want := Want{Variant: variant, Target: row.Target, hold: row.Late}
+	if variant == Twin {
+		want.Late = row.Late
+	}
+	typ, key, _ := strings.Cut(row.Target, ":")
+	return check(log, row.Flag, sightings{typ: typ, key: key}, want)
+}
+
+func check(log record.Log, flag string, target sightings, want Want) (Report, error) {
+	rules, _ := rulesOf(flag)
+	if err := checkSetting(log.Run.Setting, flag, want); err != nil {
+		return Report{}, err
+	}
+	if err := checkNothingOfItsOwn(log); err != nil {
 		return Report{}, err
 	}
 	index, err := indexLog(log)
 	if err != nil {
 		return Report{}, err
 	}
-	if err := index.checkMessages(); err != nil {
+	if err := index.checkMessages(rules, want.Variant, target); err != nil {
 		return Report{}, err
 	}
-	seen, err := index.find(typ, key)
+	seen, err := index.find(target.typ, target.key)
 	if err != nil {
 		return Report{}, err
 	}
-	if err := checkVariant(index, seen, want); err != nil {
+	if err := checkVariant(index, seen, rules, want); err != nil {
 		return Report{}, err
 	}
 	return Report{Revision: seen.revision, FirstSeen: seen.messages[0].TIn,
@@ -104,8 +141,8 @@ func checkWant(want Want) (typ, key string, err error) {
 	return typ, key, nil
 }
 
-func checkSetting(got *record.Setting, want Want) error {
-	expected := record.Setting{Flag: record.FlagSkipChange, Target: want.Target, LateUS: want.Late.Microseconds()}
+func checkSetting(got *record.Setting, flag string, want Want) error {
+	expected := record.Setting{Flag: flag, Target: want.Target, LateUS: want.Late.Microseconds()}
 	if want.Variant == Clean {
 		expected = record.Setting{}
 	}

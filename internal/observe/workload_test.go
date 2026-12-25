@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -102,7 +103,7 @@ func TestTheStepsOfARun(t *testing.T) {
 		{"2", record.Objects{{Name: Ghost, Version: "2"}, {Name: Keep, Version: "1"}}},
 		{"4", record.Objects{{Name: Keep, Version: "4"}}},
 	} {
-		if from[i].Version != want.Version || !slices.Equal(from[i].Objects, want.Objects) {
+		if from[i].Version != want.Version || !reflect.DeepEqual(from[i].Objects, want.Objects) {
 			t.Errorf("watch %d opened from version %q with %v, want %v", i+1, from[i].Version, from[i].Objects, want)
 		}
 	}

@@ -10,12 +10,50 @@ import (
 
 // sightings are the watch responses in which etcd sent the change the flag names.
 type sightings struct {
-	typ, key string
+	typ, key string // the type is PUT, DELETE, CREATE or UPDATE, as the flag says it
 	revision int64
+	next     int64            // of the first change of the key after the target, 0 if there is none
 	messages []record.Message // in the order minus got them
 }
 
-func (s sightings) isTarget(e record.Event) bool { return e.Type == s.typ && e.Key == s.key }
+func (s sightings) isTarget(e record.Event) bool {
+	switch {
+	case e.Key != s.key:
+		return false
+	case s.typ == "CREATE":
+		return e.Type == record.EventPut && e.Created.N == e.Revision
+	case s.typ == "UPDATE":
+		return e.Type == record.EventPut && e.Created.N != e.Revision
+	}
+	return e.Type == s.typ
+}
+
+func (s sightings) isNext(e record.Event) bool { return e.Key == s.key && e.Revision == s.next }
+
+// carriedBy says that etcd sent the change in this message.
+func (s sightings) carriedBy(m record.Message) bool {
+	return m.WatchResponse != nil && slices.ContainsFunc(m.EventsIn, s.isTarget)
+}
+
+// nextAfter is the revision of the first change of the key after the given one, 0 if there is none.
+func (x index) nextAfter(key string, revision int64) int64 {
+	var later []int64
+	for _, f := range x.order {
+		for _, m := range x.flows[f] {
+			if m.WatchResponse != nil {
+				for _, e := range m.EventsIn {
+					if e.Key == key && e.Revision > revision {
+						later = append(later, e.Revision)
+					}
+				}
+			}
+		}
+	}
+	if len(later) == 0 {
+		return 0
+	}
+	return slices.Min(later)
+}
 
 // find looks for the target. It must be there, and only once: with two changes to choose
 // from we could not say which one the run was about.
@@ -46,6 +84,7 @@ func (x index) find(typ, key string) (sightings, error) {
 		return s, fmt.Errorf("rule: the target was seen: no watch response from etcd has %s %s", typ, key)
 	}
 	slices.SortStableFunc(s.messages, func(a, b record.Message) int { return cmp.Compare(a.TIn, b.TIn) })
+	s.next = x.nextAfter(key, s.revision)
 	return s, nil
 }
 
@@ -64,12 +103,15 @@ func (s sightings) got() []Got {
 	return got
 }
 
-func checkVariant(x index, seen sightings, want Want) error {
+func checkVariant(x index, seen sightings, rules flagRules, want Want) error {
 	switch want.Variant {
 	case Break:
-		return checkBreak(x, seen)
+		if err := rules.breaks(x, seen); err != nil || !rules.holds {
+			return err
+		}
+		return checkDelays(x, seen, want.hold.Microseconds())
 	case Twin:
-		return checkTwin(x, seen, want.Late.Microseconds())
+		return checkTwin(x, seen, rules, want.Late.Microseconds())
 	}
 	return checkClean(x, seen)
 }
@@ -89,19 +131,24 @@ func checkClean(x index, seen sightings) error {
 	return nil
 }
 
-// checkTwin wants a change that was late and nothing worse.
-func checkTwin(x index, seen sightings, late int64) error {
+// checkTwin wants a change that was late and nothing worse, in the situation of its break.
+// It is one rule for every row: only the situation differs.
+func checkTwin(x index, seen sightings, rules flagRules, late int64) error {
 	for _, f := range x.order {
 		for _, m := range x.flows[f] {
 			switch {
-			case m.Did == record.DidHid:
-				return fmt.Errorf("rule: in a twin nothing is hidden: stream %d, pos %d", m.Stream, m.Pos)
+			case m.Did != record.DidNothing && m.Did != record.DidHeld:
+				return fmt.Errorf("rule: in a twin nothing is hidden, altered or moved: stream %d, pos %d has %q",
+					m.Stream, m.Pos, m.Did)
 			case m.Did == record.DidHeld && !slices.ContainsFunc(m.EventsIn, seen.isTarget):
 				return fmt.Errorf("rule: only the change is held: stream %d, pos %d", m.Stream, m.Pos)
 			}
 		}
 	}
-	return checkDelays(x, seen, late)
+	if err := checkDelays(x, seen, late); err != nil {
+		return err
+	}
+	return checkWaited(x, seen, rules)
 }
 
 func checkDelays(x index, seen sightings, late int64) error {
@@ -211,7 +258,13 @@ func movedPast(m record.Message, after []record.Message, watch, revision int64) 
 		newer := func(e record.Event) bool { return e.Revision > revision }
 		return m.Watch == watch && slices.ContainsFunc(m.EventsOut, newer)
 	}
-	if m.Revision < revision {
+	return progressPast(m, after, watch, revision)
+}
+
+// progressPast says whether m, a message without events, told the watch that it has all up to
+// the revision. after is what etcd sent on the same stream behind m.
+func progressPast(m record.Message, after []record.Message, watch, revision int64) bool {
+	if len(m.EventsIn) > 0 || m.Revision < revision {
 		return false
 	}
 	// Progress for all watches of a stream has watch -1. etcd also answers a refused create

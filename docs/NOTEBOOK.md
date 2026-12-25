@@ -45,3 +45,13 @@ Rows 2 to 5 and 7 were tried in a first experiment. The results are left out her
 **What I did not know:**
 
 **Explained back:**
+
+## Milestone 2: all nine promises, one API server
+
+**Before:**
+
+**After:**
+
+**What I did not know:**
+
+**Explained back:**
