@@ -78,18 +78,18 @@ func each(t *testing.T, main string, test func(t *testing.T, s story)) {
 		t.Fatal(err)
 	}
 	all = slices.DeleteFunc(all, func(s story) bool { return s.Main != main })
-	var judged atomic.Int32
+	var skipped atomic.Int32
 	t.Cleanup(func() { // after the last story
-		if judged.Load() == 0 {
-			t.Errorf("none of the %d %s stories was judged: this run says nothing about them", len(all), main)
+		if int(skipped.Load()) == len(all) {
+			t.Errorf("all %d %s stories were skipped: this run says nothing about them", len(all), main)
 		}
 	})
 	for _, s := range all {
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
 			defer func() {
-				if !t.Skipped() {
-					judged.Add(1)
+				if t.Skipped() {
+					skipped.Add(1)
 				}
 			}()
 			test(t, s)
