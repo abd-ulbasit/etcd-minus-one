@@ -2,10 +2,11 @@
 # Change the code that decides a verdict one line at a time. A test must fail each time.
 # Usage: scripts/mutants.sh [all | part I N [affected BASE HEAD] | affected BASE HEAD | list BASE HEAD |
 #                            check | fuzz | NAME...]
-# NAME is a folder under internal/, or half of it: NAME:negation is its negated conditions and NAME:rest
-# every other kind of mutant. "part I N" runs one of the N parts of scripts/mutants-scope.sh, so that CI
-# can share the work. "affected" tries only what the change from BASE to HEAD can reach, "list" prints
-# what that is, and "check" compares the lists of packages with the folders.
+# NAME is a folder under internal/, or a share of it: NAME:negation is its negated conditions and
+# NAME:rest every other kind of mutant. NAME:swaps and NAME:others are that rest in two.
+# "part I N" runs one of the N parts of scripts/mutants-scope.sh, so that CI can share the work.
+# "affected" tries only what the change from BASE to HEAD can reach, "list" prints what that is, and
+# "check" compares the lists of packages with the folders.
 #
 # A mutant that no test kills needs a line in scripts/mutants-allowed.txt. gremlins changes only
 # operators; where that says next to nothing, scripts/mutants-by-hand.txt has more changes. Anything that keeps the run
@@ -87,22 +88,24 @@ copy_tree() {
   tar -C "$root" --exclude=./.git --exclude=./.lab --exclude=node_modules -cf - . | tar -C "$tmp/tree" -xf -
 }
 
-# wanted HALF MUTATOR: whether that half of a package tries it. No half is the whole package.
-wanted() {
+# takes SHARE MUTATOR: whether that share of a package tries it. No share is the whole package.
+takes() {
   case $1 in
     '') true ;;
     negation) [ "$2" = conditionals-negation ] ;;
     rest) [ "$2" != conditionals-negation ] ;;
+    swaps) [ "$2" = conditionals-boundary ] || [ "$2" = invert-logical ] ;;
+    others) takes rest "$2" && ! takes swaps "$2" ;;
     *) false ;; # no mutator: the run fails with "no mutants"
   esac
 }
 
-# run_gremlins NAME HALF: leave the report in $tmp/NAME.json.
+# run_gremlins NAME SHARE: leave the report in $tmp/NAME.json.
 run_gremlins() {
   local name=$1 m on flags=()
   for m in "${mutators[@]}"; do
     on=false
-    ! wanted "$2" "$m" || on=true
+    ! takes "$2" "$m" || on=true
     flags+=("--$m=$on")
   done
   # One worker, always. gremlins reads one shared syntax tree to list the mutants while workers change it.
@@ -166,17 +169,21 @@ code_at() {
   ' "$1"
 }
 
-# compare NAME HALF: the survivors and the allowed lines of the package must be the same, one for one.
+# compare NAME SHARE: the survivors and the allowed lines of the package must be the same, one for one.
 compare() {
-  local name=$1 half=$2 unit=$1${2:+:$2} total killed ok=0
+  local name=$1 share=$2 unit=$1${2:+:$2} m others=' ' total killed ok=0
   survivors "$name" >"$tmp/$name.found"
-  # After the line above: it adds to the results, and they are not for the allowed list. One half does it.
-  [ "$half" = negation ] || by_hand "$name"
+  # After the line above: it adds to the results, and they are not for the allowed list. One share does it.
+  [ "$share" = negation ] || [ "$share" = swaps ] || by_hand "$name"
   ! grep -q $'\tBY_HAND\t[^k]' "$tmp/$name.results" || ok=1 # one that was not killed; it said which
-  awk -F'\t' -v dir="internal/$name" -v half="$half" '
+  # The kinds of the other shares are left out, and not "only mine are taken": a wrong name shows up.
+  for m in "${mutators[@]}"; do
+    takes "$share" "$m" || others="$others$(tr 'a-z-' 'A-Z_' <<<"$m") "
+  done
+  awk -F'\t' -v dir="internal/$name" -v others="$others" '
     /^#/ || /^$/ { next }
     { folder = $1; sub(/\/[^\/]*$/, "", folder) }
-    folder == dir && (half == "" || ($2 == "CONDITIONALS_NEGATION") == (half == "negation")) { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 }
+    folder == dir && !index(others, " " $2 " ") { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 }
   ' "$allowed" | LC_ALL=C sort >"$tmp/$name.allowed"
   LC_ALL=C comm -23 "$tmp/$name.found" "$tmp/$name.allowed" >"$tmp/$name.new"
   LC_ALL=C comm -13 "$tmp/$name.found" "$tmp/$name.allowed" >"$tmp/$name.stale"
@@ -218,7 +225,7 @@ unchanged() {
 }
 
 mutate() {
-  local unit name half
+  local unit name share
   failed=0
   command -v jq >/dev/null || die "jq is needed to read the report"
   for unit in "$@"; do
@@ -234,12 +241,12 @@ mutate() {
   copy_tree
   for unit in "$@"; do
     name=${unit%:*}
-    half=${unit#"$name"}
-    half=${half#:}
+    share=${unit#"$name"}
+    share=${share#:}
     unchanged "$name" before
-    run_gremlins "$name" "$half"
+    run_gremlins "$name" "$share"
     # compare sets failed. "compare || ..." would switch set -e off inside it.
-    compare "$name" "$half"
+    compare "$name" "$share"
     unchanged "$name" after
   done
   return "$failed"
