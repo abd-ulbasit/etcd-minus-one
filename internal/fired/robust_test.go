@@ -146,10 +146,17 @@ func nearMisses() []record.Log {
 		return l
 	}
 	held := did(1, 2, record.DidHeld)
+	// A second altered get on a higher stream: the first marked message is still the one of the
+	// good break, so only the rule that one is marked refuses these.
+	second := rpc(9, get, 8, read(keep), shows(5, 2))
+	theCall(second, record.DirRequest, func(m record.Message) record.Message {
+		return altered(m, func(r *record.CallRequest) { r.Asked = 4 })
+	})
+	twoMarks := add(second...)
 	return []record.Log{
 		edited(lostBreak, add(answer(2, 3, 2.6, 7, created))),
-		edited(conditionalBreak, held),
-		edited(staleBreak, held),
+		edited(conditionalBreak, twoMarks),
+		edited(staleBreak, twoMarks),
 		edited(restoreTwin, held),
 		edited(refusedBreak, held),
 		edited(lostClean, held),

@@ -115,8 +115,9 @@ func checkAnswer(r refusal, own unary) error {
 			"stream %d asked %+v", own.stream, own.asks(), r.stream, r.asks())
 	}
 	sameBytes := func(a, b record.Message) bool { return a.HashIn == b.HashIn }
-	if !r.answered() || !slices.EqualFunc(r.answers, own.answers, sameBytes) {
-		return fmt.Errorf("rule: the client was sent what etcd answered to the own request: stream %d", r.stream)
+	if !r.answered() || !own.answered() || !slices.EqualFunc(r.answers, own.answers, sameBytes) {
+		return fmt.Errorf("rule: the client was sent what etcd answered to the own request, which ended OK: "+
+			"stream %d", r.stream)
 	}
 	return nil
 }

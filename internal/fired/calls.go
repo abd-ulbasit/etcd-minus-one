@@ -3,6 +3,8 @@ package fired
 import (
 	"fmt"
 
+	"google.golang.org/grpc/codes"
+
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
@@ -26,6 +28,7 @@ type unary struct {
 	request record.Message
 	answers []record.Message // in the order of pos
 	answer  record.Message   // the last of them, the zero Message if etcd gave none
+	status  string           // how the call ended for the client, empty if the log does not say
 }
 
 // calls are the calls that have the fields of one, the client's and those of minus itself,
@@ -37,6 +40,7 @@ func (x index) calls() []unary {
 			continue
 		}
 		c := unary{stream: f.stream, method: x.opens[f.stream].Method, request: x.flows[f][0]}
+		c.status = x.closes[f.stream].Status
 		c.answers = x.flows[flow{f.stream, record.DirResponse}]
 		if len(c.answers) > 0 {
 			c.answer = c.answers[len(c.answers)-1]
@@ -73,9 +77,10 @@ func (c unary) told() record.CallAnswer {
 	return all
 }
 
-// answered says that the whole answer left for the client. That its last message left says so,
-// as none is sent behind one that was not.
-func (c unary) answered() bool { return c.answer.TOut != 0 }
+// answered says that the client got the answer: its last message left, and the call ended OK. A
+// gRPC client of a call that ended otherwise is told the error, and a list cut behind its first
+// part has a last message that left too.
+func (c unary) answered() bool { return c.answer.TOut != 0 && c.status == codes.OK.String() }
 
 // accepted is a confirmed write: etcd accepted it and the answer left.
 func (c unary) accepted() bool { return c.answered() && c.told().Accepted }

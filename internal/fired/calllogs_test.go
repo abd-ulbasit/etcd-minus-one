@@ -44,7 +44,14 @@ func rpc(stream int, method string, t float64, asks record.CallRequest, told rec
 	response := plain(stream, record.DirResponse, 1, t+0.1)
 	got, sent := told, told
 	response.CallIn, response.CallOut = &record.Call{CallAnswer: &got}, &record.Call{CallAnswer: &sent}
-	return []record.LogLine{open(stream, method), request, response, ended(stream, t+5)}
+	return []record.LogLine{open(stream, method), request, response, endedOK(stream, t+5)}
+}
+
+// endedOK is how a call ends of which the client got the answer.
+func endedOK(stream int, t float64) record.Close {
+	c := ended(stream, t)
+	c.Status, c.StatusIn = "OK", "OK"
+	return c
 }
 
 // ownCall is rpc for a call that minus made itself, for the client's stream of.

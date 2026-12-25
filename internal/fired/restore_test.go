@@ -71,6 +71,8 @@ func TestRestoreReadsEveryPartOfAList(t *testing.T) {
 		{"a list is told a lower revision", 7, Clean, lowList, noneLow},
 		{"one part of a list is lower", 7, Twin, add(listed(9, 8, 3, 9)...), noneLow},
 		{"a get is told less than a list before it", 7, Twin, highList, noneLow},
+		{"a get is told less than the highest part of a list", 7, Twin,
+			both(add(listed(9, 8, 4, 9)...), at7(10, 9, 5)), noneLow},
 		{"the highest revision of a list is not its last", 7, Twin,
 			both(add(listed(9, 8, 9, 0)...), at7(10, 9, 4)), noneLow},
 		{"the lower list never reached the client", 7, Break, both(level, lowList, lastUnsent), lower},
