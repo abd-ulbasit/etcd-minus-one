@@ -124,17 +124,20 @@ func TestTheClientHasTheRowsOfTheJudge(t *testing.T) {
 
 func TestTheOrderOfTheStepsOfEveryRow(t *testing.T) {
 	for number, want := range wanted {
-		t.Run(rowName(number), func(t *testing.T) {
-			t.Parallel()
-			c, o, err := playRow(t, number, "break", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := shape(c.seen()); !slices.Equal(got, want) {
-				t.Errorf("the server saw\n%q, want\n%q", got, want)
-			}
-			checkAgainstTheJudge(t, o, number, "break")
-		})
+		// Only the row that stops etcd does something else in each variant, and it has its own test.
+		for _, variant := range []string{"break", "twin", "clean"} {
+			t.Run(rowName(number)+" "+variant, func(t *testing.T) {
+				t.Parallel()
+				c, o, err := playRow(t, number, variant, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := shape(c.seen()); !slices.Equal(got, want) {
+					t.Errorf("the server saw\n%q, want\n%q", got, want)
+				}
+				checkAgainstTheJudge(t, o, number, variant)
+			})
+		}
 	}
 }
 
@@ -152,6 +155,7 @@ func TestARunThatCannotBeWhatItSays(t *testing.T) {
 		"row 7 twin":            {Work{Row: 7, Variant: "twin"}, "needs the command for lab/etcd.sh"},
 		"row 1 with a command":  {Work{EtcdCommand: "x"}, "does not stop etcd"},
 		"row 9 with a command":  {Work{Row: 9, Variant: "break", EtcdCommand: "x"}, "does not stop etcd"},
+		"row 7 clean with one":  {Work{Row: 7, Variant: "clean", EtcdCommand: "x"}, "does not stop etcd"},
 	}
 	for name, cs := range cases {
 		c := newCluster(t)

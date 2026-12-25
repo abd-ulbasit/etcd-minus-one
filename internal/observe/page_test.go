@@ -76,6 +76,7 @@ func TestWhatStopsRowEight(t *testing.T) {
 		"page two expired with other code": {answerPage("PAGE2", 500, `{"kind":"Status","reason":"Expired"}`), "page two"},
 		"page two is not a list":           {answerPage("PAGE2", 200, `{}`), "page two"},
 		"page two has no version":          {answerPage("PAGE2", 200, `{"kind":"ConfigMapList"}`), "page two"},
+		"page two leaves a third page":     {answerPage("PAGE2", 200, page("t", "keep")), "a third page"},
 		"page two has a nameless object":   {answerPage("PAGE2", 200, strings.Replace(page("", ""), "9", "8", 1)), "page two"},
 	}
 	for name, cs := range cases {

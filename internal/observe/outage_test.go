@@ -1,6 +1,9 @@
 package observe
 
 import (
+	"context"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,14 +47,20 @@ func TestTheOutagesOfRowSeven(t *testing.T) {
 			}
 			checkAgainstTheJudge(t, o, 7, variant)
 			for _, outage := range o.Outages() {
-				checkOutage(t, o, outage)
+				checkOutage(t, c, o, outage)
 			}
 		})
 	}
 }
 
-func checkOutage(t *testing.T, o record.Observation, outage record.Outage) {
+func checkOutage(t *testing.T, c *cluster, o record.Observation, outage record.Outage) {
 	t.Helper()
+	// The fake server notes these while the fake lab/etcd.sh runs: the outage surrounds the script,
+	// and /metrics is read all through it.
+	inside := func(at int64) bool { return outage.Start <= at && at <= outage.Ready }
+	if !slices.ContainsFunc(c.scraped, inside) {
+		t.Errorf("%+v: /metrics was not read between its start and ready while lab/etcd.sh ran: %v", outage, c.scraped)
+	}
 	if outage.Failed != 2 || outage.Ready < outage.Start {
 		t.Errorf("%+v, want 2 failed tries", outage)
 	}
@@ -115,6 +124,65 @@ func TestWhatStopsRowSeven(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, _, err := playRow(t, 7, "break", cs.spoil)
+			if err == nil || !strings.Contains(err.Error(), cs.says) {
+				t.Errorf("error %v, want %q in it", err, cs.says)
+			}
+		})
+	}
+}
+
+// A script that fails or hangs ends the run. The server answers all the while, so a client that
+// ignored the script would go on and write an outage that never was.
+func TestAFailingEtcdScript(t *testing.T) {
+	cases := map[string]struct{ command, says string }{
+		"the copy fails": {"f() { return 3; }; f", `etcd command "copy": exit status 3`},
+		"the put back fails": {`f() { [ "$1" != put-back ] || return 3; }; f`,
+			`etcd command "put-back old": exit status 3`},
+		"the script hangs": {"exec sleep 60 #", "no get and list succeeded within 200ms of the copy"},
+	}
+	for name, cs := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCluster(t)
+			c.tells = true
+			s := c.plays
+			if name == "the script hangs" {
+				s.OutageLimit = impatience
+			}
+			work := Work{Row: 7, Variant: "break", RestartCommand: c.restartCommand(), EtcdCommand: cs.command}
+			done := make(chan error, 1)
+			go func() { done <- c.Run(context.Background(), s, work) }()
+			// wait gives up long before the script that hangs ends by itself.
+			if err := wait(t, done); err == nil || !strings.Contains(err.Error(), cs.says) {
+				t.Errorf("error %v, want %q in it", err, cs.says)
+			}
+		})
+	}
+}
+
+// In an outage a failed request is asked again. An answer of success that cannot be read is not a
+// failed request: it is what the server showed, and it ends the run as it would in a round.
+func TestAnAnswerThatCannotBeReadAfterAStop(t *testing.T) {
+	cases := map[string]struct{ on, body, says string }{
+		"a get with a field that is no mark": {"GET ghost",
+			`{"kind":"ConfigMap","metadata":{"name":"ghost","resourceVersion":"2"},"data":{"x":""}}`, "no mark"},
+		"a list of another kind": {"LIST", `{"kind":"ConfigMap"}`, "not a ConfigMapList"},
+	}
+	for name, cs := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			answered := false
+			_, _, err := playRow(t, 7, "break", func(c *cluster) {
+				c.trouble = nil
+				c.fault = func(what string, _ int, w http.ResponseWriter, _ *http.Request) bool {
+					if what != cs.on || !c.exists("calls") || answered {
+						return false
+					}
+					answered = true // only this once: a client that asks again would get a good answer
+					io.WriteString(w, cs.body)
+					return true
+				}
+			})
 			if err == nil || !strings.Contains(err.Error(), cs.says) {
 				t.Errorf("error %v, want %q in it", err, cs.says)
 			}

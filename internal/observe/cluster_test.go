@@ -24,6 +24,7 @@ import (
 type cluster struct {
 	*fake
 	dir string // "down" when the restart begins, "up" when it is over, "stopped" when etcd was stopped
+	// "running" while the fake lab/etcd.sh runs, "scraped" once /metrics was read in that time
 
 	mu       sync.Mutex
 	version  int
@@ -35,6 +36,7 @@ type cluster struct {
 	events  []storeEvent // every write, for the watches
 	slow    string       // the event of keep with this mark is sent late
 	stops   int          // how often etcd was stopped
+	scraped []int64      // when /metrics was read while the fake lab/etcd.sh ran
 	trouble []bool       // which of the requests after a stop are answered 500
 	left    []bool       // what is left of trouble after the last stop
 	dead    bool         // after a stop every request is answered 500
@@ -96,6 +98,12 @@ func (c *cluster) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.requests = append(c.requests, what)
+	if what == "METRICS" && c.exists("running") {
+		c.scraped = append(c.scraped, c.config.Clock.Now())
+		if err := os.WriteFile(filepath.Join(c.dir, "scraped"), nil, 0o600); err != nil {
+			panic(err)
+		}
+	}
 	fault, broken := c.fault, what != "METRICS" && what != "WATCH" && c.broken()
 	c.mu.Unlock()
 	if broken {
@@ -184,12 +192,21 @@ func (c *cluster) dropped() bool {
 	return c.dropAt > 0 && c.stops >= c.dropAt
 }
 
-// etcdCommand stands for lab/etcd.sh: it notes what it was asked to do and "stops etcd".
+// etcdCommand stands for lab/etcd.sh: it notes what it was asked to do and "stops etcd". It returns
+// only once /metrics was read meanwhile, so a client that stops reading it never gets past a stop.
+// The loop also ends when the folder of the test is gone, so that no shell is left behind.
 func (c *cluster) etcdCommand(t *testing.T) string {
 	t.Helper()
 	script := filepath.Join(c.dir, "etcd.sh")
-	text := fmt.Sprintf("#!/bin/sh\necho \"$*\" >>'%s'\ntouch '%s'\n",
-		filepath.Join(c.dir, "calls"), filepath.Join(c.dir, "stopped"))
+	c.every = 10 * time.Millisecond
+	text := fmt.Sprintf(`#!/bin/sh
+cd '%s' || exit 1
+echo "$*" >>calls
+rm -f scraped
+touch stopped running
+while [ ! -e scraped ] && [ -e etcd.sh ]; do sleep 0.01; done
+rm running
+`, c.dir)
 	if err := os.WriteFile(script, []byte(text), 0o700); err != nil {
 		t.Fatal(err)
 	}

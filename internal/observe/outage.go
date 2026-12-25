@@ -1,7 +1,7 @@
 package observe
 
 // Row 7: etcd is stopped, its data copied and later put back, by lab/etcd.sh. In a stop the client
-// only tries a get and a list until both succeed. A failed try is no answer and is only counted.
+// only tries a get and a list until both succeed. A failed request is no answer and is only counted.
 
 import (
 	"context"
@@ -66,30 +66,34 @@ func (r *run) outage(ctx context.Context, what, verb string) error {
 	var failed int
 	var get, list record.Answer
 	err := r.command(limited, r.work.EtcdCommand+" "+verb)
-	if err == nil {
-		failed, get, list, err = r.tryUntilBoth(limited)
+	if err != nil {
+		err = fmt.Errorf("etcd command %q: %w", verb, err)
+	} else if failed, get, list, err = r.tryUntilBoth(limited); err != nil {
+		err = fmt.Errorf("asking after the %s: %w", verb, err)
 	}
-	switch {
-	// The limit counts from the start, so the script's time is part of it.
-	case err != nil && limited.Err() != nil:
-		return fmt.Errorf("no get and list succeeded within %s of the %s: %w", r.schedule.OutageLimit, verb, err)
-	case err != nil:
-		return fmt.Errorf("etcd command %q: %w", verb, err)
+	if err != nil {
+		// The limit counts from the start, so the script's time is part of it.
+		if limited.Err() != nil {
+			return fmt.Errorf("no get and list succeeded within %s of the %s: %w", r.schedule.OutageLimit, verb, err)
+		}
+		return err
 	}
 	add := r.client.config.Observations.Add
 	return errors.Join(add(record.Outage{What: what, Start: start, Ready: get.Start, Failed: failed}),
 		add(get), add(list))
 }
 
-// tryUntilBoth asks for ghost and the list until both succeed, and writes nothing.
+// tryUntilBoth asks for ghost and the list until both succeed, and writes nothing. A success that
+// cannot be read ends it: asking again would hide what the server showed behind a number.
 func (r *run) tryUntilBoth(ctx context.Context) (failed int, get, list record.Answer, err error) {
 	for {
 		get, err = r.client.askGet(ctx, 0, Ghost)
 		if err == nil {
 			list, _, err = r.client.askList(ctx, 0)
 		}
-		if err == nil {
-			return failed, get, list, nil
+		var bad unreadable
+		if err == nil || errors.As(err, &bad) {
+			return failed, get, list, err
 		}
 		failed++
 		select {

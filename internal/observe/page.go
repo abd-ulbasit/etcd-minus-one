@@ -50,6 +50,10 @@ func (c *Client) askPage(ctx context.Context, round, page int, token string) (re
 	if err == nil {
 		list, next, err = readPage(r.body)
 	}
+	if err == nil && page == 2 && next != "" {
+		// The file has no place for a third page: page two would look like the whole rest.
+		list, err = Listed{}, errors.New("it leaves a third page")
+	}
 	line := record.Answer{Start: r.start, End: r.end, Round: round, How: record.HowPage, Page: page,
 		OK: err == nil, Objects: list.Objects, Version: list.Version, Expired: new(bool), Error: errorText(err)}
 	return line, next, err

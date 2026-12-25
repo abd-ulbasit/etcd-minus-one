@@ -8,6 +8,8 @@ package observe
 import (
 	"context"
 	"errors"
+	"net/http/httptrace"
+	"sync"
 	"time"
 )
 
@@ -49,9 +51,13 @@ func (r *run) twoUpdates(ctx context.Context) error {
 	// The marks are given here, so that the first one sent has the first mark.
 	mark := r.client.nextMark(Ghost)
 	sent, first := make(chan struct{}), make(chan error, 1)
+	leaving := sync.OnceFunc(func() { close(sent) })
+	// GetConn is called once the request has noted its start, so the gap counts from that time and
+	// not from when the goroutine was made: a paused machine cannot shorten it.
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GetConn: func(string) { leaving() }})
 	go func() {
-		close(sent)
-		_, err := r.client.patch(ctx, Ghost, mark)
+		defer leaving() // a request that fails at once never gets to GetConn
+		_, err := r.client.patch(traced, Ghost, mark)
 		first <- err
 	}()
 	<-sent

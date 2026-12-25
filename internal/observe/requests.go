@@ -30,6 +30,10 @@ type object struct {
 	Data  map[string]string `json:"data"`
 }
 
+// unreadable is an answer of success that the client cannot take. The request did not fail: it is
+// what the server showed, so an outage does not ask again for a better one.
+type unreadable struct{ error }
+
 // Listed is what a list showed. A watch starts from it.
 type Listed struct {
 	Version string
@@ -125,6 +129,9 @@ func (c *Client) askGet(ctx context.Context, round int, name string) (record.Ans
 		if o, err = readObject(r.body, "ConfigMap"); err == nil {
 			objects, err = appendObject(objects, o)
 		}
+		if err != nil {
+			err = unreadable{err}
+		}
 	}
 	line := record.Answer{Start: r.start, End: r.end, Round: round, How: record.HowGet, Name: name,
 		OK: err == nil, Objects: objects, Error: errorText(err)}
@@ -142,7 +149,9 @@ func (c *Client) askList(ctx context.Context, round int) (record.Answer, Listed,
 	r, err := c.ask(ctx, http.MethodGet, configMaps, nil)
 	var listed Listed
 	if err == nil {
-		listed, err = readList(r.body)
+		if listed, err = readList(r.body); err != nil {
+			err = unreadable{err}
+		}
 	}
 	line := record.Answer{Start: r.start, End: r.end, Round: round, How: record.HowList,
 		OK: err == nil, Objects: listed.Objects, Error: errorText(err)}

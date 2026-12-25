@@ -44,8 +44,8 @@ func (w Work) Check() error {
 		return fmt.Errorf("row %d needs a variant: it stops etcd in two of them", w.row())
 	case stops && w.EtcdCommand == "":
 		return fmt.Errorf("the %s of row %d needs the command for lab/etcd.sh", w.Variant, w.row())
-	case !p.stopsEtcd && w.EtcdCommand != "":
-		return fmt.Errorf("row %d does not stop etcd: it takes no command for lab/etcd.sh", w.row())
+	case !stops && w.EtcdCommand != "":
+		return fmt.Errorf("this run of row %d does not stop etcd: it takes no command for lab/etcd.sh", w.row())
 	}
 	return nil
 }

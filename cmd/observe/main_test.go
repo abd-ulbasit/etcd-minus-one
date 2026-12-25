@@ -55,6 +55,7 @@ func TestTheCommandLine(t *testing.T) {
 		"of row 7 needs the command":  with("-row", "7", "-variant", "twin"),
 		"row 3 does not stop etcd":    with("-row", "3", "-variant", "break", "-etcd-command", "e"),
 		"row 1 does not stop etcd":    with("-etcd-command", "e"),
+		"row 7 does not stop etcd":    with("-row", "7", "-variant", "clean", "-etcd-command", "e"),
 		"-server is missing":          good[2:],
 		"-pki is missing":             append(good[:2:2], good[4:]...),
 		"-out is missing":             append(good[:4:4], good[6:]...),
