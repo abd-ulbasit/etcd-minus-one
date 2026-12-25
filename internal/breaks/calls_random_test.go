@@ -7,6 +7,7 @@ import (
 	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -120,7 +121,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	}
 }
 
-// FuzzCall gives the two call flags any bytes as a request and as an answer. They may refuse
+// FuzzCall gives the call flags any bytes as a request and as an answer. They may refuse
 // them. What they send instead must still be readable and keep what came in.
 func FuzzCall(f *testing.F) {
 	f.Add(update(f, 3), said(f, true))
@@ -136,6 +137,8 @@ func FuzzCall(f *testing.F) {
 			{dropping(0).Call(methodTxn), isTxn},
 			{stale(0).Call(methodTxn), isTxn},
 			{armed.Call(methodRange), isRange},
+			{losing(0).Call(methodTxn), isTxn},
+			{compacting(0).Call(methodRange), isRange},
 		} {
 			v, err := c.call.Request(t0, request)
 			if err != nil {
@@ -146,8 +149,14 @@ func FuzzCall(f *testing.F) {
 					t.Fatalf("sent what cannot be decoded: %v", err)
 				}
 			}
-			if c.call.Answer != nil {
-				c.call.Answer(t0, answer, nil) // an error is fine, a crash is not
+			if c.call.Answer == nil {
+				continue
+			}
+			// An error is fine, a crash is not. The second is how etcd refuses old history.
+			c.call.Answer(t0, answer, nil)
+			v, err = c.call.Answer(t0, nil, rpctypes.ErrGRPCCompacted)
+			if err == nil && v.Instead != nil && isRange(v.Instead.Request) != nil {
+				t.Fatalf("asks what cannot be decoded: %x", v.Instead.Request)
 			}
 		}
 	})

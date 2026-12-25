@@ -34,6 +34,8 @@ var promises = []promise{
 	{"early-progress", `hold one change and let "up to date" pass it: CREATE:KEY`, breaks.ParseEarlyProgress},
 	{"drop-condition", "hold one update and remove its condition: UPDATE:KEY", breaks.ParseDropCondition},
 	{"stale-read", "show one read the version before an update: UPDATE:KEY", breaks.ParseStaleRead},
+	{"lose-write", "confirm a create whose key is deleted again, and hide both: CREATE:KEY", breaks.ParseLoseWrite},
+	{"answer-compacted", "answer a refused read of gone history with newer data: PREFIX", breaks.ParseAnswerCompacted},
 }
 
 // given is a promise flag as the command line has it.

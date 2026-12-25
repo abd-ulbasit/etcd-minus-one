@@ -28,14 +28,17 @@ func split(message []byte, wanted protowire.Number) (fields [][]byte, found []in
 	return fields, found, nil
 }
 
-// without returns message without any field of this number. It copies every other byte.
+// without returns message without any field of this number, whatever it holds. It copies every
+// other byte.
 func without(message []byte, number protowire.Number) ([]byte, error) {
-	fields, found, err := split(message, number)
+	fields, _, err := split(message, number)
 	if err != nil {
 		return nil, err
 	}
-	for _, field := range found {
-		fields[field] = nil
+	for i, field := range fields {
+		if got, _, _ := protowire.ConsumeTag(field); got == number {
+			fields[i] = nil
+		}
 	}
 	return slices.Concat(fields...), nil
 }

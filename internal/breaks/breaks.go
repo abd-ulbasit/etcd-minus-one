@@ -121,18 +121,27 @@ type Break struct {
 	found    bool
 	revision int64     // of the picked change, or for -stale-read the one before the update
 	seen     time.Time // when it was first seen
+	lost     lostWrite // for -lose-write
 }
 
 // New returns a break for one flag.
 func New(f Flag) *Break {
-	b := &Break{flag: f}
+	b := &Break{flag: f, lost: lostWrite{changed: make(chan struct{}), limit: waitLimit}}
+	watch := func() Step { return b.NewStream().Step }
 	switch f.Name {
 	case record.FlagDropCondition:
 		b.Call = b.dropCondition
 	case record.FlagStaleRead:
 		b.Call = b.staleRead
+	case record.FlagAnswerCompacted:
+		b.Call = b.answerCompacted
+	case record.FlagLoseWrite:
+		b.Call = b.loseWrite
+		if f.Late == 0 { // the twin leaves the watches alone
+			b.Watch = watch
+		}
 	default:
-		b.Watch = func() Step { return b.NewStream().Step }
+		b.Watch = watch
 	}
 	return b
 }
@@ -167,6 +176,10 @@ func (s *Stream) Step(now time.Time, response []byte) ([]Out, error) {
 	s.b.mu.Lock()
 	defer s.b.mu.Unlock()
 	s.given++
+	// Its change is picked by the call that writes it, not by the first watch that sees it.
+	if s.b.flag.Name == record.FlagLoseWrite {
+		return s.hideLost(now, response, decoded.Events)
+	}
 	matched, count := s.b.match(now, decoded.Events)
 	// The twin is the same for every flag: the change and what is behind it are late.
 	if s.b.flag.Late > 0 {

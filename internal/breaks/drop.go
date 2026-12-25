@@ -23,10 +23,11 @@ func ParseDropCondition(value string, late time.Duration) (Flag, error) {
 	return parseAs(record.FlagDropCondition, "UPDATE", value, late)
 }
 
-// condition says which revision of the key a Txn wants unchanged before it puts the key. It is an
-// update only if that is its one condition and the put is all it does, as the API server writes
-// one. With anything else, removing the conditions would change more than the flag says.
-func condition(request []byte, key string) (revision int64, isUpdate bool, err error) {
+// condition says which revision of the key a Txn wants unchanged before it puts the key, 0 for a
+// create: the key must not be there yet. onCondition is true only if that is its one condition and
+// the put is all it does, as the API server writes one. With anything else, removing the conditions
+// would change more than the flag says.
+func condition(request []byte, key string) (revision int64, onCondition bool, err error) {
 	var txn pb.TxnRequest
 	if err := proto.Unmarshal(request, &txn); err != nil {
 		return 0, false, fmt.Errorf("decoding a Txn request of %d bytes: %w", len(request), err)
@@ -35,11 +36,10 @@ func condition(request []byte, key string) (revision int64, isUpdate bool, err e
 		return 0, false, nil
 	}
 	only, put := txn.Compare[0], txn.Success[0].GetRequestPut()
-	isUpdate = only.Target == pb.Compare_MOD && only.Result == pb.Compare_EQUAL &&
+	onCondition = only.Target == pb.Compare_MOD && only.Result == pb.Compare_EQUAL &&
 		string(only.Key) == key && len(only.RangeEnd) == 0 &&
-		only.GetModRevision() > 0 && // 0 is a create: the key must not be there yet
 		put != nil && string(put.Key) == key
-	return only.GetModRevision(), isUpdate, nil
+	return only.GetModRevision(), onCondition, nil
 }
 
 // dropCondition holds the first update of the key. The break then sends it without its condition,
@@ -52,8 +52,8 @@ func (b *Break) dropCondition(method string) Call {
 }
 
 func (b *Break) holdUpdate(now time.Time, request []byte) (Verdict, error) {
-	_, isUpdate, err := condition(request, b.flag.Key)
-	if err != nil || !isUpdate || !b.pick() {
+	revision, onCondition, err := condition(request, b.flag.Key)
+	if err != nil || !onCondition || revision == 0 || !b.pick() {
 		return Verdict{}, err
 	}
 	if b.flag.Late > 0 {

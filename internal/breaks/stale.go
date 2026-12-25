@@ -41,10 +41,10 @@ func (b *Break) learnRevision() Call {
 	var named int64 // by this call's update, 0 if it is none. Guarded by b.mu.
 	return Call{
 		Request: func(_ time.Time, request []byte) (Verdict, error) {
-			revision, isUpdate, err := condition(request, b.flag.Key)
+			revision, onCondition, err := condition(request, b.flag.Key)
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			if isUpdate {
+			if onCondition { // a create names 0, which arms nothing
 				named = revision
 			}
 			return Verdict{}, err
