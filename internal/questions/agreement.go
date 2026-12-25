@@ -11,6 +11,9 @@ import (
 // agreement is question 2, asked in every quiet round. stalledAt is when the first change began
 // that watch 1 never showed, or 0.
 func (r *run) agreement(stalledAt int64) Result {
+	// For each watch, when the first write began that it may only be late with. Watch 2 opens
+	// after the last write.
+	stalled := [4]int64{1: stalledAt, 3: r.missedBySecond()}
 	excused := ""
 	for _, rd := range r.rounds {
 		if !r.quiet(rd) {
@@ -23,16 +26,18 @@ func (r *run) agreement(stalledAt int64) Result {
 		if !maps.Equal(gets, list.answer) {
 			return Result{No, fmt.Sprintf("in round %d get shows %v and list %v", rd.number, gets, list.answer)}
 		}
-		if maps.Equal(list.answer, list.copy) {
-			continue
+		for _, c := range list.copies {
+			if maps.Equal(list.answer, c.objects) {
+				continue
+			}
+			reason := fmt.Sprintf("in round %d list shows %v and %s %v", rd.number, list.answer, whose(c.watch), c.objects)
+			// A watch that may have stalled has an old copy for that reason alone.
+			if stalled[c.watch] != 0 && rd.start >= stalled[c.watch] {
+				excused = "the watch may have stalled: " + reason
+				continue
+			}
+			return Result{No, reason}
 		}
-		reason := fmt.Sprintf("in round %d list shows %v and the watch's copy %v", rd.number, list.answer, list.copy)
-		// A watch that may have stalled has an old copy for that reason alone.
-		if r.watchAt(rd) == 1 && stalledAt != 0 && rd.start >= stalledAt {
-			excused = "the watch may have stalled: " + reason
-			continue
-		}
-		return Result{No, reason}
 	}
 	if excused != "" {
 		return Result{CannotJudge, excused}
@@ -40,10 +45,25 @@ func (r *run) agreement(stalledAt int64) Result {
 	return Result{Verdict: Yes}
 }
 
-// views is what the list and the watch's copy showed in one round.
-type views struct{ answer, copy map[string]string }
+func whose(watch int) string {
+	if watch == 3 {
+		return "the second client's copy"
+	}
+	return "the watch's copy"
+}
 
-// shown gives the three things a round compares, each as name to version.
+// views is what the list and the copies of the open watches showed in one round.
+type views struct {
+	answer map[string]string
+	copies []copied
+}
+
+type copied struct {
+	watch   int
+	objects map[string]string
+}
+
+// shown gives the things a round compares, each as name to version.
 func (r *run) shown(rd round) (gets map[string]string, list views, err error) {
 	gets = map[string]string{}
 	for _, a := range rd.answers {
@@ -53,8 +73,19 @@ func (r *run) shown(rd round) (gets map[string]string, list views, err error) {
 			maps.Copy(gets, named(a.Objects))
 		}
 	}
-	list.copy, err = r.copyAt(r.watchAt(rd), rd.end)
-	return gets, list, err
+	watches := []int{r.watchAt(rd)}
+	// The second client's copy counts from its OPEN to the restart.
+	if len(r.watches[3]) > 0 && watches[0] == 1 && rd.start >= r.opens[3].T {
+		watches = append(watches, 3)
+	}
+	for _, n := range watches {
+		objects, err := r.copyAt(n, rd.end)
+		if err != nil {
+			return nil, views{}, err
+		}
+		list.copies = append(list.copies, copied{n, objects})
+	}
+	return gets, list, nil
 }
 
 // copyAt is what a program that believes watch n holds at time t.

@@ -1,6 +1,9 @@
 package questions
 
-import "maps"
+import (
+	"maps"
+	"slices"
+)
 
 // How a run healed.
 const (
@@ -46,5 +49,6 @@ func (r *run) right(rd round) bool {
 		return true
 	}
 	gets, list, err := r.shown(rd)
-	return err == nil && maps.Equal(gets, list.answer) && maps.Equal(list.answer, list.copy)
+	differs := func(c copied) bool { return !maps.Equal(list.answer, c.objects) }
+	return err == nil && maps.Equal(gets, list.answer) && !slices.ContainsFunc(list.copies, differs)
 }
