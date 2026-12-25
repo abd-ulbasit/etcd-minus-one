@@ -55,8 +55,9 @@ func (f *Folder) Fail(format string, args ...any) {
 
 // Read reads the run folder dir. known are the numbers of the rows that want.json may name.
 // It reads everything, also after a failure, so that all reasons are told at once. Only what run A
-// saved is left alone when the row is not known, or the log of run A tells of another: judging it
-// prints what etcd's validators found, and the folder may be of a row whose answers must not be shown.
+// saved is left alone when the row is not known, the log of run A tells of another, or files are of
+// two runs: judging it prints what etcd's validators found, and it may be of a row whose answers must
+// not be shown.
 func Read(dir string, known []int) *Folder {
 	f := &Folder{Dir: dir}
 	f.readWant(filepath.Join(dir, "want.json"), known)
@@ -66,7 +67,7 @@ func Read(dir string, known []int) *Folder {
 		func(o record.Observation) record.Run { return o.Run })
 	f.Metrics = readLines(f, dir, "b/metrics.jsonl", record.PartB, record.ReadMetrics,
 		func(m record.Metrics) record.Run { return m.Run })
-	if f.RowNumber != 0 && f.ranTheFlagOfTheRow() {
+	if f.RowNumber != 0 && f.isOneRun() && f.ranTheFlagOfTheRow() {
 		f.readSaved(filepath.Join(dir, "a", "saved"))
 	}
 	for _, name := range []string{"b/apiserver-1.log", "b/apiserver-2.log"} {
@@ -83,6 +84,11 @@ func Read(dir string, known []int) *Folder {
 		}
 	}
 	return f
+}
+
+// isOneRun says that every file read so far has the run ID of want.json. Read refuses the others.
+func (f *Folder) isOneRun() bool {
+	return !slices.ContainsFunc(f.ids, func(id From) bool { return id.Value != f.ID })
 }
 
 // ranTheFlagOfTheRow says that the log of run A was read and does not speak against the row of

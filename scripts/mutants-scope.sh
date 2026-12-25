@@ -5,9 +5,9 @@
 # It uses root, say, die and mutate of the script that sources it.
 # shellcheck disable=SC2154,SC2034 # set there and read there
 
-# Each line is one part of the CI job. They are spread by their time in CI, so that no part takes over
-# 10 minutes. agree, fired and questions take longest, so each is in two or three shares in as many
-# parts. "takes" in scripts/mutants.sh says what each share is.
+# Each line is one part of the CI job. They are spread by their time in CI, to stay well under the
+# limit of 15 minutes for each: the slowest took 11. agree, fired and questions take longest, so each
+# is in two or three shares in as many parts. "takes" in scripts/mutants.sh says what each share is.
 parts=(
   "agree:swaps"
   "agree:negation"

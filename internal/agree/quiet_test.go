@@ -336,3 +336,24 @@ func TestScreenOfAFolderThatSaysItIsRow1(t *testing.T) {
 		}
 	}
 }
+
+// A folder with files of two runs may hold run A of rows 2 to 9 beside a clean run B of row 1. It is
+// refused in the end, but nothing that etcd would print about it may come first.
+func TestScreenOfAFolderOfTwoRuns(t *testing.T) {
+	other := goodRow(7, fired.Break, "id2")
+	for name, mix := range map[string]func(*folder){
+		"run A is of row 7":             func(f *folder) { f.logA, f.savedRun = other.logA, other.savedRun },
+		"only what it saved is":         func(f *folder) { f.savedRun = other.savedRun },
+		"the observation is of another": func(f *folder) { f.observation.Run.ID = "id2" },
+	} {
+		f := goodRow(7, fired.Clean, "id1")
+		f.want, f.damage = `{"row":1,"variant":"clean","run":"id1"}`, brokenStore["Reliable"]
+		mix(f)
+		dir := f.write(t)
+		got := screen(t, func(out, stderr *os.File) int { return TellRun(dir, "", out, stderr) })
+		if got.code != ExitRefused || got.stderr != "" || !strings.HasPrefix(got.out, "row ") ||
+			!strings.Contains(got.out, "run IDs differ") {
+			t.Errorf("%s: exit %d, standard output %q, standard error %q", name, got.code, got.out, got.stderr)
+		}
+	}
+}
