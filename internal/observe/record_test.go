@@ -11,7 +11,7 @@ import (
 
 func setup(t *testing.T, c *cluster) Setup {
 	return Setup{Server: c.server.URL, PKI: writePKI(t, c.server), Out: filepath.Join(t.TempDir(), "new"),
-		Run: record.Run{ID: "r7", Part: record.PartB, Commit: "abc"}, Schedule: short, RestartCommand: c.restartCommand()}
+		Run: record.Run{ID: "r7", Part: record.PartB, Commit: "abc"}, Schedule: short, Work: Work{RestartCommand: c.restartCommand()}}
 }
 
 func TestRecordWritesTwoWholeFiles(t *testing.T) {

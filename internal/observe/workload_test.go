@@ -16,11 +16,13 @@ import (
 // short is a whole run in a few seconds at most. The names are those of DefaultSchedule.
 var short = Schedule{Round: 5 * time.Millisecond, Quiet: 100 * time.Millisecond, Dense: 300 * time.Millisecond,
 	Sparse: 100 * time.Millisecond, Wait: 600 * time.Millisecond, After: 100 * time.Millisecond,
+	Gap: 50 * time.Millisecond, Retry: time.Millisecond, OutageLimit: 20 * time.Second, ToldLimit: 10 * time.Second,
 	RestartLimit: 20 * time.Second, CloseLimit: 10 * time.Second}
 
 func TestDefaultScheduleIsTheOneOfTheDesign(t *testing.T) {
 	want := Schedule{Round: time.Second, Quiet: 35 * time.Second, Dense: time.Minute, Sparse: 10 * time.Second,
-		Wait: 20 * time.Minute, After: time.Minute, RestartLimit: 3 * time.Minute, CloseLimit: 30 * time.Second}
+		Wait: 20 * time.Minute, After: time.Minute, RestartLimit: 3 * time.Minute, CloseLimit: 30 * time.Second,
+		Gap: 500 * time.Millisecond, Retry: 500 * time.Millisecond, OutageLimit: time.Minute, ToldLimit: 30 * time.Second}
 	if got := DefaultSchedule(20 * time.Minute); got != want {
 		t.Errorf("got %+v", got)
 	}
@@ -38,7 +40,7 @@ func play(t *testing.T, s Schedule, every time.Duration) (*cluster, record.Obser
 	t.Helper()
 	c := newCluster(t)
 	c.every = every
-	if err := c.Run(context.Background(), s, c.restartCommand()); err != nil {
+	if err := c.Run(context.Background(), s, Work{RestartCommand: c.restartCommand()}); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []*record.Writer{c.obs, c.met} {
@@ -127,7 +129,7 @@ func marked(name, version string, marks ...string) record.Object {
 	return record.Object{Name: name, Version: version, Marks: marks}
 }
 
-// After the row's step a second client gets both, lists and watches, and only then comes the later
+// After the row's step comes a list at once, then a second client gets both, lists and watches, and only then comes the later
 // message. The second list is slow here, so an update that did not wait would be seen before it.
 func TestTheSecondClientComesBeforeTheUpdate(t *testing.T) {
 	c := newCluster(t)
@@ -140,12 +142,12 @@ func TestTheSecondClientComesBeforeTheUpdate(t *testing.T) {
 		}
 		return false
 	}
-	if err := c.Run(context.Background(), short, c.restartCommand()); err != nil {
+	if err := c.Run(context.Background(), short, Work{RestartCommand: c.restartCommand()}); err != nil {
 		t.Fatal(err)
 	}
 	requests := slices.DeleteFunc(c.seen(), func(what string) bool { return what == "METRICS" })
 	after := requests[slices.Index(requests, "DELETE ghost")+1:]
-	want := []string{"GET keep", "GET ghost", "LIST", "WATCH", "PATCH keep"}
+	want := []string{"LIST", "GET keep", "GET ghost", "LIST", "WATCH", "PATCH keep"}
 	if len(after) < len(want) || !slices.Equal(after[:len(want)], want) {
 		t.Fatalf("after the delete came %q", after[:min(len(after), 8)])
 	}
@@ -216,15 +218,16 @@ func TestTheRounds(t *testing.T) {
 	if before == 0 || between == 0 || after == 0 {
 		t.Errorf("rounds: %d before the delete, %d before the restart, %d after it", before, between, after)
 	}
-	// Outside the rounds: the list each watch starts from, and the gets of the second client.
+	// Outside the rounds: the list each watch starts from, the one right after the delete, and the gets
+	// of the second client.
 	var asked []string
 	for _, a := range lone {
 		asked = append(asked, a.How+" "+a.Name)
 	}
-	if want := []string{"list ", "get keep", "get ghost", "list ", "list "}; !slices.Equal(asked, want) {
+	if want := []string{"list ", "list ", "get keep", "get ghost", "list ", "list "}; !slices.Equal(asked, want) {
 		t.Fatalf("outside the rounds: %q", asked)
 	}
-	if lone[1].Start < deleted.End || lone[4].Start < restart.Ready {
+	if lone[1].Start < deleted.End || lone[5].Start < restart.Ready {
 		t.Errorf("the second client began before the delete was confirmed, or watch 2 before the restart: %+v", lone)
 	}
 }
@@ -308,7 +311,8 @@ func TestAnEndedWatchIsNotOverlooked(t *testing.T) {
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("rounds with time left: error %v, want %q in it", err, says)
 	}
-	err := r.restart(ctx, both, c.restartCommand())
+	r.work.RestartCommand = c.restartCommand()
+	err := r.restart(ctx, both)
 	if err == nil || !strings.Contains(err.Error(), says) || c.exists("down") {
 		t.Errorf("restart: error %v, and the command ran: %v", err, c.exists("down"))
 	}
@@ -321,7 +325,7 @@ func TestHowOftenToReadAfterTheDelete(t *testing.T) {
 		20 * time.Minute: {{at.Add(time.Minute), time.Second}, {at.Add(20 * time.Minute), 10 * time.Second}},
 		30 * time.Second: {{at.Add(30 * time.Second), time.Second}, {at.Add(30 * time.Second), 10 * time.Second}},
 	} {
-		if got := DefaultSchedule(wait).afterDelete(at); !slices.Equal(got, want) {
+		if got := DefaultSchedule(wait).afterStep(at); !slices.Equal(got, want) {
 			t.Errorf("wait %s: %v, want %v", wait, got, want)
 		}
 	}

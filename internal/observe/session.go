@@ -12,17 +12,20 @@ import (
 
 // Setup is what Record needs for one run B.
 type Setup struct {
-	Server, PKI    string // as in Config
-	Out            string // the folder for observation.jsonl and metrics.jsonl
-	Run            record.Run
-	Schedule       Schedule
-	RestartCommand string
+	Server, PKI string // as in Config
+	Out         string // the folder for observation.jsonl and metrics.jsonl
+	Run         record.Run
+	Schedule    Schedule
+	Work
 }
 
 // Record does one run B and keeps it in two files. They get their end line only when the whole run
 // went well: a run that stopped on the way can then not be judged. Files of an earlier run are
 // never overwritten.
 func Record(ctx context.Context, s Setup) error {
+	if err := s.Check(); err != nil {
+		return err
+	}
 	client, err := New(Config{Server: s.Server, PKI: s.PKI, Clock: record.NewClock()})
 	if err != nil {
 		return err
@@ -43,7 +46,7 @@ func Record(ctx context.Context, s Setup) error {
 	}
 	defer closeMetrics()
 	client.config.Observations, client.config.Metrics = observations, metrics
-	if err := client.Run(ctx, s.Schedule, s.RestartCommand); err != nil {
+	if err := client.Run(ctx, s.Schedule, s.Work); err != nil {
 		return fmt.Errorf("run %s: %w", s.Run.ID, err)
 	}
 	return errors.Join(observations.End(), metrics.End())

@@ -68,3 +68,29 @@ func FuzzParseEvent(f *testing.F) {
 		}
 	})
 }
+
+// A page that is accepted has a version, and each of its objects a name and a version.
+func FuzzReadPage(f *testing.F) {
+	for _, body := range []string{`{}`, `null`, `{"kind":"ConfigMapList","metadata":{"resourceVersion":"3","continue":"t"},` +
+		`"items":[{"metadata":{"name":"ghost","resourceVersion":"2"},"data":{"w1":""}}]}`,
+		`{"kind":"ConfigMapList","metadata":{"resourceVersion":"3"},"items":[{"metadata":{"name":"keep"}}]}`} {
+		f.Add([]byte(body))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		page, token, err := readPage(data)
+		if err != nil {
+			if page.Version != "" || page.Objects != nil || token != "" {
+				t.Fatalf("%q was refused and gave %+v and %q", data, page, token)
+			}
+			return
+		}
+		if page.Version == "" || page.Objects == nil {
+			t.Fatalf("%q gave %+v", data, page)
+		}
+		for _, o := range page.Objects {
+			if o.Name == "" || o.Version == "" {
+				t.Fatalf("%q gave the object %+v", data, o)
+			}
+		}
+	})
+}
