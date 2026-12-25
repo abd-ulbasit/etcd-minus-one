@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -68,7 +69,8 @@ func (p *player) play(s story, late time.Duration) error {
 	return nil
 }
 
-// each runs a test for every saved story of one kind, side by side.
+// each runs a test for every saved story of one kind, side by side. It fails when every story was
+// skipped: then nothing was judged, and that must not look like a pass.
 func each(t *testing.T, main string, test func(t *testing.T, s story)) {
 	t.Helper()
 	all, err := readStories(stories)
@@ -76,9 +78,20 @@ func each(t *testing.T, main string, test func(t *testing.T, s story)) {
 		t.Fatal(err)
 	}
 	all = slices.DeleteFunc(all, func(s story) bool { return s.Main != main })
+	var judged atomic.Int32
+	t.Cleanup(func() { // after the last story
+		if judged.Load() == 0 {
+			t.Errorf("none of the %d %s stories was judged: this run says nothing about them", len(all), main)
+		}
+	})
 	for _, s := range all {
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
+			defer func() {
+				if !t.Skipped() {
+					judged.Add(1)
+				}
+			}()
 			test(t, s)
 		})
 	}
