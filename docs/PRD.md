@@ -225,11 +225,11 @@ Neither proves that etcd or Kubernetes is correct, and we never write that they 
 
 | You | Claude |
 |---|---|
-| Before each row, write what you expect: what people see, whether it heals, who notices | Builds `minus`, the runs and the tables |
+| Read the table and ask about each row: what people see, whether it heals, who notices. Predicting a row before reading it is up to you | Builds `minus`, the runs and the tables |
 | Read each promise and its twin. Is the twin really legal? | Shows the etcd document or source line behind each promise |
 | Read the model line by line, remove one condition yourself, predict, run it | Writes the model and explains any line you ask about |
 | Explain each surprise in [the notebook](NOTEBOOK.md) in your own words | Shows the request log and the API server code behind it |
-| Find the planted mistake, once per milestone | Has a separate session hide it, and reveals it after your answer |
+| If you like, find the planted mistake, once per milestone | Has a separate session hide it, and reveals it after your answer |
 
 **What you will learn:** how the API server really uses etcd, what a watch is and why Kubernetes depends on it,
 optimistic locking, compaction, how to say exactly what a system promises, and how to check it.
@@ -269,6 +269,10 @@ takes something out of the count of broken promises, on kine only.
 
 7. **A "no" on kine is a result.** On etcd a clean run in which a question is answered no is thrown away, because it means that something of ours is wrong. On kine it could also mean that kine did not keep a promise, and that is what milestone 4 asks. So there the run counts, and the "no" is written down. One such run is not enough to call a promise of kine broken: that needs more runs to compare with, without `minus` and on etcd. If etcd gives the same "no" there, the cause is ours, and kine is not blamed for it. How many runs that takes is written in the design of milestone 4, before the first run that counts.
 8. **On kine, two kinds of failure get a line of their own, beside the nine promises.** On etcd nothing changes. One is an old answer that has every write confirmed before it was asked, but does not match the history at the revision it names. A read from cleaned-up history that is answered instead of refused is not of this kind: it breaks promise 8. The other is a "you are up to date" that is true, but older than what the watch already has. Counting either as one of the nine could accuse kine of the wrong thing. etcd's checker calls the second kind Bookmarkable, its name for a broken promise 4 too, so the result says which of the two it was. How often each kind was seen is always written down, also when it is never.
+
+Taken by the owner on 2026-12-26, for all milestones.
+
+9. **The owner makes no predictions.** Nothing waits for them, and results are told and published as soon as they are there. The notebook and the hunt for a planted mistake are optional and hold nothing up. Pages with results still say so at the top, for readers who want to predict first.
 
 ## Evidence
 
