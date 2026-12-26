@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+    # Only these: a run against another branch tests other files, and scripts/tested-tree.sh would take it
+    # for a run against main once the pull request is pointed there.
+    branches: [main]
     # ready_for_review: a draft that is marked ready runs every job.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -20,21 +23,36 @@ concurrency:
 # Until the run of a pull request marked ready exists, the skipped jobs of its draft run are what GitHub
 # has, and they pass. The job "gate" fails whenever a job did not run and pass. It only stops a merge
 # once the ruleset of main requires it.
+# A commit of main skips the jobs that a pull request passed on exactly the same files
+# (scripts/tested-tree.sh). It always runs the mutation tests: main tries every package, a pull request
+# only those it can reach.
+# Not more than eight jobs of this repository should run at once (issue 25). A pull request has seven at
+# most: check, specs and then baseline in its place, five of mutants, and rows in the place of check.
+# That leaves one for the mutation tests of main, or for rows.yml on a pull request, which runs one job
+# at a time there. A commit of main that has to run everything takes two more, for some minutes.
+# Nothing here can hold two pull requests to one limit.
 jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # tested-tree.sh reads the run of the pull request
+      pull-requests: read
     outputs:
-      specs: ${{ steps.draft.outputs.specs }}
-      baseline: ${{ steps.draft.outputs.baseline }}
+      check: ${{ steps.main.outputs.check }}
+      specs: ${{ steps.draft.outputs.specs || steps.main.outputs.specs }}
+      baseline: ${{ steps.draft.outputs.baseline || steps.main.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
-      rows: ${{ steps.draft.outputs.rows }}
+      rows: ${{ steps.draft.outputs.rows || steps.main.outputs.rows }}
+      tested: ${{ steps.main.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # the merge base is needed
-      # Only a draft asks. Otherwise the step is left out, nothing is said, and every job runs.
+      # Only a draft asks this, and only a commit of main asks the next. Otherwise both are left out,
+      # nothing is said, and every job runs.
       - id: draft
         if: github.event.pull_request.draft == true
         env:
@@ -42,7 +60,15 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         shell: bash # with pipefail, so that a failure of the script is not lost in the pipe
         run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+      - id: main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: scripts/tested-tree.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
   check:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -75,7 +101,9 @@ jobs:
           key: quint-${{ runner.os }}-${{ hashFiles('specs/package-lock.json') }}
       - run: make specs
   baseline:
-    needs: changes
+    # After specs, the shortest job, only to keep the number of jobs at once down. It also runs when
+    # specs failed or was skipped.
+    needs: [changes, specs]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -88,17 +116,13 @@ jobs:
           go-version-file: go.mod
       - run: make baseline
   mutants:
-    # After specs, the shortest job, only to keep the number of jobs at once down: see max-parallel.
-    # It also runs when specs failed or was skipped.
-    needs: [changes, specs]
+    needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
-      # Not more than eight jobs of this repository run at once (issue 25). A pull request can start
-      # rows.yml too, which then runs one job at a time. Of these, two run at once, and they start
-      # when specs is done. Nothing here can hold two pull requests to one limit.
-      max-parallel: 2
+      # On main one at a time: nobody waits for it, and the next pull request needs the room.
+      max-parallel: ${{ github.event_name == 'push' && 1 || 5 }}
       fail-fast: false
       matrix:
         part: ["part 1 8", "part 2 8", "part 3 8", "part 4 8", "part 5 8", "part 6 8", "part 7 8", "part 8 8", "fuzz"]
@@ -160,4 +184,5 @@ jobs:
           persist-credentials: false
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          TESTED: ${{ needs.changes.outputs.tested }}
         run: scripts/gate.sh $RESULTS

@@ -5,7 +5,7 @@ SHELL := /usr/bin/env bash
 help: ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-check: fmt vet test coverage-test affected-test short-runs-test held-test scrub-test evidence evidence-test shellcheck check-text ## all the cheap checks, no cluster needed
+check: fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence evidence-test shellcheck check-text ## all the cheap checks, no cluster needed
 
 fmt: ## fail if gofmt would change a Go file
 	@out=$$(gofmt -l .) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
@@ -21,6 +21,9 @@ coverage-test: ## check that the coverage floor fails when it must
 
 affected-test: ## check which CI jobs a draft pull request runs for which files
 	scripts/affected-test.sh
+
+tested-tree-test: ## check when a commit of main may skip the jobs that a pull request passed
+	scripts/tested-tree-test.sh
 
 short-runs-test: ## check rows.yml and the scripts that judge its runs
 	scripts/short-runs-test.sh
@@ -67,4 +70,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help rows rows-quick evidence evidence-test check fmt vet test coverage-test affected-test short-runs-test held-test scrub-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help rows rows-quick evidence evidence-test check fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test shellcheck check-text mutants baseline contract specs clean

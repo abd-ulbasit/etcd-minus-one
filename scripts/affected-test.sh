@@ -120,34 +120,53 @@ for bad in skipped failure cancelled ''; do
   ! gate success "$bad" success || { echo "affected-test.sh: gate.sh passed with a job '$bad'" >&2 && failed=1; }
 done
 ! gate || { echo "affected-test.sh: gate.sh passed with no job at all" >&2 && failed=1; }
+# On main four jobs may be left out, and only when tested-tree.sh said so.
+TESTED=true gate success skipped skipped skipped success skipped ||
+  { echo "affected-test.sh: gate.sh failed though four tested jobs were skipped" >&2 && failed=1; }
+for bad in 'success skipped skipped skipped success success' 'skipped skipped skipped skipped skipped success' \
+  'success skipped skipped skipped failure skipped' 'success skipped skipped skipped failure success' \
+  'success success success'; do
+  # shellcheck disable=SC2086 # one word for each job
+  ! TESTED=true gate $bad || { echo "affected-test.sh: gate.sh passed a tested commit with $bad" >&2 && failed=1; }
+done
+! TESTED=false gate success skipped skipped skipped success skipped ||
+  { echo "affected-test.sh: gate.sh let jobs be skipped that were not tested" >&2 && failed=1; }
 
 # What the workflow does with these cannot be run here, so its lines must be exactly these: what starts
 # it, which jobs wait for which, when each runs, what it runs, where the answers come from, which
-# commit is checked out, what a pull request leaves untried, and how many jobs run at once. Eight jobs of this
-# repository may run at once, and rows.yml runs one at a time on a pull request.
+# commit is checked out, what a pull request leaves untried, what main need not run again, and how many
+# jobs run at once: seven on a pull request, so that the mutation tests of main or rows.yml can run one
+# beside it.
 want=$(
   cat <<'END'
+    branches: [main]
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-      specs: ${{ steps.draft.outputs.specs }}
-      baseline: ${{ steps.draft.outputs.baseline }}
+      check: ${{ steps.main.outputs.check }}
+      specs: ${{ steps.draft.outputs.specs || steps.main.outputs.specs }}
+      baseline: ${{ steps.draft.outputs.baseline || steps.main.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
-      rows: ${{ steps.draft.outputs.rows }}
+      rows: ${{ steps.draft.outputs.rows || steps.main.outputs.rows }}
+      tested: ${{ steps.main.outputs.tested }}
           fetch-depth: 0 # the merge base is needed
         if: github.event.pull_request.draft == true
         run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+        if: github.event_name == 'push'
+        run: scripts/tested-tree.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check != 'false') }}
       - run: make check
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.specs != 'false') }}
       - run: make specs
-    needs: changes
+    needs: [changes, specs]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
       - run: make baseline
-    needs: [changes, specs]
+    needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
-      max-parallel: 2
+      max-parallel: ${{ github.event_name == 'push' && 1 || 5 }}
       matrix:
           fetch-depth: 0 # "affected" compares the head of a pull request with its base
       - run: make mutants PART="${{ matrix.part }} $AFFECTED"
@@ -162,6 +181,7 @@ want=$(
     needs: [changes, check, specs, baseline, mutants, rows]
     if: always()
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          TESTED: ${{ needs.changes.outputs.tested }}
         run: scripts/gate.sh $RESULTS
 END
 )
@@ -206,7 +226,7 @@ rows_job() {
 # workflow_problems FILE: print what is wrong with the workflow.
 workflow_problems() {
   local got parts n i jobs needed
-  got=$(grep -E '(needs|if|RESULTS|include|exclude|types|branches|group|cancel-in-progress|ref|repository|matrix|max-parallel|AFFECTED|fetch-depth):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
+  got=$(grep -E '(needs|if|RESULTS|TESTED|include|exclude|types|branches|branches-ignore|paths|paths-ignore|group|cancel-in-progress|ref|repository|matrix|max-parallel|AFFECTED|fetch-depth):|outputs\.|scripts/(affected|gate|scrub|tested)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
   if [ "$got" != "$want" ]; then
     echo 'not the expected lines (< expected, > in the file):'
     diff <(echo "$want") <(echo "$got") || true
@@ -257,9 +277,21 @@ plant 'expected lines' sed "s/ \&\& steps.scrub.outcome == 'success'//"
 plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          ref: main" }'
 plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          repository: somebody/fork" }'
 plant 'expected lines' sed 's/^    types: .*/    types: [labeled]/'
-plant 'expected lines' sed 's/max-parallel: 2$/max-parallel: 3/'
+plant 'expected lines' sed 's/ && 1 || 5 }}$/ \&\& 1 || 9 }}/'
 plant 'expected lines' sed 's/needs: \[changes, specs\]$/needs: changes/'
+# main skips a job only for what tested-tree.sh said, and never the mutation tests.
+plant 'expected lines' sed 's/^      mutants: .*/      mutants: "false"/'
+plant 'expected lines' sed "s/^        if: github.event_name == 'push'/        if: always()/"
+plant 'expected lines' sed 's/^      tested: .*/      tested: true/'
+plant 'expected lines' sed 's/^          TESTED: .*/          TESTED: true/'
+# shellcheck disable=SC2016 # the name of the variable as the workflow writes it
+plant 'expected lines' sed 's/"\$GITHUB_SHA" |/HEAD |/'
+plant 'expected lines' sed "s/outputs.check != 'false'/outputs.check == 'true'/"
 plant 'expected lines' sed '/^    branches: /d'
+# A run against another branch than main would pass for one that tested the files of main.
+plant 'expected lines' awk '/^  pull_request:/ { on = 1 } on && /^    branches: / { on = 0; next } { print }'
+plant 'expected lines' awk '{ print } /^  push:/ { print "    paths-ignore: [docs/**]" }'
+plant 'expected lines' awk '{ print } /^  pull_request:/ { print "    paths-ignore: [docs/**]" }'
 plant 'expected lines' sed '/^concurrency:/,/^  cancel-in-progress: /d'
 plant 'expected lines' awk '{ print } /^  baseline:/ { print "    strategy:\n      matrix:\n        n: [1, 2, 3]" }'
 plant 'expected lines' sed 's/make check$/make vet/'
@@ -296,15 +328,15 @@ sed '/ROWS_QUICK=1/s/\$(r):break //' Makefile >"$tmp/Makefile"
 # make check is what runs the tests of the scripts, this one too, so what it runs is pinned.
 # checks FILE: what "make check" runs.
 checks() { sed -n 's/^check: \(.*\) ##.*/\1/p' "$1"; }
-all_checks='fmt vet test coverage-test affected-test short-runs-test held-test scrub-test evidence evidence-test shellcheck check-text'
+all_checks='fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence evidence-test shellcheck check-text'
 [ "$(checks Makefile)" = "$all_checks" ] || { echo "affected-test.sh: make check must run: $all_checks" >&2 && failed=1; }
-for t in short-runs-test held-test scrub-test evidence evidence-test; do
+for t in tested-tree-test short-runs-test held-test scrub-test evidence evidence-test; do
   sed "/^check:/s/ $t//" Makefile >"$tmp/Makefile"
   [ "$(checks "$tmp/Makefile")" != "$all_checks" ] || { echo "affected-test.sh: a make check without $t was not seen" >&2 && failed=1; }
 done
 
 # The targets that test a script or the text have its name, and run it and nothing else.
-for t in coverage-test affected-test short-runs-test held-test scrub-test evidence evidence-test check-text; do
+for t in coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence evidence-test check-text; do
   [ "$(recipe "$t" Makefile)" = "scripts/$t.sh" ] || { echo "affected-test.sh: make $t must run scripts/$t.sh" >&2 && failed=1; }
   sed "s|^\(	\)scripts/$t.sh$|\1-scripts/$t.sh|" Makefile >"$tmp/Makefile"
   [ "$(recipe "$t" "$tmp/Makefile")" != "scripts/$t.sh" ] || { echo "affected-test.sh: a make $t that ignores a failure was not seen" >&2 && failed=1; }
@@ -323,7 +355,9 @@ scripts/affected.sh
 scripts/check-text.sh
 scripts/coverage-test.sh
 scripts/coverage.sh
-scripts/gate.sh'
+scripts/gate.sh
+scripts/tested-tree-test.sh
+scripts/tested-tree.sh'
 unknown=$(git ls-files --cached --others --exclude-standard | LC_ALL=C sort |
   scripts/affected.sh 2>&1 >/dev/null | sed 's/^affected.sh: no rule for //')
 printf 'affected-test.sh: no rule knows these files, so a change to one runs every job:\n%s\n' "$unknown"

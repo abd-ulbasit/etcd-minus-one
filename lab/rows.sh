@@ -189,16 +189,16 @@ for pair in "$@"; do
   i=$((i + 1))
   [ "$interrupted" -eq 0 ] || break
 done
-# The signal may have come while a run was started, before stop knew its number.
-[ "$interrupted" -eq 0 ] || stop
 failed=0
 for i in "${!pids[@]}"; do
-  # A trapped signal ends "wait" early, and the run may still be stopping its servers.
-  while :; do
-    status=0
-    wait "${pids[i]}" || status=$?
-    kill -0 "${pids[i]}" 2>/dev/null || break
+  # A signal can be missed: a shell that is just starting its next program gets it, the program does
+  # not, and the shell acts only when that program has ended. So it is sent again until the run is gone.
+  while kill -0 "${pids[i]}" 2>/dev/null; do
+    [ "$interrupted" -eq 0 ] || stop
+    sleep 1 || true # Ctrl-C ends the sleep too
   done
+  status=0
+  wait "${pids[i]}" || status=$?
   [ "$status" -eq 0 ] || failed=1
   [ ! -s "$printed/$i" ] || { echo; cat "$printed/$i"; }
 done

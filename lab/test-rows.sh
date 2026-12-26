@@ -231,16 +231,26 @@ forget
 said "row2-break: no verdict was given"
 said "the stand-in cannot judge"
 
-# A signal that arrives while the runs are being started stops all of them. The copy sends it to
-# itself right before or right after it notes the number of the second run. A run that the signal does
-# not reach comes to its end, writes that down, and rows.sh waits for it.
-sed 's/^  pids+=(\$!)$/  [ "$i" != "${BEFORE:-}" ] || kill -TERM $$\
+# A signal that arrives while the runs are being started stops all of them, also a run that misses it,
+# as a shell that is just starting its next program can. The stand-in for run.sh acts on the third
+# SIGTERM only, so a signal that is not sent again is seen every time. The copy of rows.sh sends one to
+# itself right before or right after it notes the number of the second run, once both runs are ready to
+# miss it. A run that is never stopped writes that down, and rows.sh waits for it.
+sed 's/^  pids+=(\$!)$/  [ "$i" != "${BEFORE:-}" ] || { ready; kill -TERM $$; }\
 &\
-  echo "$i" >>launched; [ "$i" != "${AFTER:-}" ] || kill -TERM $$/' "$tree/lab/rows.sh" >"$tree/lab/signalled.sh"
+  echo "$i" >>launched; [ "$i" != "${AFTER:-}" ] || { ready; kill -TERM $$; }/
+/^set -euo pipefail$/a\
+ready() { until [ -e .lab/ready.rows-row1-clean-a ] \&\& [ -e .lab/ready.rows-row2-clean-a ]; do sleep 0.1; done; }
+' "$tree/lab/rows.sh" >"$tree/lab/signalled.sh"
 [ "$(grep -c 'kill -TERM \$\$' "$tree/lab/signalled.sh")" -eq 2 ] || fail "rows.sh no longer notes a run where this test looks"
+# Many short sleeps, not one long one: a pause of the machine then counts as one of them. They are
+# counted by the shell itself: a TERM during $(seq) would empty the list and end the loop at once.
 cat >"$tree/lab/run.sh" <<'EOT'
 #!/usr/bin/env bash
-sleep 10
+seen=0
+trap 'seen=$((seen + 1)); [ "$seen" -lt 3 ] || exit 143' TERM
+: >"$(dirname "$0")/../.lab/ready.$RUN_NAME"
+for ((n = 0; n < 600; n++)); do sleep 0.1; done
 echo "$RUN_NAME" >>"$(dirname "$0")/../went-on.txt"
 EOT
 chmod +x "$tree/lab/signalled.sh"
@@ -254,3 +264,21 @@ for when in BEFORE AFTER; do
   [ "$(cat "$tree/launched")" = "$(printf '0\n1')" ] ||
     fail "signal $when a run was noted: more runs were started after it: $(cat "$tree/launched")"
 done
+
+# A signal is sent again and again, so lab/run.sh must not let a later one cut its cleanup short. This
+# copy of the real one gets a second SIGTERM at the start of its cleanup.
+sed "s/^  trap '' HUP INT TERM\$/  kill -TERM \$\$\\
+&/" "$ROOT/lab/run.sh" >"$tree/lab/twice.sh"
+[ "$(grep -c '^  kill -TERM \$\$$' "$tree/lab/twice.sh")" -eq 1 ] || fail "run.sh no longer starts its cleanup where this test looks"
+cat >"$tree/minus" <<'EOT'
+#!/usr/bin/env bash
+trap 'exit 0' TERM
+echo "listening on 127.0.0.1:1"
+for ((n = 0; n < 600; n++)); do sleep 0.1; done
+EOT
+chmod +x "$tree/lab/twice.sh" "$tree/minus"
+forget
+status=0
+in_tree env PORT_BASE="$ports" RUN_NAME=twice MINUS_BIN="$tree/minus" lab/twice.sh etcd sh -c 'kill -TERM $PPID' || status=$?
+[ "$status" -eq 143 ] || { cat "$T/out" >&2; fail "a run that was stopped: exit $status, want 143"; }
+[ ! -e "$tree/.lab/twice.lock" ] || { cat "$T/out" >&2; fail "a second signal cut the cleanup of run.sh short"; }
