@@ -34,7 +34,28 @@ func TestTheCommandLine(t *testing.T) {
 	if err != nil || s.Schedule.Wait != time.Minute {
 		t.Errorf("-minutes 1: %v, %v", s.Schedule.Wait, err)
 	}
+	with := func(more ...string) []string { return append(slices.Clone(good), more...) }
+	s, err = parse(with("-row", "7", "-variant", "twin", "-etcd-command", "e"), io.Discard)
+	if err != nil || s.Row != 7 || s.Variant != "twin" || s.EtcdCommand != "e" {
+		t.Errorf("row 7: %+v, %v", s.Work, err)
+	}
+	for _, args := range [][]string{with("-row", "7", "-variant", "clean"), with("-row", "9", "-variant", "break")} {
+		if _, err := parse(args, io.Discard); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
 	bad := map[string][]string{
+		"go together":                 with("-row", "2"),
+		"-row and -variant":           with("-variant", "break"),
+		"the rows are 1 to 9":         with("-row", "0", "-variant", "break"),
+		"there is no row 10":          with("-row", "10", "-variant", "break"),
+		`variant "both"`:              with("-row", "2", "-variant", "both"),
+		"it is empty":                 with("-row", "2", "-variant", ""),
+		"needs the command":           with("-row", "7", "-variant", "break"),
+		"of row 7 needs the command":  with("-row", "7", "-variant", "twin"),
+		"row 3 does not stop etcd":    with("-row", "3", "-variant", "break", "-etcd-command", "e"),
+		"row 1 does not stop etcd":    with("-etcd-command", "e"),
+		"row 7 does not stop etcd":    with("-row", "7", "-variant", "clean", "-etcd-command", "e"),
 		"-server is missing":          good[2:],
 		"-pki is missing":             append(good[:2:2], good[4:]...),
 		"-out is missing":             append(good[:4:4], good[6:]...),
@@ -46,7 +67,8 @@ func TestTheCommandLine(t *testing.T) {
 	}
 	// The last of two values would win without a word.
 	for _, again := range [][]string{{"-server", "https://y:1"}, {"-pki", "q"}, {"-out", "q"}, {"-run", "r2"},
-		{"-restart-command", "d"}, {"-minutes", "20", "-minutes", "1"}} {
+		{"-restart-command", "d"}, {"-minutes", "20", "-minutes", "1"}, {"-row", "2", "-row", "3"},
+		{"-variant", "twin", "-variant", "break"}, {"-etcd-command", "d", "-etcd-command", "e"}} {
 		args := append(slices.Clone(good), again...)
 		if _, err := parse(args, io.Discard); err == nil || !strings.Contains(err.Error(), "given twice") {
 			t.Errorf("%q: error %v, want it refused", args, err)
