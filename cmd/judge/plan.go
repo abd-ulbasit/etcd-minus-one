@@ -21,7 +21,7 @@ type plan struct {
 }
 
 // plan reads the flags that say what is run. Two ways are kept apart: -expect alone is row 1 as
-// lab/baseline.sh and lab/row1.sh call it, and -row with -variant takes the name from internal/rows.
+// lab/baseline.sh and lab/rows.sh call it, and -row with -variant takes the name from internal/rows.
 func (o options) plan() (plan, error) {
 	if o.row == "" {
 		return o.planWithoutRow()

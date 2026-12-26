@@ -4,7 +4,7 @@ Kubernetes keeps what it knows in etcd and relies on a set of promises etcd make
 what happens to a cluster when exactly one of those promises is broken? What do people see, does it heal,
 and who notices? [The plan](docs/PRD.md) has the details.
 
-**Status: being built.** One promise of nine can be broken from end to end today: *no change is skipped*.
+**Status: being built.** All nine promises can be broken from end to end. Results are published for one: *no change is skipped*.
 
 ## Row 1: a change that never arrives
 
@@ -38,8 +38,8 @@ You need Go 1.26.2 or newer, make, git, curl and openssl, on an Apple silicon Ma
 compiler, for the race detector.
 
 ```bash
-make row1-quick # row 1 in about 5 minutes: break and twin, 2 minutes before the restart. Too short to count.
-make row1       # row 1 in about 25 minutes: break, twin and clean, 20 minutes before the restart
+make rows-quick ROWS=1 # row 1 in about 5 minutes: break and twin, 2 minutes before the restart. Too short to count.
+make rows ROWS=1       # row 1 in about 25 minutes: break, twin and clean, 20 minutes before the restart
 make check      # formatting, vet, tests, shellcheck, text rules, and the committed runs judged again. No cluster.
 make baseline   # real kube-apiserver and etcd on localhost, through a proxy that changes nothing
 make specs      # check the model. Also needs Java 21 and Node 22, or newer.
@@ -47,19 +47,21 @@ make mutants    # change the judge one line at a time: a test must notice. Takes
 make help       # every target
 ```
 
-`make row1` makes its three runs side by side. For each it prints what etcd's checker says (run A), the answers to the three questions in
+`make rows ROWS=1` makes its three runs side by side. For each it prints what etcd's checker says (run A), the answers to the three questions in
 the order of the table (run B), when it healed, and a timeline that counts from the delete. `accepted` in the last lines means that the run
-was what it should be, not that Kubernetes did well. If a run is refused, the command fails. The files of each run are in `.lab/row1/`,
-and `.lab/` takes about 0.8 GB. In a break of 20 minutes, this shows when the API server's self-check failed (the times are UTC):
+was what it should be, not that Kubernetes did well. If a run is refused, the command fails. The files of each run are in
+`.lab/rows/rowROW-VARIANT-ID/`, and `.lab/` takes about 0.8 GB. `ROWS` takes any rows, as in `ROWS="2 5"`. For rows 2 to 9 the command prints
+only accepted or refused, so that you can guess the answers first: the verdicts are in `.lab/rows-verdicts/`. In a break of 20 minutes of row 1,
+this shows when the API server's self-check failed (the times are UTC):
 
 ```bash
-gzip -dc .lab/row1/break-*/b/apiserver-1.log.gz | grep 'consistency check failed'
+gzip -dc .lab/rows/row1-break-*/b/apiserver-1.log.gz | grep 'consistency check failed'
 ```
 
 Everything runs on localhost. The tools downloaded into `.lab/` are pinned and checked by sha256. `make clean` removes them, and your runs too.
 `make specs` also installs npm packages into `specs/node_modules`, pinned by the lock file, and downloads the model checker into
-`~/.quint`, checked by sha256. `make clean` removes neither. Ports can be changed: see [lab/env.sh](lab/env.sh) and, for row 1,
-the top of [lab/row1.sh](lab/row1.sh). On a Mac with Java from Homebrew, first run
+`~/.quint`, checked by sha256. `make clean` removes neither. Ports can be changed: see [lab/env.sh](lab/env.sh) and, for the rows,
+the top of [lab/rows.sh](lab/rows.sh). On a Mac with Java from Homebrew, first run
 `export PATH=/opt/homebrew/opt/openjdk/bin:$PATH`.
 
 `make baseline` compares the kinds of requests Kubernetes made with [contract/requests.txt](contract/requests.txt), then runs etcd's own

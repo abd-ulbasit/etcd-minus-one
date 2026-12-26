@@ -5,7 +5,7 @@ SHELL := /usr/bin/env bash
 help: ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-check: fmt vet test coverage-test affected-test short-runs-test scrub-test evidence evidence-test shellcheck check-text ## all the cheap checks, no cluster needed
+check: fmt vet test coverage-test affected-test short-runs-test held-test scrub-test evidence evidence-test shellcheck check-text ## all the cheap checks, no cluster needed
 
 fmt: ## fail if gofmt would change a Go file
 	@out=$$(gofmt -l .) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
@@ -22,8 +22,11 @@ coverage-test: ## check that the coverage floor fails when it must
 affected-test: ## check which CI jobs a draft pull request runs for which files
 	scripts/affected-test.sh
 
-short-runs-test: ## check the script that judges the short runs of row1.yml
+short-runs-test: ## check rows.yml and the scripts that judge its runs
 	scripts/short-runs-test.sh
+
+held-test: ## check the script that says how long the twins were held
+	scripts/held-test.sh
 
 scrub-test: ## check what is taken out of the files of a failed run before the upload
 	scripts/scrub-test.sh
@@ -49,17 +52,11 @@ baseline: ## real API server and etcd: compare the request list, run etcd's chec
 	lab/baseline.sh
 	lab/test.sh
 
-row1-quick: ## row 1 in about 5 minutes: break and twin side by side. Too short to count
-	@ROW1_MINUTES=2 lab/row1.sh break twin
-
-row1: ## row 1 with 20 minutes before the restart: break, twin and clean side by side
-	@ROW1_MINUTES=20 lab/row1.sh break twin clean
-
 rows: ## any rows, 20 minutes: make rows ROWS="2 5". Break, twin and clean: 3 API servers a row
-	@ROWS_ROW1= ROWS_QUICK= ROWS_MINUTES=20 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin $(r):clean)
+	@ROWS_QUICK= ROWS_MINUTES=20 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin $(r):clean)
 
 rows-quick: ## any rows, 2 minutes: make rows-quick ROWS="2 5". Break and twin: 2 API servers a row
-	@ROWS_ROW1= ROWS_QUICK=1 ROWS_MINUTES=2 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin)
+	@ROWS_QUICK=1 ROWS_MINUTES=2 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin)
 
 contract: ## rewrite contract/requests.txt on purpose
 	lab/baseline.sh write
@@ -70,4 +67,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help rows rows-quick row1-quick row1 evidence evidence-test check fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help rows rows-quick evidence evidence-test check fmt vet test coverage-test affected-test short-runs-test held-test scrub-test shellcheck check-text mutants baseline contract specs clean

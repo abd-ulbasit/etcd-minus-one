@@ -30,7 +30,7 @@ func TestPlanSaysWhichRowAndName(t *testing.T) {
 		expect  string
 		outages []string
 	}{
-		// As lab/baseline.sh and lab/row1.sh call it: row 1, and -expect says the name.
+		// As lab/baseline.sh and lab/rows.sh call it: row 1, and -expect says the name.
 		{"", 1, "pass", nil},
 		{"-endpoint x -data-dir d", 1, "pass", nil},
 		{"-save s -run r -expect Reliable", 1, "Reliable", nil},

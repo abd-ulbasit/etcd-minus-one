@@ -1,18 +1,9 @@
-name: row1
+name: rows
 on:
   workflow_dispatch:
   pull_request:
     paths:
-      - .github/workflows/row1.yml
-      - lab/apiserver.sh
-      - lab/certs.sh
-      - lab/collect.sh
-      - lab/env.sh
-      - lab/etcd.sh
-      - lab/fetch.sh
-      - lab/row1.sh
-      - lab/run.sh
-      - scripts/short-runs.sh
+      - .github/workflows/rows.yml
 permissions:
   contents: read
 concurrency:
@@ -30,13 +21,12 @@ jobs:
   run:
     needs: ref
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 5 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 3 }}
       matrix:
-        variant: [break, twin, clean]
-        n: [1, 2, 3]
+        repeat: [1, 2, 3]
     steps:
       - uses: actions/checkout@PINNED
         with:
@@ -44,41 +34,40 @@ jobs:
       - uses: actions/setup-go@PINNED
         with:
           go-version-file: go.mod
-      - id: row1
-        timeout-minutes: 35
+      - timeout-minutes: 40
         env:
-          VARIANT: ${{ matrix.variant }}
-          ROW1_MINUTES: ${{ github.event_name == 'pull_request' && '2' || '20' }}
-        run: lab/row1.sh "$VARIANT"
+          ROWS_MINUTES: ${{ github.event_name == 'pull_request' && '2' || '20' }}
+          ROWS_QUICK: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: lab/rows.sh {1..9}:{break,twin,clean}
       - uses: actions/upload-artifact@PINNED
-        if: success()
+        if: ${{ !cancelled() }}
         with:
-          name: row1-run-${{ matrix.variant }}-${{ matrix.n }}
-          path: .lab/row1/
+          name: rows-runs-${{ matrix.repeat }}
+          path: .lab/rows/
           include-hidden-files: true # .lab starts with a dot
           if-no-files-found: error
-      - uses: actions/upload-artifact@PINNED
-        if: failure()
-        with:
-          name: row1-refused-${{ matrix.variant }}-${{ matrix.n }}
-          path: .lab/row1/
-          include-hidden-files: true
+      - if: ${{ !cancelled() }}
+        run: |
+          scripts/held.sh .lab/rows/*
+          free -m
+          df -h .
       - id: scrub
         if: failure()
-        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+        run: scripts/scrub.sh .lab/rows-raw .lab/rows-verdicts .lab/rows-*/*.log
       - uses: actions/upload-artifact@PINNED
         if: failure() && steps.scrub.outcome == 'success'
         with:
-          name: row1-raw-${{ matrix.variant }}-${{ matrix.n }}
+          name: rows-raw-${{ matrix.repeat }}
           path: |
-            .lab/row1-raw/
-            .lab/row1-*/*.log
+            .lab/rows-verdicts/
+            .lab/rows-raw/
+            .lab/rows-*/*.log
           include-hidden-files: true
   agree:
     needs: run
     if: ${{ !cancelled() && needs.run.result != 'skipped' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - env:
           EVENT: ${{ github.event_name }}
@@ -92,25 +81,20 @@ jobs:
           go-version-file: go.mod
       - uses: actions/download-artifact@PINNED
         with:
-          pattern: row1-{run,refused}-*
-          path: .lab/nine/runs
+          pattern: rows-runs-*
+          path: .lab/all/runs
           merge-multiple: true
       - env:
           EVENT: ${{ github.event_name }}
         run: |
           lab/fetch.sh rules
-          mkdir -p .lab/nine # there is nothing in it when no run left a folder
+          mkdir -p .lab/all # there is nothing in it when no run left a folder
           go build -o .lab/bin/ ./cmd/verdict
-          status=0
-          .lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* .lab/nine/runs/* >.lab/nine/table.txt 2>.lab/nine/stderr.log || status=$?
-          cat .lab/nine/table.txt
-          if [ "$EVENT" != pull_request ]; then exit "$status"; fi
-          [ "$status" -eq 1 ] || { echo "verdict agree ended with $status, not with a refusal" >&2; exit 1; }
-          scripts/short-runs.sh .lab/nine/runs/* <.lab/nine/table.txt
+          scripts/agree-rows.sh "$EVENT" .lab/all
       - uses: actions/upload-artifact@PINNED
         if: ${{ !cancelled() }}
         with:
-          name: ${{ github.event_name == 'pull_request' && 'row1-short-not-evidence' || 'row1-nine-runs' }}
-          path: .lab/nine/
+          name: ${{ github.event_name == 'pull_request' && 'rows-short-not-evidence' || 'rows-81-runs' }}
+          path: .lab/all/
           include-hidden-files: true
           retention-days: 90
