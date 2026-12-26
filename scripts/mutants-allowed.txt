@@ -13,3 +13,5 @@ internal/record/strict.go	INCREMENT_DECREMENT	timed out	5	i++ // another escape:
 internal/record/strict.go	INVERT_ASSIGNMENTS	timed out	5	i += 6	after a good pair i goes 6 back instead of over its second half, and the search meets the same pair again for ever
 internal/record/strict.go	REMOVE_SELF_ASSIGNMENTS	timed out	5	i += 6	i = 6 jumps back to byte 6 after any pair that starts behind it, and the search meets the same pair again for ever
 internal/questions/steps.go	CONDITIONALS_BOUNDARY	lived	7	if i < 0 {	in findSteps, for the next update of keep: checkWrites wants a create first for keep and for ghost, so the first write is never that update and i is never 0
+internal/runshape/hard.go	CONDITIONALS_BOUNDARY	lived	11	if other < 0 {	other is the index of a write whose client differs from that of writes[0], so it is never 0
+internal/runshape/hard.go	CONDITIONALS_BOUNDARY	lived	21	if old == 0 || two < 0 {	two is 0 only if the first list, asked at revision 0, is also the list at revision old, and then old is 0, which the first half of the line refuses

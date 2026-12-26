@@ -12,7 +12,7 @@ parts=(
   "agree:swaps"
   "agree:negation"
   "questions:rest noticed"
-  "record storejudge runfolder follow rows"
+  "record storejudge runfolder follow rows runshape"
   "fired:rest"
   "fired:negation"
   "questions:negation breaks"

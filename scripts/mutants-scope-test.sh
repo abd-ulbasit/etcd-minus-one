@@ -9,7 +9,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutants-scope-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export GOTOOLCHAIN=local GOWORK=off MUTANTS_GOCACHE=${MUTANTS_GOCACHE:-$tmp/cache} MUTANTS_COEFFICIENT=200
 
-judge=(agree breaks fired follow noticed questions record rows runfolder storejudge)
+judge=(agree breaks fired follow noticed questions record rows runfolder runshape storejudge)
 others=(fakeetcd minus observe replay shape)
 failed=0
 fail() { echo "mutants-scope-test.sh: $*" >&2 && failed=1; }
@@ -148,7 +148,7 @@ reaches() {
   change "$@"
   tried "$want" "$*"
 }
-all='agree:negation agree:others agree:swaps breaks fired:negation fired:rest follow noticed questions:negation questions:rest record rows runfolder storejudge'
+all='agree:negation agree:others agree:swaps breaks fired:negation fired:rest follow noticed questions:negation questions:rest record rows runfolder runshape storejudge'
 reaches 'agree:negation agree:others agree:swaps fired:negation fired:rest follow noticed questions:negation questions:rest record' internal/record/p.go
 reaches 'breaks' internal/breaks/p_test.go
 reaches 'questions:negation questions:rest' internal/questions/testdata/a.json
