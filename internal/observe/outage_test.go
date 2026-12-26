@@ -109,13 +109,11 @@ func TestWhatStopsRowSeven(t *testing.T) {
 	dropAt := func(stop int) func(*cluster) {
 		return func(c *cluster) { c.dropAt, c.plays.Wait, c.plays.Dense = stop, time.Hour, time.Hour }
 	}
-	dead := func(c *cluster) { c.dead, c.plays.OutageLimit = true, impatience }
 	untold := func(c *cluster) { c.tells, c.plays.ToldLimit = false, impatience }
 	cases := map[string]struct {
 		spoil func(*cluster)
 		says  string
 	}{
-		"the server never comes back":  {dead, "no get and list succeeded"},
 		"watch 1 ends at the copy":     {dropAt(1), "watch 1 ended"},
 		"watch 1 ends at the put back": {dropAt(2), "watch 1 ended"},
 		"watch 1 is never told":        {untold, "was not told"},
@@ -128,6 +126,55 @@ func TestWhatStopsRowSeven(t *testing.T) {
 				t.Errorf("error %v, want %q in it", err, cs.says)
 			}
 		})
+	}
+}
+
+// The limit holds for the tries too. The script takes part of it, and how much is the machine's to
+// say, so the limit is doubled until the script has ended inside it and the tries were reached.
+func TestTheServerNeverComesBack(t *testing.T) {
+	for limit := impatience; limit <= 32*impatience; limit *= 2 {
+		c := newCluster(t)
+		c.tells, c.dead = true, true
+		s := c.plays
+		s.OutageLimit = limit
+		work := Work{Row: 7, Variant: "break", RestartCommand: c.restartCommand(), EtcdCommand: c.etcdCommand(t)}
+		done := make(chan error, 1)
+		go func() { done <- c.Run(context.Background(), s, work) }()
+		err := wait(t, done)
+		if err != nil && strings.Contains(err.Error(), `etcd command "copy"`) {
+			continue // the limit ended the script itself
+		}
+		for _, says := range []string{"no get and list succeeded", "asking after the copy"} {
+			if err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("error %v, want %q in it", err, says)
+			}
+		}
+		return
+	}
+	t.Error("the script never ended inside the limit, so nothing was tried")
+}
+
+// Failed requests are asked again only as long as the context lasts. No clock: the server ends the
+// context at the second failed request.
+func TestTheTriesEndWithTheirContext(t *testing.T) {
+	c := newCluster(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.fault = func(_ string, before int, w http.ResponseWriter, _ *http.Request) bool {
+		if before == 1 {
+			cancel()
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	}
+	r := &run{client: c.Client, schedule: short}
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := r.tryUntilBoth(ctx)
+		done <- err
+	}()
+	if err := wait(t, done); err == nil || len(c.seen()) < 2 {
+		t.Errorf("error %v after %q, want an error after the second request", err, c.seen())
 	}
 }
 
