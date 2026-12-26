@@ -134,6 +134,16 @@ func TestRunsThatDisagreeAreSaidAndShown(t *testing.T) {
 	}
 }
 
+// One twin that differs from the other two marks its row as one break would.
+func TestTwinsThatDisagreeAreSaid(t *testing.T) {
+	t.Parallel()
+	sets := nineRows()
+	answer(sets, 2, 4, 1, no)
+	text := table(t, sets, map[int]string{2: "why"})
+	want(t, summary(t, text, 2), "| 2 (runs disagree, slowness) |")
+	want(t, section(t, text, 2), "The runs of this row disagree.")
+}
+
 // Every cell of a break: the checker's name, each answer and the healing.
 func TestNoCellMergesRunsThatDiffer(t *testing.T) {
 	t.Parallel()
@@ -215,7 +225,9 @@ func TestWhoNoticed(t *testing.T) {
 	sets[4].Signals, sets[4].Alerts = two, map[string][]string{"a_total": {"Z", "A"}, "b_total": {"B", "A"}}
 	// Alerts that were not looked up are not "none".
 	sets[5].Signals, sets[5].Alerts = two, map[string][]string{"a_total": {"A"}}
+	sets[6].Signals, sets[6].Alerts = two, map[string][]string{"b_total": {"B"}}
 	text := table(t, sets, nil)
+	want(t, summary(t, text, 7), "| metrics: a_total, b_total; alerts: not looked up |")
 	want(t, summary(t, text, 4), "| metrics: a_total, b_total; alerts: A |")
 	want(t, summary(t, text, 5), "| metrics: a_total, b_total; alerts: A, B, Z |")
 	want(t, summary(t, text, 6), "| metrics: a_total, b_total; alerts: not looked up |")

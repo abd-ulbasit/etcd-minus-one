@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
@@ -102,6 +103,10 @@ func TestReadingRefuses(t *testing.T) {
 			s[2].Blocking = []string{"x: question 1 is no", "y"}
 			return d
 		}, "row 3: verdict agree refuses these runs, 2 reasons"},
+		"a set refused for one reason": {func(s []Set, d []string) []string {
+			s[6].Blocking = []string{"x: question 1 is no"}
+			return d
+		}, "row 7: verdict agree refuses these runs, 1 reasons"},
 		"another commit": {func(s []Set, d []string) []string {
 			s[8].Runs[4].Commit = "beef"
 			return d
@@ -125,6 +130,19 @@ func TestReadingRefuses(t *testing.T) {
 		} else if strings.Contains(err.Error(), "question 1") {
 			t.Errorf("%s: the error tells an answer: %v", name, err)
 		}
+	}
+}
+
+// An entry says that the alerts of a metric were looked up, and the table then says "none".
+func TestAlertsAreLookedUpOnlyInARulesFolder(t *testing.T) {
+	t.Parallel()
+	found := []noticed.Row{signal(noticed.Metric, "a_total", 3, 0, 0), signal(noticed.LogLine, "E a", 3, 0, 0)}
+	if got := alertsOf(found, "", noticed.Rules{}); len(got) != 0 {
+		t.Errorf("no folder: %v", got)
+	}
+	got := alertsOf(found, "rules", noticed.Rules{})
+	if names, ok := got["a_total"]; !ok || len(names) != 0 || len(got) != 1 {
+		t.Errorf("a folder: %v", got)
 	}
 }
 

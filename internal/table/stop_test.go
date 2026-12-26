@@ -8,6 +8,7 @@ import (
 const (
 	atLeast = "at least 4 rows can count"
 	fewer   = "fewer than 4 rows can count"
+	open    = "no answer"
 )
 
 // threeRows is nine rows of which three can count, one for each question that counts.
@@ -37,11 +38,20 @@ func TestTheStopRule(t *testing.T) {
 				answer(s, 9, run, 1, no)
 			}
 		}, fewer},
-		"a slow twin beside a no": {func(s []Set) { breaksSay(s, 9, 1, no); answer(s, 9, 4, 2, no) }, fewer},
-		"a slow twin takes a row away": {func(s []Set) {
+		// docs/PRD.md does not say whether every no of a twin takes its row out. Where the answer turns on
+		// that, there is none.
+		"a slow twin beside a no": {func(s []Set) { breaksSay(s, 9, 1, no); answer(s, 9, 4, 2, no) }, open},
+		"a slow twin of a row that counted": {func(s []Set) {
 			breaksSay(s, 9, 1, no)
-			answer(s, 8, 3, 1, no)
-		}, fewer},
+			answer(s, 8, 3, 3, no)
+		}, open},
+		"four rows without the slow one": {func(s []Set) {
+			breaksSay(s, 9, 1, no)
+			breaksSay(s, 7, 2, no)
+			answer(s, 7, 4, 2, no)
+		}, atLeast},
+		"fewer than four with the slow one": {func(s []Set) { answer(s, 8, 3, 1, no) }, fewer},
+		"a slow row without a no":           {func(s []Set) { breaksSay(s, 9, 1, no); answer(s, 7, 3, 1, no) }, atLeast},
 	} {
 		sets := threeRows()
 		c.more(sets)
@@ -52,7 +62,11 @@ func TestTheStopRule(t *testing.T) {
 				why[set.Row.Number] = "why"
 			}
 		}
-		if got, err := stopRule(sets, why); err != nil || got != c.want {
+		got, err := stopRule(sets, why)
+		if err != nil && strings.Contains(err.Error(), "docs/PRD.md does not say") {
+			got += open
+		}
+		if (err != nil) != (c.want == open) || got != c.want {
 			t.Errorf("%s: %q %v", name, got, err)
 		}
 	}

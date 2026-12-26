@@ -41,7 +41,7 @@ type judge func(rows.Row, []string) Set
 func judged(rulesDir string) judge {
 	return func(row rows.Row, dirs []string) Set {
 		a := agree.AgreeRow(row, dirs, rulesDir)
-		set := Set{Row: row, Blocking: a.Blocking(), Alerts: map[string][]string{}}
+		set := Set{Row: row, Blocking: a.Blocking()}
 		for _, run := range a.Runs {
 			set.Runs = append(set.Runs, run.Facts())
 		}
@@ -53,14 +53,21 @@ func judged(rulesDir string) judge {
 			set.Blocking = []string{err.Error()}
 			return set
 		}
-		set.Signals = found
-		for _, s := range found {
-			if s.Kind == noticed.Metric && rulesDir != "" {
-				set.Alerts[s.Name] = rules.Naming(s.Name)
-			}
-		}
+		set.Signals, set.Alerts = found, alertsOf(found, rulesDir, rules)
 		return set
 	}
+}
+
+// alertsOf gives the alerts that name each metric of found. Without a rules folder no metric gets an
+// entry: an entry means "looked up", and the table says "none" for an empty one.
+func alertsOf(found []noticed.Row, rulesDir string, rules noticed.Rules) map[string][]string {
+	alerts := map[string][]string{}
+	for _, s := range found {
+		if s.Kind == noticed.Metric && rulesDir != "" {
+			alerts[s.Name] = rules.Naming(s.Name)
+		}
+	}
+	return alerts
 }
 
 // Read judges the run folders and gives the nine rows, or every reason why there is no table. The

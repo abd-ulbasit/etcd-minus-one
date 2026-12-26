@@ -116,6 +116,37 @@ func TestStopRuleAnswersOnStandardOutput(t *testing.T) {
 	}
 }
 
+// A refusal of the judge is passed on by both commands: nothing is printed, and the old table stays.
+func TestBothCommandsPassOnARefusal(t *testing.T) {
+	// A slow twin of row 4, for which no reason is written.
+	slow := func(dirs []string, rulesDir string) ([]table.Set, error) {
+		sets, err := madeRuns(0)(dirs, rulesDir)
+		if err == nil {
+			sets[3].Runs[3].Answers = []questions.Result{{Verdict: questions.No}}
+		}
+		return sets, err
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("- alert: A\n  expr: up\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "TABLE.md")
+	if err := os.WriteFile(file, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	code := writeTable(slow, []string{"-rules", dir, "-o", file, "a"}, &said)
+	if text, err := os.ReadFile(file); code != agree.ExitRefused || err != nil || string(text) != "old" ||
+		!strings.Contains(said.String(), "no table was written") {
+		t.Errorf("table: exit %d, %q %v: %s", code, text, err, said.String())
+	}
+	var out, errors strings.Builder
+	code = stopRule(slow, []string{"a"}, &out, &errors)
+	if code != agree.ExitRefused || out.Len() > 0 || !strings.Contains(errors.String(), "cannot tell") {
+		t.Errorf("stop-rule: exit %d, %q, %q", code, out.String(), errors.String())
+	}
+}
+
 // The stop rule prints one line, and it names no row and gives no number.
 func TestStopRuleWithoutAllRunsSaysOneLine(t *testing.T) {
 	var out, errors strings.Builder

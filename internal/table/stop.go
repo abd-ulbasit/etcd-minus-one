@@ -4,6 +4,7 @@ package table
 // stops after milestone 2.
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/agree"
@@ -17,37 +18,39 @@ const enough = 4
 // StopRule is one line without a row or a count, because it is asked before the table is read. It gives
 // no answer where there is no table: a slow twin without its written reason would else take its row out
 // of the count without a word.
+//
+// A row whose twin looks bad may show slowness only, and docs/PRD.md does not say whether every no of a
+// twin makes it so. So there is an answer only where it is the same with all those rows and without
+// them. Elsewhere the PRD has to say first.
 func StopRule(sets []Set) (string, error) { return stopRule(sets, reasons) }
 
 func stopRule(sets []Set, reasons map[int]string) (string, error) {
 	if err := checkReasons(sets, reasons); err != nil {
 		return "", err
 	}
-	counting := 0
+	without, with := 0, 0
 	for _, set := range sets {
-		if set.counts() {
-			counting++
+		if !set.noWhereItCounts() {
+			continue
+		}
+		with++
+		if !set.slow() {
+			without++
 		}
 	}
-	if counting >= enough {
+	switch {
+	case without >= enough:
 		return "at least 4 rows can count", nil
+	case with < enough:
+		return "fewer than 4 rows can count", nil
 	}
-	return "fewer than 4 rows can count", nil
+	return "", errors.New("docs/PRD.md does not say whether a row with a slow twin can count, " +
+		"and the answer turns on it")
 }
 
-// counts says that question 1, 2 or 4 is no in all three breaks. A row whose twin looks bad too does
-// not count, with a written reason or without: "If the twin looks as bad as the break, the row shows
-// slowness, not a broken promise" (docs/PRD.md), and the rows that count show a broken one.
-func (s Set) counts() bool {
-	if s.slow() {
-		return false
-	}
-	for _, number := range []int{1, 2, 4} {
-		if s.noInAllBreaks(number) {
-			return true
-		}
-	}
-	return false
+// noWhereItCounts says that question 1, 2 or 4 is no in all three breaks.
+func (s Set) noWhereItCounts() bool {
+	return slices.ContainsFunc([]int{1, 2, 4}, s.noInAllBreaks)
 }
 
 func (s Set) noInAllBreaks(number int) bool {
