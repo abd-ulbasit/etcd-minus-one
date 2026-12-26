@@ -41,8 +41,8 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      # By hand five at once. On a pull request one at a time: check.yml runs beside this with four,
-      # and five is the most (issue 25).
+      # By hand five at once. On a pull request one at a time: check.yml runs beside this with seven,
+      # and eight is the most.
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || 5 }}
       matrix:
         variant: [break, twin, clean]
