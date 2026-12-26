@@ -75,7 +75,7 @@ func TestShapeRefusesEachMistake(t *testing.T) {
 		mistake  string
 		want     string
 	}{
-		{1, all, "", ""},
+		{1, all, "another key deleted", "deleted 0 times"},
 		{2, all, "no update", `are ["create" "delete"]`},
 		{2, all, "no delete", `are ["create" "update"]`},
 		{2, all, "a change in between", "between the update"},
@@ -90,16 +90,26 @@ func TestShapeRefusesEachMistake(t *testing.T) {
 		{6, all, "no create", `the changes of`},
 		{6, all, "no read", "no read of " + Ghost + " after its create"},
 		{6, only, "not deleted", `want ["create" "delete"]`},
+		{6, all, "read at an old revision", "no read of " + Ghost + " after its create"},
+		{6, all, "read is a list", "no read of " + Ghost + " after its create"},
+		{6, all, "read of another key", "no read of " + Ghost + " after its create"},
+		{6, all, "read failed", "no read of " + Ghost + " after its create"},
 		{7, all, "no write after the put-back", "0 writes of " + Keep + " after the put-back"},
 		{7, only, "copy after the create", "did not keep"},
+		{7, only, "other writes lost", "did not keep"},
+		{7, unheld, "lost in a twin", "did not keep"},
 		{7, all, "create before the updates", "0 of the 5 updates"},
 		{7, all, "four updates", "4 of the 5 updates"},
+		{7, all, "update before the create refused", "4 of the 5 updates"},
+		{7, all, "update after the put-back refused", "19 writes of " + Keep},
 		{7, all, "no read", "no read of " + Ghost},
 		{7, all, "read before the create only", "no read of " + Ghost},
 		{8, all, "no first list", "no list of"},
 		{8, all, "no second list", "no second list"},
 		{8, all, "nothing written", "was written after the list"},
 		{8, all, "only a refused write", "was written after the list"},
+		{8, all, "compaction not answered", "the old list is still there"},
+		{8, all, "second list from another start", "no second list"},
 		{8, all, "no compaction", "the old list is still there"},
 		{8, all, "still there", "the old list is still there"},
 		{8, unheld, "answered", "want the old list refused"},
@@ -109,19 +119,32 @@ func TestShapeRefusesEachMistake(t *testing.T) {
 		{8, all, "compaction before the first list", "the old list is still there"},
 		{8, all, "compaction refused", "the old list is still there"},
 		{8, all, "compaction not stored", "the old list is still there"},
+		{8, all, "second list to another end", "no second list"},
+		{8, unheld, "refused with another error", "want the old list refused"},
 		{9, all, "no update", "was updated"},
 		{9, all, "no read", "not two reads"},
 		{9, all, "one read", "not two reads"},
+		{9, all, "read at an old revision", "not two reads"},
+		{9, all, "read is a list", "not two reads"},
+		{9, all, "read of another key", "not two reads"},
+		{9, all, "read failed", "not two reads"},
 		{9, all, "a write before the reads", "not two reads"},
 		{9, all, "update not stored", `are ["create"], want ["create" "update"]`},
 		{9, all, "deleted after the reads", `are ["create" "update" "delete"], want ["create" "update"]`},
 	} {
-		if c.mistake == "" {
-			continue
-		}
 		for _, variant := range c.variants {
 			reports, stored := tell(c.row, variant, c.mistake)
 			refused(t, c.row, variant, reports, stored, c.want)
+		}
+	}
+}
+
+// Row 8 wants a write under its list, of either key.
+func TestOneWriteUnderTheListIsEnough(t *testing.T) {
+	for _, mistake := range []string{"only ghost written", "only keep written"} {
+		reports, stored := tell(8, fired.Twin, mistake)
+		if err := Check(8, fired.Twin, reports, stored); err != nil {
+			t.Errorf("%s: %v", mistake, err)
 		}
 	}
 }

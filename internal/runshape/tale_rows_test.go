@@ -1,6 +1,7 @@
 package runshape
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -86,7 +87,7 @@ func (t *tale) createThenRead() {
 			OperationsOnSuccess: []model.EtcdOperation{{Type: model.DeleteOperation,
 				Delete: model.DeleteOptions{Key: Ghost}}}}})
 	}
-	t.unless("no read", func() { t.get(Ghost) })
+	t.unless("no read", t.read)
 }
 
 // restore is row 7. kept is how much etcd had stored when the copy was made.
@@ -96,8 +97,13 @@ func (t *tale) restore() {
 	}
 	kept, revision, mod := len(t.stored), t.revision, t.mod[Keep]
 	for i := range 5 {
-		if i < 4 || !t.is("four updates") {
-			t.put(Keep, "before-"+string(rune('0'+i)))
+		value := "before-" + string(rune('0'+i))
+		switch {
+		case i == 4 && t.is("four updates"):
+		case i == 4 && t.is("update before the create refused"):
+			t.refused(Keep, value)
+		default:
+			t.put(Keep, value)
 		}
 	}
 	if t.is("read before the create only") {
@@ -109,20 +115,49 @@ func (t *tale) restore() {
 	if t.is("copy after the create") {
 		kept, revision, mod = len(t.stored), t.revision, t.mod[Keep]
 	}
-	if t.variant == fired.Break {
+	switch {
+	case t.is("other writes lost"):
+		// As many as in the break: the create of ghost is kept, and a later write is lost instead.
+		created := t.stored[len(t.stored)-1]
+		t.stored, t.revision, t.mod[Keep] = append(t.stored[:kept], created), revision+1, mod
+		defer t.alterLastPut()
+	case t.variant == fired.Break || t.is("lost in a twin"):
 		t.stored, t.revision, t.mod[Keep] = t.stored[:kept], revision, mod
 	}
 	t.unless("no read", func() { t.unless("read before the create only", func() { t.get(Ghost) }) })
 	for i := range 20 {
-		if !t.is("no write after the put-back") {
-			t.put(Keep, "after-"+strings.Repeat("x", i+1))
+		value := "after-" + strings.Repeat("x", i+1)
+		switch {
+		case t.is("no write after the put-back"):
+		case i == 19 && t.is("update after the put-back refused"):
+			t.refused(Keep, value)
+		default:
+			t.put(Keep, value)
 		}
 	}
 }
 
+// refused is a put that etcd refuses: it names a revision at which the key was never written.
+func (t *tale) refused(key, value string) {
+	call, ret := t.next()
+	t.txn(t.writer, key, 1, clientv3.OpPut(key, value), false, call, ret)
+}
+
+// alterLastPut makes etcd store another value than the client of the last write was told.
+func (t *tale) alterLastPut() {
+	last := len(t.stored) - 1
+	altered := *t.stored[last].Txn
+	altered.OperationsOnSuccess = slices.Clone(altered.OperationsOnSuccess)
+	altered.OperationsOnSuccess[0].Put.Value = model.ToValueOrHash("other")
+	t.stored[last].Txn = &altered
+}
+
 func (t *tale) compacted() {
 	prefix, end := "/registry/configmaps/", "/registry/configmaps0"
-	write := func() { t.put(Ghost, "v2"); t.put(Keep, "page two") }
+	write := func() {
+		t.unless("only keep written", func() { t.put(Ghost, "v2") })
+		t.unless("only ghost written", func() { t.put(Keep, "page two") })
+	}
 	if t.is("written before the first list") {
 		write()
 	}
@@ -157,6 +192,15 @@ func (t *tale) compacted() {
 	}
 	if answered {
 		refused = nil
+	}
+	if t.is("refused with another error") {
+		refused = rpctypes.ErrTimeout
+	}
+	if t.is("second list to another end") {
+		end = "/registry0"
+	}
+	if t.is("second list from another start") {
+		prefix += "default/"
 	}
 	t.unless("no second list", func() { t.list(prefix, end, old, refused) })
 	if t.is("compaction after the second list") {

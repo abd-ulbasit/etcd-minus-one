@@ -63,7 +63,7 @@ expect fail 'record: in no part' check
 # The shares of a package have to make a whole: negation and rest, or negation, swaps and others.
 scope 's/"fired:rest"/"runfolder"/'
 expect fail 'fired: its shares do not make a whole: negation$' check
-scope 's/"agree:others"/"runfolder"/'
+scope 's/"agree:others /"runfolder /'
 expect fail 'agree: its shares do not make a whole: negation swaps$' check
 scope 's/"agree:swaps"/"agree:rest"/'
 expect fail 'agree: its shares do not make a whole: negation others rest$' check

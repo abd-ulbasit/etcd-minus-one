@@ -45,6 +45,23 @@ func (t *tale) get(key string) {
 	t.writer.AppendRange(key, "", 0, 0, false, call, ret, &clientv3.GetResponse{Header: t.header()}, nil)
 }
 
+// read is the get of ghost that a rule of a row looks for.
+func (t *tale) read() {
+	call, ret := t.next()
+	key, end, revision, err := Ghost, "", int64(0), error(nil)
+	switch {
+	case t.is("read of another key"):
+		key = Keep
+	case t.is("read at an old revision"):
+		revision = t.revision - 1
+	case t.is("read is a list"):
+		end = Ghost + "0"
+	case t.is("read failed"):
+		err = rpctypes.ErrTimeout
+	}
+	t.writer.AppendRange(key, end, revision, 0, false, call, ret, &clientv3.GetResponse{Header: t.header()}, err)
+}
+
 func (t *tale) list(start, end string, revision int64, err error) {
 	call, ret := t.next()
 	t.writer.AppendRange(start, end, revision, 0, false, call, ret, &clientv3.GetResponse{Header: t.header()}, err)
@@ -53,8 +70,11 @@ func (t *tale) list(start, end string, revision int64, err error) {
 func (t *tale) compact(revision int64) {
 	call, ret := t.next()
 	var refused error
-	if t.is("compaction refused") {
+	switch {
+	case t.is("compaction refused"):
 		refused = rpctypes.ErrCompacted
+	case t.is("compaction not answered"):
+		refused = rpctypes.ErrTimeout
 	}
 	t.writer.AppendCompact(revision, call, ret, &clientv3.CompactResponse{Header: t.header()}, refused)
 	operations := t.writer.History.Operations()
@@ -141,7 +161,14 @@ func tell(number int, variant fired.Variant, mistake string) ([]report.ClientRep
 }
 
 var tales = map[int]func(*tale){
-	1: func(t *tale) { t.remove(Ghost) },
+	1: func(t *tale) {
+		key := Ghost
+		if t.is("another key deleted") {
+			key = "/registry/configmaps/default/other"
+			t.put(key, "v1")
+		}
+		t.remove(key)
+	},
 	2: func(t *tale) {
 		t.unless("no update", func() { t.put(Ghost, "v2") })
 		if t.is("a change in between") {
@@ -168,8 +195,8 @@ var tales = map[int]func(*tale){
 		if t.is("a write before the reads") {
 			t.put(Keep, "between")
 		}
-		t.unless("no read", func() { t.get(Ghost) })
-		t.unless("no read", func() { t.unless("one read", func() { t.get(Ghost) }) })
+		t.unless("no read", t.read)
+		t.unless("no read", func() { t.unless("one read", t.read) })
 		if t.is("deleted after the reads") {
 			t.remove(Ghost)
 		}
