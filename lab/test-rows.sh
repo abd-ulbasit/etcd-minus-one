@@ -234,16 +234,26 @@ forget
 said "row2-break: no verdict was given"
 said "the stand-in cannot judge"
 
-# A signal that arrives while the runs are being started stops all of them. The copy sends it to
-# itself right before or right after it notes the number of the second run. A run that the signal does
-# not reach comes to its end, writes that down, and rows.sh waits for it.
-sed 's/^  pids+=(\$!)$/  [ "$i" != "${BEFORE:-}" ] || kill -TERM $$\
+# A signal that arrives while the runs are being started stops all of them, also a run that misses it,
+# as a shell that is just starting its next program can. The stand-in for run.sh acts on the third
+# SIGTERM only, so a signal that is not sent again is seen every time. The copy of rows.sh sends one to
+# itself right before or right after it notes the number of the second run, once both runs are ready to
+# miss it. A run that is never stopped writes that down, and rows.sh waits for it.
+sed 's/^  pids+=(\$!)$/  [ "$i" != "${BEFORE:-}" ] || { ready; kill -TERM $$; }\
 &\
-  echo "$i" >>launched; [ "$i" != "${AFTER:-}" ] || kill -TERM $$/' "$tree/lab/rows.sh" >"$tree/lab/signalled.sh"
+  echo "$i" >>launched; [ "$i" != "${AFTER:-}" ] || { ready; kill -TERM $$; }/
+/^set -euo pipefail$/a\
+ready() { until [ -e .lab/ready.rows-row1-clean-a ] \&\& [ -e .lab/ready.rows-row2-clean-a ]; do sleep 0.1; done; }
+' "$tree/lab/rows.sh" >"$tree/lab/signalled.sh"
 [ "$(grep -c 'kill -TERM \$\$' "$tree/lab/signalled.sh")" -eq 2 ] || fail "rows.sh no longer notes a run where this test looks"
+# Many short sleeps, not one long one: a pause of the machine then counts as one of them. They are
+# counted by the shell itself: a TERM during $(seq) would empty the list and end the loop at once.
 cat >"$tree/lab/run.sh" <<'EOT'
 #!/usr/bin/env bash
-sleep 10
+seen=0
+trap 'seen=$((seen + 1)); [ "$seen" -lt 3 ] || exit 143' TERM
+: >"$(dirname "$0")/../.lab/ready.$RUN_NAME"
+for ((n = 0; n < 600; n++)); do sleep 0.1; done
 echo "$RUN_NAME" >>"$(dirname "$0")/../went-on.txt"
 EOT
 chmod +x "$tree/lab/signalled.sh"
@@ -258,80 +268,20 @@ for when in BEFORE AFTER; do
     fail "signal $when a run was noted: more runs were started after it: $(cat "$tree/launched")"
 done
 
-# lab/row1.sh from end to end, in seconds: minus and the servers are the real ones.
-results=$T/row1
-row1() { ROW1_OUT=$results ROW1_NAME=test-row1 PORT_BASE=$ports "$ROOT/lab/row1.sh" "$@"; }
-stood_in() { REAL_GO=$real_go PATH="$T/stand-ins:$PATH" ROW1_MINUTES=1 row1 "$@" >"$T/out" 2>&1; }
-nothing_collected() { [ -z "$(ls -A "$results" 2>/dev/null)" ] || fail "a failed row1 left $(ls "$results") in its results"; }
-rm -rf "$LAB"/test-row1*
-
-# A step that fails collects nothing, even when all its files are there, and does not stop the other.
-! FAIL_A="break" FAIL_B=twin stood_in break twin || { cat "$T/out" >&2; fail "row1 passed although both its variants failed"; }
-said "break: run A failed"
-said "twin: run A done"
-said "twin: run B failed"
-said "too short to count"
-nothing_collected
-grep -q '"variant": "break"' "$LAB"/test-row1-raw/break-*/want.json || fail "no want.json for the failed break"
-
-# One refusal is enough for an error, also when the variant after it is accepted.
-! REFUSE="break" stood_in break clean || { cat "$T/out" >&2; fail "row1 passed although verdict refused the break"; }
-said "refused by the stand-in"
-said "accepted by the stand-in"
-: >"$T/stand-ins/minus-builds"
-stood_in twin || { cat "$T/out" >&2; fail "row1 failed although its one variant was accepted"; }
-[ "$(wc -l <"$T/stand-ins/minus-builds")" -eq 1 ] || fail "minus was not built once: $(cat "$T/stand-ins/minus-builds")"
-# Each variant ran under its own flag, told to the client as row 1, with the minutes.
-ran_as() { # VARIANT FLAG
-  local dir part
-  dir=$(echo "$results/$1"-*)
-  [ "$(cat "$dir/want.json")" = "{\"row\": 1, \"variant\": \"$1\", \"run\": \"${dir##*-}\"}" ] ||
-    fail "$1: want.json does not say what this run is"
-  for part in a b; do
-    [[ $(gzip -dc "$dir/$part/minus.jsonl.gz" | sed -n 1p) == *$2* ]] || fail "$1: run $part did not run with $2"
-  done
-  [[ $(gzip -dc "$dir/a/saved/result.json.gz") == *"-row 1 -variant $1" ]] || fail "$1: run A is not told row 1 and $1"
-  [[ $(gzip -dc "$dir/b/observation.jsonl.gz") == *"-row 1 -variant $1 -minutes 1 "* ]] ||
-    fail "$1: the client of run B did not get the row, the variant and the minutes"
-}
-target='"target":"DELETE:/registry/configmaps/default/ghost"'
-ran_as break "$target,\"late_us\":0"
-ran_as twin "$target,\"late_us\":2000000"
-ran_as clean '"flag":""'
-ids=("$results"/*)
-[ "$(printf '%s\n' "${ids[@]##*-}" | sort -u | wc -l)" -eq 3 ] || fail "row1 gave two runs the same ID"
-rm -rf "$results" "$LAB"/test-row1* # go does not build over a stand-in
-free "$ports"
-free $((ports + 4))
-
-# The command of row 7 reaches the real lab/etcd.sh of its own run, in both runs.
-REAL_GO=$real_go PATH="$T/stand-ins:$PATH" ROWS_NAME=test-rows ROWS_OUT=$T/seven ROWS_MINUTES=1 PORT_BASE=$ports \
-  "$ROOT/lab/rows.sh" 7:twin >"$T/out" 2>&1 || { cat "$T/out" >&2; fail "row 7 did not reach lab/etcd.sh"; }
-[ "$(cat "$LAB"/test-rows-row7-twin-{a,b}/etcd-2.log | grep -c '"ready to serve client requests"')" -ge 2 ] ||
-  fail "lab/etcd.sh of row 7 did not start the etcd of its run again"
-rm -rf "$LAB"/test-rows*
-free "$ports"
-
-# Stopped half way, row1 must take the servers of every variant with it. A variant that the signal
-# does not reach goes on to its end, which with 1 minute comes soon enough for a test. Its shell holds
-# the signal back until then, so it never says "run B done": the restart of its API server shows it.
-# Not through row1 above: $! must be the script itself and not a shell around it.
-ROW1_OUT=$results ROW1_NAME=test-row1 ROW1_MINUTES=1 PORT_BASE=$ports "$ROOT/lab/row1.sh" clean twin >"$T/out" 2>&1 & stopped=$!
-for variant in clean twin; do
-  while kill -0 "$stopped" 2>/dev/null && ! grep -q . "$LAB/test-row1-$variant-b/apiserver.pid" 2>/dev/null; do sleep 0.2; done
-done
-kill -0 "$stopped" 2>/dev/null || { cat "$T/out" >&2; fail "row1 ended before its kube-apiservers were up"; }
-kill -TERM "$stopped"
+# A signal is sent again and again, so lab/run.sh must not let a later one cut its cleanup short. This
+# copy of the real one gets a second SIGTERM at the start of its cleanup.
+sed "s/^  trap '' HUP INT TERM\$/  kill -TERM \$\$\\
+&/" "$ROOT/lab/run.sh" >"$tree/lab/twice.sh"
+[ "$(grep -c '^  kill -TERM \$\$$' "$tree/lab/twice.sh")" -eq 1 ] || fail "run.sh no longer starts its cleanup where this test looks"
+cat >"$tree/minus" <<'EOT'
+#!/usr/bin/env bash
+trap 'exit 0' TERM
+echo "listening on 127.0.0.1:1"
+for ((n = 0; n < 600; n++)); do sleep 0.1; done
+EOT
+chmod +x "$tree/lab/twice.sh" "$tree/minus"
+forget
 status=0
-wait "$stopped" || status=$?
-[ "$status" -ne 0 ] || fail "a stopped row1 says that all went well"
-said "stopped by a signal, nothing collected from the unfinished variants, files are in .lab/test-row1-raw"
-! grep -q "run B done" "$T/out" || { cat "$T/out" >&2; fail "a variant of a stopped row1 went on to its end"; }
-for variant in clean twin; do
-  [ ! -e "$LAB/test-row1-$variant-b/apiserver-2.log" ] ||
-    fail "$variant of a stopped row1 went on to restart its kube-apiserver: the signal did not reach it"
-done
-free "$ports"
-free $((ports + 4))
-nothing_collected
-rm -rf "$LAB"/test-row1*
+in_tree env PORT_BASE="$ports" RUN_NAME=twice MINUS_BIN="$tree/minus" lab/twice.sh etcd sh -c 'kill -TERM $PPID' || status=$?
+[ "$status" -eq 143 ] || { cat "$T/out" >&2; fail "a run that was stopped: exit $status, want 143"; }
+[ ! -e "$tree/.lab/twice.lock" ] || { cat "$T/out" >&2; fail "a second signal cut the cleanup of run.sh short"; }

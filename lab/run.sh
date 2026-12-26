@@ -53,9 +53,11 @@ if ! take_lock "$lock"; then
   exit 1
 fi
 trap 'rm "$lock"' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# Later signals are ignored from the first one on: lab/rows.sh sends TERM until a run is gone, and one
+# that arrived as cleanup began would end this script with its servers left running.
+trap 'trap "" HUP INT TERM; exit 129' HUP
+trap 'trap "" HUP INT TERM; exit 130' INT
+trap 'trap "" HUP INT TERM; exit 143' TERM
 
 # A server left over from elsewhere would answer in place of ours, so refuse to start.
 for port in "$ETCD_PORT" "$ETCD_PEER_PORT" "$MINUS_PORT" "$API_PORT"; do
