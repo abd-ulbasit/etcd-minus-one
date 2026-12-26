@@ -36,6 +36,8 @@ type Agreement struct {
 	Runs     []Run
 	Refusals []string // every reason, empty when the runs agree
 	Noticed  []string // who noticed, only when the runs agree
+	// shown are the refusals that a table can show, see Blocking.
+	shown []string
 }
 
 // ExitCode is 0 only when nothing is refused.
@@ -60,6 +62,9 @@ func AgreeRow(row rows.Row, dirs []string, rulesDir string) Agreement {
 		run := Judge(dir)
 		for _, reason := range run.Refusals {
 			a.refuse("%s: %s", dir, reason)
+			if slices.Contains(run.slow, reason) {
+				a.shown = append(a.shown, a.Refusals[len(a.Refusals)-1])
+			}
 		}
 		a.checkRow(run, row)
 		a.checkLength(run)
@@ -209,6 +214,7 @@ func (a *Agreement) checkSame() {
 		}
 		if len(outcomes) > 1 {
 			a.refuse("the %s runs disagree: %s", v, strings.Join(told, "; "))
+			a.shown = append(a.shown, a.Refusals[len(a.Refusals)-1])
 		}
 	}
 }

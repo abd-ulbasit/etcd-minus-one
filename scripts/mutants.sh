@@ -13,14 +13,16 @@
 # from being trusted fails too: it must never look like "no survivors".
 set -euo pipefail
 
-fuzzed=(record breaks)
+# How many inputs each fuzz test of a package gets. A count and not a time: when a time is up, Go can
+# call that a failure ("context deadline exceeded", https://github.com/golang/go/issues/75804). Each is
+# more than 30 seconds gave on any machine of GitHub in the four runs that were looked at.
+fuzzed=("record 2000000x" "breaks 500000x")
 
 gremlins_version=v0.6.0
 # The test run of a mutant may take this many times the test run of the unchanged package.
 timeout_coefficient=${MUTANTS_COEFFICIENT:-15} # the variable is for scripts/mutants-test.sh
 # The same limit for the mutants this script runs itself. go test counts only the test, not the build.
 rerun_timeout=${MUTANTS_TIMEOUT:-60s}
-fuzz_time=${MUTANTS_FUZZTIME:-30s} # the variable is for scripts/mutants-test.sh
 # Without -fuzzminimizetime 1x, Go spends its time shrinking inputs and tries almost nothing. A run
 # under this many inputs did not really fuzz.
 min_execs=10000
@@ -253,12 +255,15 @@ mutate() {
 }
 
 fuzz() {
-  local name target targets execs
+  local entry name count target targets execs
   cd "$root"
-  for name in "${fuzzed[@]}"; do
+  for entry in "${fuzzed[@]}"; do
+    name=${entry% *}
+    count=${MUTANTS_FUZZCOUNT:-${entry#* }} # the variable is for scripts/mutants-test.sh
+    [[ $count =~ ^[0-9]+x$ ]] || die "$name: fuzz for a count such as 20000x, not for $count"
     targets=$(go test -list '^Fuzz' "./internal/$name" | grep '^Fuzz') || die "$name: no fuzz test"
     for target in $targets; do
-      go test -run '^$' -fuzz "^$target\$" -fuzztime "$fuzz_time" -fuzzminimizetime 1x \
+      go test -run '^$' -fuzz "^$target\$" -fuzztime "$count" -fuzzminimizetime 1x \
         "./internal/$name" | tee "$tmp/fuzz.log" || die "$name: $target failed"
       execs=$(sed -n 's/.*execs: \([0-9]*\).*/\1/p' "$tmp/fuzz.log" | tail -n 1)
       [ "${execs:-0}" -ge "$min_execs" ] ||

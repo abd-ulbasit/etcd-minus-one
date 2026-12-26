@@ -18,13 +18,16 @@ type Run struct {
 	Dir      string
 	Refusals []string // empty when the run is what its variant must be
 
-	files    *files
-	signals  noticed.Set // who noticed, set by Agree
-	blind    error       // why the signals could not be read
-	judged   bool        // the fields below are only set when it is true
-	etcd     storejudge.Result
-	answers  questions.Report
-	timeline []string
+	files   *files
+	signals noticed.Set // who noticed, set by Agree
+	blind   error       // why the signals could not be read
+	// slow are the refusals that are a twin answering no.
+	slow       []string
+	kubernetes string
+	judged     bool // the fields below are only set when it is true
+	etcd       storejudge.Result
+	answers    questions.Report
+	timeline   []string
 	// healedAfter is the time from the confirmed change to the round from which all are right.
 	healedAfter time.Duration
 }
@@ -51,7 +54,8 @@ func (f *files) verdicts() Run {
 	run.etcd, run.answers = f.Saved, f.questions()
 	run.healedAfter = sinceChange(f.change, roundStart(f.Observation, run.answers.Healed.Round))
 	run.timeline = timeline(f, *f.flagB, run.answers.Healed)
-	run.Refusals = mustBe(f, run.etcd, run.answers)
+	run.kubernetes = kubernetesOf(f.Metrics)
+	run.Refusals, run.slow = mustBe(f, run.etcd, run.answers)
 	return run
 }
 
@@ -144,9 +148,9 @@ func (f *files) questions() questions.Report {
 
 // mustBe holds the verdicts against what the variant has to show. A break of row 1 also has to answer
 // one question no. In rows 2 to 9 the answers of a break are what the run is for: whatever they are,
-// they are no reason to refuse it. Only a question that could not be judged is.
-func mustBe(f *files, etcd storejudge.Result, answers questions.Report) []string {
-	var refusals []string
+// they are no reason to refuse it. Only a question that could not be judged is. slow are those of the
+// refusals that are a twin answering no.
+func mustBe(f *files, etcd storejudge.Result, answers questions.Report) (refusals, slow []string) {
 	name := "pass"
 	if f.Variant == fired.Break {
 		name = f.row.Name
@@ -162,6 +166,9 @@ func mustBe(f *files, etcd storejudge.Result, answers questions.Report) []string
 		case f.Variant != fired.Break && answer.Verdict != questions.Yes:
 			refusals = append(refusals, fmt.Sprintf("a %s wants %s times yes: question %d is %s: %s",
 				f.Variant, times, i+1, answer.Verdict, answer.Reason))
+			if f.Variant == fired.Twin && answer.Verdict == questions.No {
+				slow = append(slow, refusals[len(refusals)-1])
+			}
 		case f.Variant == fired.Break && answer.Verdict == questions.CannotJudge:
 			refusals = append(refusals, fmt.Sprintf("a break wants every question judged: question %d is %s: %s",
 				i+1, answer.Verdict, answer.Reason))
@@ -171,7 +178,7 @@ func mustBe(f *files, etcd storejudge.Result, answers questions.Report) []string
 	if f.row.Number == 1 && f.Variant == fired.Break && !slices.ContainsFunc(all, isNo) {
 		refusals = append(refusals, "a break wants at least one question answered no")
 	}
-	return refusals
+	return refusals, slow
 }
 
 // asked is the answers the row has, in the order of the questions they answer here: the three of every

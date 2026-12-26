@@ -119,13 +119,13 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       # On main one at a time: nobody waits for it, and the next pull request needs the room.
       max-parallel: ${{ github.event_name == 'push' && 1 || 5 }}
       fail-fast: false
       matrix:
-        part: ["part 1 8", "part 2 8", "part 3 8", "part 4 8", "part 5 8", "part 6 8", "part 7 8", "part 8 8", "fuzz"]
+        part: ["part 1 10", "part 2 10", "part 3 10", "part 4 10", "part 5 10", "part 6 10", "part 7 10", "part 8 10", "part 9 10", "part 10 10", "fuzz"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

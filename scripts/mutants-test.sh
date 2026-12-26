@@ -266,16 +266,17 @@ fuzz_test() {
 }
 mkdir -p "$dir/internal/record" "$dir/internal/breaks"
 echo "package record" >"$dir/internal/record/r.go" && echo "package breaks" >"$dir/internal/breaks/b.go"
-export MUTANTS_FUZZTIME=20000x
+export MUTANTS_FUZZCOUNT=20000x
 expect fail 'record: no fuzz test' fuzz
 fuzz_test record '' && fuzz_test breaks ''
 expect pass 'ok[[:space:]]+tmp/internal/breaks' fuzz
-MUTANTS_FUZZTIME=100x expect fail 'FuzzIt tried [0-9]+ inputs, want at least' fuzz
+MUTANTS_FUZZCOUNT=100x expect fail 'FuzzIt tried [0-9]+ inputs, want at least' fuzz
+MUTANTS_FUZZCOUNT=30s expect fail 'record: fuzz for a count such as 20000x, not for 30s' fuzz
 fuzz_test breaks 't.Error("planted")'
 expect fail 'breaks: FuzzIt failed' fuzz
 
 # Which packages are mutated, the parts of the CI job, and what a change can reach.
-unset MUTANTS_GREMLINS MUTANTS_FUZZTIME
+unset MUTANTS_GREMLINS MUTANTS_FUZZCOUNT
 "${script%.sh}-scope-test.sh" || failed=1
 
 [ "$failed" -ne 0 ] || echo 'mutants-test.sh: passed'
