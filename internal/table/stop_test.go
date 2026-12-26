@@ -43,6 +43,7 @@ func TestTheStopRule(t *testing.T) {
 			breaksSay(s, 9, 1, no)
 			answer(s, 8, 3, 3, no)
 		}, fewer},
+		"a no of a twin to question 4": {func(s []Set) { breaksSay(s, 9, 1, no); answer(s, 8, 3, 4, no) }, fewer},
 		"four rows without the slow one": {func(s []Set) {
 			breaksSay(s, 9, 1, no)
 			breaksSay(s, 7, 2, no)

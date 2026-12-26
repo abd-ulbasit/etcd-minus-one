@@ -142,7 +142,8 @@ func TestBothCommandsPassOnARefusal(t *testing.T) {
 	}
 	var out, errors strings.Builder
 	code = stopRule(slow, []string{"a"}, &out, &errors)
-	if code != agree.ExitRefused || out.Len() > 0 || !strings.Contains(errors.String(), "cannot tell") {
+	if code != agree.ExitRefused || out.Len() > 0 ||
+		errors.String() != "cannot tell: verdict table writes no table from these runs, and says why\n" {
 		t.Errorf("stop-rule: exit %d, %q, %q", code, out.String(), errors.String())
 	}
 }

@@ -6,7 +6,7 @@ If you want to predict rows 2 to 9 yourself, skip the table below. It says what 
 
 ## Would a user notice?
 
-The [PRD](../PRD.md#risks-and-when-to-stop) stops the work when fewer than 4 of the 9 rows show anything a user would notice. `verdict stop-rule` says whether at least 4 rows *can* count: question 1, 2 or 4 is answered no in all three breaks. Whether a user would notice is a judgement, so its rule is fixed here, before the first of the 81 runs. Claude wrote it. Short trial runs had been seen by then, so it is not a blind prediction.
+The [PRD](../PRD.md#risks-and-when-to-stop) stops the work when fewer than 4 of the 9 rows show anything a user would notice. `verdict stop-rule` says whether at least 4 rows *can* count: question 1, 2 or 4 is answered no in all three breaks, and no twin of the row got a no. Whether a user would notice is a judgement, so its rule is fixed here, before the first of the 81 runs. Claude wrote it. Short trial runs had been seen by then, so it is not a blind prediction.
 
 **The rule.** Of the rows that can count, one counts when a person or a program that uses the API as usual is given a wrong answer about its own object, and gets no error or warning with it. A version number is not a warning. A watch that repeats a change does not count by itself.
 
@@ -24,8 +24,17 @@ The [PRD](../PRD.md#risks-and-when-to-stop) stops the work when fewer than 4 of 
 | 8 | page two shows newer objects than page one, with no error or warning |
 | 9 | a read right after a confirmed update shows the object as it was before |
 
-If the runs of a row show something else than its line, the row counts only if the rule above is met as it stands, and the reason is written here first. After the first of the 81 runs nothing on this page above "Attempts" changes, and neither does what the PRD says about counting.
+If the runs of a row show something else than its line, the row counts only if the rule above is met as it stands, and the reason is written under "Attempts" before it is counted. After the first of the 81 runs nothing on this page above "Attempts" changes, and neither does what the PRD says about counting.
+
+## When runs are made again
+
+An attempt is all 81 runs, made by one start of the workflow.
+
+- **A no is a result.** Runs are never made again because a twin answered no, or because runs of one variant disagree. They go into the table as they are.
+- **A run refused for another reason,** for example because it did not meet its situation, is no result. Its reason is written under "Attempts" first. Then all 81 are made again.
+- **What an earlier attempt showed stays.** A row in which a twin got a no, or in which the breaks disagreed, does not count, whatever a later attempt shows.
+- **A mistake of ours** is the one exception. It is fixed in a pull request of its own that shows how it made the wrong answer. Then all 81 are made again, and the old ones stay listed with what they said.
 
 ## Attempts
 
-A refused run is not made again until its reason is written here. Only a first attempt of a workflow run is evidence. None has been made yet.
+Every attempt is listed here with its link and what came of it. None has been made yet.

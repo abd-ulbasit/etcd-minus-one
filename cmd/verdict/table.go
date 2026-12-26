@@ -65,8 +65,7 @@ func stopRule(read reader, dirs []string, out, stderr io.Writer) int {
 		}
 	})
 	if errors.Join(quiet, err) != nil {
-		fmt.Fprintln(stderr, "cannot tell: either verdict table writes no table from these runs, and says why, "+
-			"or the answer turns on a row with a slow twin, which docs/PRD.md does not settle")
+		fmt.Fprintln(stderr, "cannot tell: verdict table writes no table from these runs, and says why")
 		return agree.ExitRefused
 	}
 	fmt.Fprintln(out, line)
