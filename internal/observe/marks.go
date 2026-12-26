@@ -16,9 +16,10 @@ import (
 
 var markForm = regexp.MustCompile(`^w[1-9][0-9]*$`)
 
-// nextMark counts the writes of one object: w1 is its create. Only the steps of the run write,
-// one at a time, so the map needs no lock.
+// nextMark counts the writes of one object: w1 is its create.
 func (c *Client) nextMark(name string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.marks[name]++
 	return "w" + strconv.Itoa(c.marks[name])
 }

@@ -8,7 +8,7 @@
 // reorders anything. It never reopens a watch.
 //
 // Each write leaves a mark in the object, and a second client reads and watches after the row's
-// steps. The files are of format 2.
+// steps. The files are of format 2. steps.go says what each row does.
 package observe
 
 import (
@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -52,7 +53,10 @@ type Client struct {
 	timeout time.Duration     // for one request and its whole answer; a watch has none
 	every   time.Duration     // between two reads of /metrics
 	series  map[string]string // the last value written of each series
+	mu      sync.Mutex        // for marks: two updates of row 5 are under way at once
 	marks   map[string]int    // how many marks each object was given
+	token   string            // of page two, once page one was read
+	told    *told             // what the watches were told
 }
 
 // New reads the certificates. It does not call the server.
@@ -79,7 +83,8 @@ func New(c Config) (*Client, error) {
 	// A redirect would be a second request that the file does not show.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{config: c, http: &http.Client{Transport: transport, CheckRedirect: noRedirect},
-		every: 30 * time.Second, timeout: 10 * time.Second, series: map[string]string{}, marks: map[string]int{}}, nil
+		every: 30 * time.Second, timeout: 10 * time.Second, series: map[string]string{}, marks: map[string]int{},
+		told: newTold()}, nil
 }
 
 // reply is one whole answer and the times around the request.
