@@ -28,13 +28,14 @@ If the runs of a row show something else than its line, the row counts only if t
 
 ## When runs are made again
 
-An attempt is all 81 runs, made by one start of the workflow.
+An attempt is all 81 runs, made by one new start of the workflow on `main`. "Re-run" on GitHub makes no evidence. An attempt is never stopped by hand.
 
-- **A no is a result.** Runs are never made again because a twin answered no, or because runs of one variant disagree. They go into the table as they are.
-- **A run refused for another reason,** for example because it did not meet its situation, is no result. Its reason is written under "Attempts" first. Then all 81 are made again.
-- **What an earlier attempt showed stays.** A row in which a twin got a no, or in which the breaks disagreed, does not count, whatever a later attempt shows.
-- **A mistake of ours** is the one exception. It is fixed in a pull request of its own that shows how it made the wrong answer. Then all 81 are made again, and the old ones stay listed with what they said.
+- **The first whole attempt is the evidence.** It is whole when `verdict table` refuses none of its runs. A missing written reason for a slow twin does not make it less whole. No attempt is made after it, whatever it shows.
+- **A no of a twin and runs that disagree are results.** They go into the table as they are. The workflow is red then, and the attempt can still be whole.
+- **An attempt that is not whole** has a run that is missing, or refused for another reason, for example because it did not meet its situation. A no of a clean run is such a reason too, and its cause is found first. The reason is written under "Attempts". Then all 81 are made again.
+- **What an earlier attempt showed stays.** A row counts only if all attempts together allow it. No twin in any of them got a no. And for one and the same question of 1, 2 and 4, every break in all of them answered no. Only "cannot judge" and runs without answers are left out. This holds for refused runs too, whatever the reason, and for a break of row 1 without a no. It is the strict side: it can cost a row for a twin that was held too long, but no result can disappear. `verdict stop-rule` sees one attempt only, so the rows that an earlier attempt took out are listed under "Attempts" and taken off by hand.
+- **A mistake of ours** is the one exception. It is fixed in a pull request of its own, with a test that fails without the fix. The saved files of each run it touched must show that it made the wrong answer. Only the answers of those runs are set aside, and all others stay. If the mistake is in the judge, the same files are judged again and no run is made. Otherwise all 81 are made again. A slow machine, or a delay that turned out too long for a twin, is not a mistake of ours.
 
 ## Attempts
 
-Every attempt is listed here with its link and what came of it. None has been made yet.
+Every start on `main` is listed here with its link and what came of it, also one that was cancelled or broke off. None has been made yet.
