@@ -5,7 +5,7 @@ SHELL := /usr/bin/env bash
 help: ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-check: fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence evidence-test shellcheck check-text ## all the cheap checks, no cluster needed
+check: fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence shellcheck check-text ## all the cheap checks, no cluster needed
 
 fmt: ## fail if gofmt would change a Go file
 	@out=$$(gofmt -l .) || exit 1; [ -z "$$out" ] || { echo "gofmt needed: $$out" >&2; exit 1; }
@@ -34,11 +34,9 @@ held-test: ## check the script that says how long the twins were held
 scrub-test: ## check what is taken out of the files of a failed run before the upload
 	scripts/scrub-test.sh
 
-evidence: ## judge the committed runs again: a change to the judge must not change a published answer
-	scripts/evidence.sh
-
-evidence-test: ## check that judging the committed runs again fails when it must
-	scripts/evidence-test.sh
+# "make baseline" tests the script, with runs that are made up.
+evidence: ## judge the published runs again: a change to the judge must not change a published answer
+	lab/evidence.sh
 
 # The run folders of all nine rows, nine to a row.
 RUNS ?= $(wildcard .lab/evidence/*)
@@ -46,11 +44,6 @@ RUNS ?= $(wildcard .lab/evidence/*)
 table: ## write docs/TABLE.md from the runs of all nine rows (RUNS="DIR ...")
 	@lab/fetch.sh rules
 	@go run ./cmd/verdict table -rules ".lab/$$(sed -n 's/^ *chart=//p' lab/fetch.sh)" -o docs/TABLE.md $(RUNS)
-
-# Not in "make check" yet: docs/evidence/rows.sha256 and docs/TABLE.md come with the 81 runs, and until
-# then this fails. It takes the name "evidence" when the runs of row 1 go. "make baseline" tests it.
-evidence-release: ## judge the runs of all nine rows again, from the GitHub release
-	lab/evidence.sh
 
 shellcheck: ## check the shell scripts
 	@lab/fetch.sh shellcheck
@@ -83,4 +76,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help table evidence-release rows rows-quick evidence evidence-test check fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help table rows rows-quick evidence check fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test shellcheck check-text mutants baseline contract specs clean

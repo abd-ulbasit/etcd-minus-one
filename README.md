@@ -28,8 +28,8 @@ by itself. Restarting the API server healed it. The API server noticed: its self
 minutes after the delete, with a log line and a counter, `apiserver_storage_consistency_checks_total`. It repaired nothing, and
 no default alert of [kube-prometheus-stack 96.9.4](https://github.com/prometheus-community/helm-charts/releases/tag/kube-prometheus-stack-96.9.4) names that counter.
 
-The **twin** delays the same change by 2 seconds instead of hiding it. That is allowed, so everything must stay right there. The files of
-all nine runs are in [docs/evidence](docs/evidence/README.md), with the command that judges them again. This is what happened in our
+The **twin** delays the same change by 2 seconds instead of hiding it. That is allowed, so everything must stay right there. `make evidence`
+judges the published runs again, see [docs/evidence](docs/evidence/README.md). This is what happened in our
 runs, with etcd 3.7.0, Kubernetes 1.37.0 and one API server. It is not a statement about every cluster.
 
 ## Try it
@@ -40,7 +40,7 @@ compiler, for the race detector.
 ```bash
 make rows-quick ROWS=1 # row 1 in about 5 minutes: break and twin, 2 minutes before the restart. Too short to count.
 make rows ROWS=1       # row 1 in about 25 minutes: break, twin and clean, 20 minutes before the restart
-make check      # formatting, vet, tests, shellcheck, text rules, and the committed runs judged again. No cluster.
+make check      # formatting, vet, tests, shellcheck, text rules, and the published runs judged again. No cluster.
 make baseline   # real kube-apiserver and etcd on localhost, through a proxy that changes nothing
 make specs      # check the model. Also needs Java 21 and Node 22, or newer.
 make mutants    # change the judge one line at a time: a test must notice. Takes long, CI runs it in parts.

@@ -23,7 +23,7 @@ while IFS= read -r path || [ -n "$path" ]; do
     specs/*) specs=1 ;;
     scripts/mutants*) mutants=1 ;;
     # No job of check.yml uses these beyond make check, which tests them.
-    .github/workflows/rows.yml | scripts/short-runs* | scripts/agree-rows* | scripts/held* | scripts/scrub* | scripts/evidence*) ;;
+    .github/workflows/rows.yml | scripts/short-runs* | scripts/agree-rows* | scripts/held* | scripts/scrub*) ;;
     docs/*) ;;
     */*) unknown "$path" ;;
     *.md | LICENSE) ;;

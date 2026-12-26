@@ -42,8 +42,6 @@ expect 'check' scripts/held.sh
 expect 'check' scripts/held-test.sh
 expect 'check' scripts/scrub.sh
 expect 'check' scripts/scrub-test.sh
-expect 'check' scripts/evidence.sh
-expect 'check' scripts/evidence-test.sh
 expect 'check' docs/PRD.md
 expect 'check' docs/evidence/run/a.log
 expect 'check' README.md
@@ -328,18 +326,20 @@ sed '/ROWS_QUICK=1/s/\$(r):break //' Makefile >"$tmp/Makefile"
 # make check is what runs the tests of the scripts, this one too, so what it runs is pinned.
 # checks FILE: what "make check" runs.
 checks() { sed -n 's/^check: \(.*\) ##.*/\1/p' "$1"; }
-all_checks='fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence evidence-test shellcheck check-text'
+all_checks='fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence shellcheck check-text'
 [ "$(checks Makefile)" = "$all_checks" ] || { echo "affected-test.sh: make check must run: $all_checks" >&2 && failed=1; }
-for t in tested-tree-test short-runs-test held-test scrub-test evidence evidence-test; do
+for t in tested-tree-test short-runs-test held-test scrub-test evidence; do
   sed "/^check:/s/ $t//" Makefile >"$tmp/Makefile"
   [ "$(checks "$tmp/Makefile")" != "$all_checks" ] || { echo "affected-test.sh: a make check without $t was not seen" >&2 && failed=1; }
 done
 
-# The targets that test a script or the text have its name, and run it and nothing else.
-for t in coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence evidence-test check-text; do
-  [ "$(recipe "$t" Makefile)" = "scripts/$t.sh" ] || { echo "affected-test.sh: make $t must run scripts/$t.sh" >&2 && failed=1; }
-  sed "s|^\(	\)scripts/$t.sh$|\1-scripts/$t.sh|" Makefile >"$tmp/Makefile"
-  [ "$(recipe "$t" "$tmp/Makefile")" != "scripts/$t.sh" ] || { echo "affected-test.sh: a make $t that ignores a failure was not seen" >&2 && failed=1; }
+# The targets that test a script or the text have its name, and run it and nothing else. "evidence" runs
+# the script of its name too, which is in lab/.
+for script in scripts/{coverage-test,affected-test,tested-tree-test,short-runs-test,held-test,scrub-test,check-text}.sh lab/evidence.sh; do
+  t=${script##*/} t=${t%.sh}
+  [ "$(recipe "$t" Makefile)" = "$script" ] || { echo "affected-test.sh: make $t must run $script" >&2 && failed=1; }
+  sed "s|^\(	\)$script$|\1-$script|" Makefile >"$tmp/Makefile"
+  [ "$(recipe "$t" "$tmp/Makefile")" != "$script" ] || { echo "affected-test.sh: a make $t that ignores a failure was not seen" >&2 && failed=1; }
 done
 
 # A new package under internal/ fails here already, not only in the mutation run.
