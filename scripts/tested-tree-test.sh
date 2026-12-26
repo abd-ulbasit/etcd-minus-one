@@ -44,14 +44,14 @@ END
   cat >"$tmp/answers/jobs" <<'END'
 {"total_count": 3, "jobs": [
 {"name": "check", "conclusion": "success"},
-{"name": "row1", "conclusion": "success"},
+{"name": "rows", "conclusion": "success"},
 {"name": "gate", "conclusion": "success"}]}
 END
 }
 ask() { ANSWERS=$tmp/answers PATH=$tmp/bin:$PATH scripts/tested-tree.sh o/r "$commit" 2>"$tmp/why"; }
 
 github
-[ "$(ask | tr '\n' ' ')" = 'check=false specs=false baseline=false row1=false tested=true ' ] ||
+[ "$(ask | tr '\n' ' ')" = 'check=false specs=false baseline=false rows=false tested=true ' ] ||
   fail "a pull request that passed everything on these files: $(ask) $(cat "$tmp/why")"
 
 # doubt WHY FILE COMMAND...: with COMMAND's change to the answer FILE every job must run, for the reason WHY.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check lab/rows.sh, lab/row1.sh and "make rows". lab/test.sh sources this and lends it "fail",
+# Check lab/rows.sh and "make rows", with no server. lab/test.sh sources this and lends it "fail",
 # "said", "free", "refused", T, ROOT, LAB and ports.
 #
 # It exists because one command makes the runs of a row. If it were wrong, a run could be judged
@@ -63,7 +63,7 @@ case $out in */"$failing"-*) exit 1 ;; esac
 EOT
 chmod +x "$T/stand-ins/go" "$T/stand-ins/program"
 real_go=$(command -v go)
-unset MINUS_BIN ROWS ROWS_OUT ROWS_NAME ROWS_MINUTES ROWS_QUICK ROWS_ROW1
+unset MINUS_BIN ROWS ROWS_OUT ROWS_NAME ROWS_MINUTES ROWS_QUICK
 
 # lab/run.sh takes a minus that was built before, and never builds one in place of a bad one.
 for bad in "" /nowhere "$T"; do
@@ -75,7 +75,7 @@ done
 # was given. The copy of the Makefile is for "make rows".
 tree=$T/tree
 mkdir -p "$tree/lab" "$tree/scripts"
-cp "$ROOT/lab/"{rows.sh,row1.sh,env.sh,collect.sh} "$tree/lab/"
+cp "$ROOT/lab/"{rows.sh,env.sh,collect.sh} "$tree/lab/"
 cp "$ROOT/scripts/check-text.sh" "$tree/scripts/"
 cp "$ROOT/Makefile" "$tree/"
 printf '#!/bin/sh\n' >"$tree/lab/fetch.sh"
@@ -121,14 +121,11 @@ for pair in 10:break 0:clean 2:brake 2 break 2:break:twin "2:break 3:clean"; do
   says_no 2 "$pair: want ROW:VARIANT" lab/rows.sh 1:clean "$pair"
 done
 says_no 2 "2:break is there twice" lab/rows.sh 2:break 3:twin 2:break
-says_no 2 "1:twin is there twice" lab/row1.sh twin twin
-says_no 2 "only row 1" env ROWS_ROW1=1 lab/rows.sh 2:break
+says_no 2 "1:twin is there twice" lab/rows.sh 1:twin 1:twin
 says_no 2 "no four ports" env PORT_BASE=65530 lab/rows.sh 1:clean 2:clean
 says_no 2 "COMPACTION is set" env COMPACTION=20s lab/rows.sh 2:break
 says_no 2 "ROWS_MINUTES 0: want a whole number" env ROWS_MINUTES=0 lab/rows.sh 2:break
-says_no 2 "ROW1_MINUTES abc: want a whole number" env ROW1_MINUTES=abc lab/row1.sh clean
-says_no 2 "usage: lab/row1.sh break" lab/row1.sh
-says_no 2 "unknown variant 2:break" lab/row1.sh 2:break
+says_no 2 "ROWS_MINUTES abc: want a whole number" env ROWS_MINUTES=abc lab/rows.sh 1:clean
 says_no 1 "." env FAIL_BUILD=./cmd/minus lab/rows.sh 2:break
 
 all=()

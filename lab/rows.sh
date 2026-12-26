@@ -6,8 +6,7 @@
 # own folders and on its own four ports from PORT_BASE (17300 by default). Every run has one
 # kube-apiserver. ROWS_MINUTES is the time from the row's last step to the restart, 20 by default.
 # ROWS_QUICK=1 cleans up history every 20 seconds (not for row 9), which no evidence may do. ROWS_OUT
-# moves the results, ROWS_NAME the folders under .lab/. ROWS_ROW1=1 is lab/row1.sh: row 1 alone, with the
-# names it has always had.
+# moves the results, ROWS_NAME the folders under .lab/.
 #
 # It exists so that a whole row is one command. If it were wrong, a run could be judged under another
 # row's flag, an answer could be printed before anybody has predicted it, or a step could fail and
@@ -16,9 +15,7 @@ set -euo pipefail
 # shellcheck source=lab/env.sh
 source "$(dirname "$0")/env.sh"
 self=$ROOT/lab/rows.sh
-caller=rows minutes_name=ROWS_MINUTES since="row's last step"
-[ -z "${ROWS_ROW1:-}" ] || caller=row1 minutes_name=ROW1_MINUTES since=delete
-name=${ROWS_NAME:-$caller}
+name=${ROWS_NAME:-rows}
 minutes=${ROWS_MINUTES:-20}
 bin=$LAB/$name-bin
 
@@ -58,7 +55,7 @@ flags_of() {
   echo "$flag"
 }
 
-refuse() { echo "lab/$caller.sh: $1" >&2; exit 2; }
+refuse() { echo "lab/rows.sh: $1" >&2; exit 2; }
 if [ $# -eq 0 ]; then
   refuse 'usage: lab/rows.sh ROW:VARIANT..., or make rows ROWS="2 5" (break, twin and clean: 3 API servers a row) or make rows-quick ROWS="2 5" (break and twin: 2 a row)'
 fi
@@ -66,12 +63,11 @@ fi
 seen=" "
 for pair in "$@"; do
   [[ $pair =~ ^[1-9]:(break|twin|clean)$ ]] || refuse "$pair: want ROW:VARIANT, a row from 1 to 9 and break, twin or clean"
-  [ "$caller" != row1 ] || [ "${pair%:*}" = 1 ] || refuse "$pair: only row 1 goes with ROWS_ROW1"
   [[ $seen != *" $pair "* ]] || refuse "$pair is there twice: two runs would share a folder"
   seen="$seen$pair "
 done
 # Now, not when cmd/observe reads it after run A and the start of the API server.
-[[ $minutes =~ ^[1-9][0-9]*$ ]] || refuse "$minutes_name $minutes: want a whole number, at least 1"
+[[ $minutes =~ ^[1-9][0-9]*$ ]] || refuse "ROWS_MINUTES $minutes: want a whole number, at least 1"
 port=${PORT_BASE:-17300}
 [ $((port + 4 * $# - 1)) -le 65535 ] || refuse "PORT_BASE $port: there are no four ports for each of $# runs"
 quick=${ROWS_QUICK:-}
@@ -81,11 +77,11 @@ quick=${ROWS_QUICK:-}
 unset ETCD_PORT ETCD_PEER_PORT MINUS_PORT API_PORT RUN_NAME RUN_ID MINUS_FLAGS COMPACTION MINUS_BIN
 # Often enough that row 8 finds its page gone in a run of a few minutes. "one" leaves row 9 out.
 [ -z "$quick" ] || export COMPACTION=20s
-out=${ROWS_OUT:-$LAB/$caller}
+out=${ROWS_OUT:-$LAB/rows}
 
 notes() {
   [ "$minutes" -ge 20 ] ||
-    echo "This run is too short to count: $minutes minutes from the $since to the restart, not 20. It is not evidence."
+    echo "This run is too short to count: $minutes minutes from the row's last step to the restart, not 20. It is not evidence."
   [ -z "$quick" ] ||
     echo "A quick run: history is cleaned up every 20 seconds, not every 5 minutes (row 9: every 5). Not evidence."
 }
@@ -144,7 +140,6 @@ judge() {
 one() {
   local row=${1%:*} variant=${1#*:} tag id raw log dest
   tag=row$row-$variant
-  [ "$caller" != row1 ] || tag=$variant
   # Row 9 reads ghost as it was before the update, in a quick run about 35 seconds after ghost was
   # created. With 20 seconds, an API server that was slow to start has had that history cleaned up by
   # then, the read is refused and the run fails. Row 9 needs no clean-up, so it keeps the 5 minutes.
@@ -164,9 +159,7 @@ one() {
 }
 
 cd "$ROOT" # so that the verdict names folders from here, without a home path
-what="rows ($*)"
-if [ "$caller" = row1 ]; then variants=("${@#1:}") && what="row 1 (${variants[*]})"; fi
-echo "$what, $minutes minutes from the $since to the restart"
+echo "rows ($*), $minutes minutes from the row's last step to the restart"
 notes
 "$ROOT/lab/fetch.sh" envtest # once, not once for each run
 mkdir -p "$bin" "$LAB/$name-raw" "$LAB/$name-verdicts"
@@ -213,7 +206,7 @@ rm -rf "$printed"
 echo
 notes
 if [ "$interrupted" -ne 0 ]; then
-  echo "lab/$caller.sh: stopped by a signal, nothing collected from the unfinished variants, files are in .lab/$name-raw" >&2
+  echo "lab/rows.sh: stopped by a signal, nothing collected from the unfinished variants, files are in .lab/$name-raw" >&2
   exit 130
 fi
 exit "$failed"

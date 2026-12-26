@@ -27,10 +27,10 @@ concurrency:
 # (scripts/tested-tree.sh). It always runs the mutation tests: main tries every package, a pull request
 # only those it can reach.
 # Not more than eight jobs of this repository should run at once (issue 25). A pull request has seven at
-# most: check, specs and then baseline in its place, five of mutants, and row1 in the place of check.
-# That leaves one for the mutation tests of main, or for row1.yml on a pull request, which says five
-# there still. A commit of main that has to run everything takes two more, for some minutes. Nothing
-# here can hold two pull requests to one limit.
+# most: check, specs and then baseline in its place, five of mutants, and rows in the place of check.
+# That leaves one for the mutation tests of main, or for rows.yml on a pull request, which runs one job
+# at a time there. A commit of main that has to run everything takes two more, for some minutes.
+# Nothing here can hold two pull requests to one limit.
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -44,7 +44,7 @@ jobs:
       specs: ${{ steps.draft.outputs.specs || steps.main.outputs.specs }}
       baseline: ${{ steps.draft.outputs.baseline || steps.main.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
-      row1: ${{ steps.draft.outputs.row1 || steps.main.outputs.row1 }}
+      rows: ${{ steps.draft.outputs.rows || steps.main.outputs.rows }}
       tested: ${{ steps.main.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,14 +139,15 @@ jobs:
           # On a pull request a part tries only the packages that the change can reach, and says so
           # when there is none. Everywhere else it tries all of its packages.
           AFFECTED: ${{ github.event_name == 'pull_request' && matrix.part != 'fuzz' && format('affected {0} {1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
-  # Row 1 end to end, too short to count: it notices a minus that no longer breaks anything.
-  row1:
+  # All nine rows end to end, break and twin, too short to count: it notices a minus that no longer
+  # breaks anything, or that does more than hold a change in a twin.
+  rows:
     # After check, which keeps the number of jobs at once down. When check failed this job is
     # skipped: gate is red anyway.
     needs: [changes, check]
-    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.rows != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,24 +156,25 @@ jobs:
         with:
           go-version-file: go.mod
       # Its own limit, under that of the job, so that a hang still leaves time for the upload.
-      - run: make row1-quick
-        timeout-minutes: 8
+      - run: make rows-quick ROWS="1 2 3 4 5 6 7 8 9"
+        timeout-minutes: 12
       # lab/collect.sh may have refused a run for a secret: remove such files before the upload.
       - id: scrub
         if: failure()
-        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+        run: scripts/scrub.sh .lab/rows-raw .lab/rows-verdicts .lab/rows-*/*.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && steps.scrub.outcome == 'success'
         with:
-          name: row1-quick-failed
+          name: rows-quick-failed
           path: |
-            .lab/row1/
-            .lab/row1-raw/
-            .lab/row1-*/*.log
+            .lab/rows/
+            .lab/rows-verdicts/
+            .lab/rows-raw/
+            .lab/rows-*/*.log
           include-hidden-files: true # .lab starts with a dot
           retention-days: 14
   gate:
-    needs: [changes, check, specs, baseline, mutants, row1]
+    needs: [changes, check, specs, baseline, mutants, rows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

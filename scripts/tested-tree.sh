@@ -42,5 +42,5 @@ ask "jobs of run $run" "actions/runs/$run/jobs?per_page=100" \
 [ "$answer" = "true true true" ] || no "not every job of run $run passed"
 
 echo "tested-tree.sh: run $run passed every job on the files of $commit" >&2
-printf '%s=false\n' check specs baseline row1
+printf '%s=false\n' check specs baseline rows
 echo tested=true

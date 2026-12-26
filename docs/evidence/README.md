@@ -2,7 +2,7 @@
 
 ## Row 1: no change is skipped
 
-Nine runs of the workflow [row1](https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51540401843) on 2026-12-24, all from commit
+Nine runs of a workflow that ran [row 1 alone](https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51540401843), on 2026-12-24, all from commit
 `bbb417a9`, first attempt. Three hide the delete of `ghost` (break), three deliver it 2 seconds late (twin), three touch nothing (clean).
 Each waits 20 minutes before it restarts the API server. Old history was cleaned up every 5 minutes, the default.
 
@@ -22,7 +22,7 @@ lab/fetch.sh rules && go build -o .lab/bin/ ./cmd/verdict
 ```
 
 No output means that the answer is the same. `verdict run FOLDER` tells one run in full. For a break, etcd's checker also prints the events that
-are missing, as a diff on standard error. That is expected. `verdict agree` wants nine runs of one commit, so it refuses the three of `make row1`.
+are missing, as a diff on standard error. That is expected. `verdict agree` wants nine runs of one commit, so it refuses the three of `make rows ROWS=1`.
 `make check` does both again for all nine and fails on any difference ([scripts/evidence.sh](../../scripts/evidence.sh)).
 
 **Against the model.** In the [model](../../specs/README.md), once a progress message ("you are up to date") has moved the client past the
