@@ -5,16 +5,18 @@
 # It uses root, say, die and mutate of the script that sources it.
 # shellcheck disable=SC2154,SC2034 # set there and read there
 
-# Each line is one part of the CI job. They are spread by their time in CI, so that no part takes over
-# 10 minutes. agree, fired and questions take longest, so each is in two halves in two parts.
+# Each line is one part of the CI job. They are spread by their time in CI, to stay well under the
+# limit of 15 minutes for each: the slowest took 11. agree, fired and questions take longest, so each
+# is in two or three shares in as many parts. "takes" in scripts/mutants.sh says what each share is.
 parts=(
-  "agree:rest"
-  "agree:negation breaks noticed"
-  "questions:rest"
+  "agree:swaps"
+  "agree:negation"
+  "questions:rest noticed"
   "record storejudge runfolder follow rows runshape"
   "fired:rest"
   "fired:negation"
-  "questions:negation"
+  "questions:negation breaks"
+  "agree:others"
 )
 read -ra packages <<<"${parts[*]}"
 
@@ -32,23 +34,27 @@ module() { (cd "$root" && go list -m) || die "go list failed: cannot name the mo
 
 # check_scope: the lists and the folders under internal/ must match, one for one.
 check_scope() {
-  local found prefix name entry unit bad=0
-  local -a mutated=() halves=() listed=()
+  local found prefix name entry unit shares bad=0
+  local -a mutated=() shared=() listed=()
   prefix=$(module)/internal/
   found=$(cd "$root" && go list -f '{{.ImportPath}}' ./internal/...) || die "go list failed: cannot name the packages"
   for unit in "${packages[@]}"; do
     [ "$(grep -cxF "$unit" <(printf '%s\n' "${packages[@]}"))" -eq 1 ] || { say "$unit: in the parts twice" && bad=1; }
     case $unit in
-      *:negation | *:rest) halves+=("${unit%:*}") ;;
+      *:*) shared+=("${unit%:*}") ;;
       *) mutated+=("$unit") ;;
     esac
   done
-  # Here mutated holds only the units without a half.
+  # Here mutated holds only the packages that are not in shares.
   local whole=" ${mutated[*]} "
-  for name in "${halves[@]}"; do
-    [[ " ${packages[*]} " == *" $name:negation "* && " ${packages[*]} " == *" $name:rest "* ]] ||
-      { say "$name: one half is in no part" && bad=1; }
-    [[ $whole != *" $name "* ]] || { say "$name: whole and in halves" && bad=1; }
+  for name in $(printf '%s\n' "${shared[@]}" | LC_ALL=C sort -u); do
+    shares=$(printf '%s\n' "${packages[@]}" | sed -n "s/^$name://p" | LC_ALL=C sort | tr '\n' ' ')
+    # These two sets have every kind of mutant once.
+    case $shares in
+      'negation rest ' | 'negation others swaps ') ;;
+      *) say "$name: its shares do not make a whole: ${shares% }" && bad=1 ;;
+    esac
+    [[ $whole != *" $name "* ]] || { say "$name: whole and in shares" && bad=1; }
     mutated+=("$name")
   done
   for entry in "${unmutated[@]}"; do

@@ -1,7 +1,7 @@
 package agree
 
-// Row 8 asks pages of a list. package fired lets only runs of row 1 through, so what agree does with a
-// page is tried on the parts that come after it.
+// Row 8 asks pages of a list. These tests try what agree does with a page on the parts that come after
+// package fired.
 
 import (
 	"slices"
@@ -110,8 +110,7 @@ func TestTheQuestionsAreThoseOfTheRow(t *testing.T) {
 	}
 }
 
-// The verdicts of Judge ask them that way too. Package fired lets only row 1 through today, so the
-// row is changed after it was asked.
+// The verdicts of Judge ask them that way too: the row is changed after package fired was asked.
 func TestTheVerdictsAskTheQuestionsOfTheRow(t *testing.T) {
 	t.Parallel()
 	f := readFolder(good(fired.Twin, "id1").write(t))

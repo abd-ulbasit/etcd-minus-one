@@ -9,7 +9,7 @@ All code here is written and reviewed by Claude, and merged without waiting for 
 gets built and must be able to explain every part. That makes two things matter more than speed: code that is easy
 to read, and checks that can be trusted.
 
-1. **The PRD decides.** [docs/PRD.md](docs/PRD.md) says what to build and what not to. The owner accepted it on 2026-12-23 and said yes to every milestone, in order. If the code and the PRD disagree, the PRD changes first, in a pull request of its own that says why. If one of its stop rules applies, stop and tell the owner.
+1. **The PRD decides.** [docs/PRD.md](docs/PRD.md) says what to build and what not to. The owner accepted it on 2026-12-23. On 2026-12-26 the owner decided to stop after milestone 2 for now: start no later milestone without a new yes from the owner. If the code and the PRD disagree, the PRD changes first, in a pull request of its own that says why. If one of its stop rules applies, stop and tell the owner.
 2. **Keep the judge apart.** The judge is the fixed definitions and milestones in the PRD, everything in `specs/`, and every check that decides pass or fail. A change to it gets a pull request of its own, never mixed with the code it judges, and says what becomes stricter or clearer. Making it weaker needs the owner's yes. Nobody but the owner touches the owner's predictions.
 3. **A check counts only after it has failed.** For every new check, show it catching a mistake planted on purpose, in the same change.
 4. **`docs/NOTEBOOK.md` belongs to the owner.** Claude may add an empty entry to fill in. It never writes the predictions or the explanations.

@@ -43,7 +43,7 @@ func good(t testing.TB) string {
 	for _, n := range []string{"1", "2"} {
 		put(t, filepath.Join(dir, "b", "apiserver-"+n+".log"), "run id1\ntext\n")
 	}
-	setting := &record.Setting{}
+	setting := &record.Setting{Flag: record.FlagSkipChange, Target: "DELETE:/registry/configmaps/default/ghost"}
 	run := func(part, commit string, s *record.Setting) record.Run {
 		return record.Run{ID: "id1", Part: part, Commit: commit, Setting: s}
 	}
@@ -260,5 +260,96 @@ func TestErrorAboutTheSavedRunNamesItsFolder(t *testing.T) {
 	want := filepath.Join(dir, "a", "saved")
 	if f := Read(dir, known); len(f.Problems) != 1 || !strings.Contains(f.Problems[0], want) {
 		t.Errorf("want %q in %q", want, f.Problems)
+	}
+}
+
+// RowOf reads want.json alone and takes a row under the same rules as Read.
+func TestRowOf(t *testing.T) {
+	dir := t.TempDir()
+	for text, want := range map[string]int{`{"row":2,"variant":"twin","run":"x"}`: 2, `{"row":10}`: 0, `{`: 0} {
+		if err := os.WriteFile(filepath.Join(dir, "want.json"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := RowOf(dir, []int{1, 2}); got != want {
+			t.Errorf("%s: row %d, want %d", text, got, want)
+		}
+	}
+}
+
+// What run A saved is judged only when want.json and the log of run A tell of one row. A folder of
+// another row could otherwise have what etcd's validator found printed as if it were of row 1. A run
+// with no flag is one of row 7, or a clean run.
+func TestSavedOfAnotherRowIsNotJudged(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		want, flag string
+		row        int
+		judged     bool
+	}{
+		"the row of the log":    {`{"row":1,"variant":"twin","run":"id1"}`, record.FlagSkipChange, 1, true},
+		"another row":           {`{"row":2,"variant":"twin","run":"id1"}`, record.FlagSkipChange, 2, false},
+		"the row twice":         {`{"row":2,"variant":"twin","run":"id1","row":1}`, record.FlagSkipChange, 0, false},
+		"twice in other case":   {`{"row":2,"variant":"twin","run":"id1","Row":1}`, record.FlagSkipChange, 0, false},
+		"a break with no flag":  {`{"row":1,"variant":"break","run":"id1"}`, "", 1, false},
+		"a twin with no flag":   {`{"row":1,"variant":"twin","run":"id1"}`, "", 1, false},
+		"a clean run":           {`{"row":1,"variant":"clean","run":"id1"}`, "", 1, true},
+		"clean, with a flag":    {`{"row":1,"variant":"clean","run":"id1"}`, record.FlagSwapChange, 1, false},
+		"row 7, which has none": {`{"row":7,"variant":"break","run":"id1"}`, "", 7, true},
+	} {
+		dir := good(t)
+		put(t, filepath.Join(dir, "want.json"), c.want)
+		lines(t, filepath.Join(dir, "a", "minus.jsonl"), record.MinusFile,
+			record.Run{ID: "id1", Part: "A", Commit: "c1", Format: record.Format2, Setting: &record.Setting{Flag: c.flag}})
+		f := Read(dir, []int{1, 2, 7})
+		if judged := f.Saved.Name != ""; f.RowNumber != c.row || judged != c.judged {
+			t.Errorf("%s: row %d, want %d, judged %v, want %v: %q", name, f.RowNumber, c.row, judged, c.judged, f.Problems)
+		}
+	}
+}
+
+// Without the observation nobody knows whether etcd was stopped, so a run that calls itself clean may be
+// a break of row 7.
+func TestSavedIsNotJudgedWithoutTheObservation(t *testing.T) {
+	t.Parallel()
+	dir := good(t)
+	put(t, filepath.Join(dir, "want.json"), `{"row":1,"variant":"clean","run":"id1"}`)
+	lines(t, filepath.Join(dir, "a", "minus.jsonl"), record.MinusFile,
+		record.Run{ID: "id1", Part: "A", Commit: "c1", Setting: &record.Setting{}})
+	if f := Read(dir, []int{1}); f.Saved.Name == "" {
+		t.Fatalf("the whole folder is not judged: %q", f.Problems)
+	}
+	if err := os.Remove(filepath.Join(dir, "b", "observation.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if f := Read(dir, []int{1}); f.Saved.Name != "" {
+		t.Errorf("judged without the observation: %q", f.Problems)
+	}
+}
+
+// A folder with files of two runs is refused in the end. What run A saved may be of a row whose answers
+// must not be shown, so nothing is judged before the run IDs are compared.
+func TestSavedOfTwoRunsIsNotJudged(t *testing.T) {
+	t.Parallel()
+	for name, mix := range map[string]func(t *testing.T, dir string){
+		"the metrics are of another run": func(t *testing.T, dir string) {
+			lines(t, filepath.Join(dir, "b", "metrics.jsonl"), record.MetricsFile, record.Run{ID: "id2", Part: "B", Commit: "c1"})
+		},
+		"what run A saved is of another run": func(t *testing.T, dir string) {
+			if err := os.RemoveAll(filepath.Join(dir, "a", "saved")); err != nil {
+				t.Fatal(err)
+			}
+			saved(t, filepath.Join(dir, "a", "saved"), "id2")
+		},
+	} {
+		dir := good(t)
+		if f := Read(dir, []int{1}); f.Saved.Name == "" || len(f.Problems) != 0 {
+			t.Fatalf("the whole folder is not judged: %q", f.Problems)
+		}
+		mix(t, dir)
+		f := Read(dir, []int{1})
+		if f.Saved.Name != "" {
+			t.Errorf("%s: judged all the same", name)
+		}
+		refused(t, f, "run IDs differ")
 	}
 }

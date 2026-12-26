@@ -261,7 +261,7 @@ func TestBreakWhoseLaterMessageNeverReachedTheClientOfRunA(t *testing.T) {
 	t.Parallel()
 	f := good(fired.Break, "id1")
 	f.logA = cutRightAfter(f.logA)
-	if _, err := fired.Check(f.logA, wantFlag(rows.All()[0], fired.Break)); err != nil {
+	if _, err := fired.CheckRow(f.logA, rows.All()[0], fired.Break); err != nil {
 		t.Fatalf("this test is about a log that fired accepts: %v", err)
 	}
 	// The client of run A got neither the delete nor the change after it.
@@ -276,7 +276,7 @@ func TestBreakWhoseLaterMessageNeverReachedTheClientOfRunB(t *testing.T) {
 	t.Parallel()
 	f := good(fired.Break, "id1")
 	f.logB = cutRightAfter(f.logB)
-	if _, err := fired.Check(f.logB, wantFlag(rows.All()[0], fired.Break)); err != nil {
+	if _, err := fired.CheckRow(f.logB, rows.All()[0], fired.Break); err != nil {
 		t.Fatalf("this test is about a log that fired accepts: %v", err)
 	}
 	f.without(func(l record.ObservationLine) bool {
