@@ -65,8 +65,9 @@ func (f *fake) record(string, string, plan) ([]report.ClientReport, []model.Etcd
 
 func (f *fake) responses() *[]model.WatchResponse { return &f.reports[1].Watch[0].Responses }
 
+func header(revision int64) *pb.ResponseHeader { return &pb.ResponseHeader{Revision: revision} }
+
 func history() *fake {
-	header := func(revision int64) *pb.ResponseHeader { return &pb.ResponseHeader{Revision: revision} }
 	h := model.NewAppendableHistory(identity.NewIDProvider())
 	h.AppendRange(keep, "", 0, 0, false, 1, 2, &clientv3.GetResponse{Header: header(1)}, nil)
 	h.AppendPut(keep, "v1", 3, 4, &clientv3.PutResponse{Header: header(2)}, nil)

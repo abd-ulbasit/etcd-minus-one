@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,20 +80,41 @@ func TestPlanRefusesWhatContradicts(t *testing.T) {
 	}
 }
 
+// askedOnce is an address where nothing answers, and a context that ends when it is first asked. So a
+// wait for an answer ends by that event, not by how long the command before it took.
+func askedOnce(t *testing.T) (context.Context, string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	// The minute only ends a test that hangs.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	go func() {
+		if asked, err := listener.Accept(); err == nil {
+			cancel()
+			_ = asked.Close()
+		}
+	}()
+	return ctx, listener.Addr().String()
+}
+
 // The script is run with the step as lab/etcd.sh takes it. Nothing answers, so the wait fails.
 func TestEtcdStepsRunsTheCommandWithTheStepAndWaitsForAnAnswer(t *testing.T) {
 	said := filepath.Join(t.TempDir(), "said")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	err := etcdSteps("echo >"+said, "127.0.0.1:1")(ctx, logs.WhatPutBackOld)
+	ctx, endpoint := askedOnce(t)
+	err := etcdSteps("echo >"+said, endpoint)(ctx, logs.WhatPutBackOld)
 	if err == nil || !strings.Contains(err.Error(), `after "put-back old": no answer`) {
 		t.Errorf("got %v", err)
 	}
 	if got, err := os.ReadFile(said); err != nil || string(got) != "put-back old\n" {
 		t.Errorf("the command got %q, %v", got, err)
 	}
-	err = etcdSteps("false", "127.0.0.1:1")(ctx, logs.WhatCopy)
-	if err == nil || !strings.Contains(err.Error(), `running "false" for "copy"`) {
+	ctx, endpoint = askedOnce(t)
+	err = etcdSteps("false", endpoint)(ctx, logs.WhatCopy)
+	if err == nil || !strings.Contains(err.Error(), `running "false" for "copy": exit status 1`) {
 		t.Errorf("a command that fails: got %v", err)
 	}
 }

@@ -12,11 +12,11 @@ parts=(
   "agree:swaps"
   "agree:negation"
   "questions:rest noticed"
-  "record storejudge runfolder follow rows runshape"
+  "record storejudge runfolder follow rows"
   "fired:rest"
   "fired:negation"
   "questions:negation breaks"
-  "agree:others"
+  "agree:others runshape"
 )
 read -ra packages <<<"${parts[*]}"
 

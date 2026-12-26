@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -15,9 +16,11 @@ import (
 	"go.etcd.io/etcd/tests/v3/robustness/client"
 	"go.etcd.io/etcd/tests/v3/robustness/identity"
 	"google.golang.org/grpc"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
-// standIn is as much of etcd as the traffic of a small row asks for. It sends watch messages only
+// standIn is as much of etcd as the traffic of a row that only puts asks for. It sends watch messages only
 // when it is asked for progress, so that a test decides what "up to date" overtakes.
 type standIn struct {
 	pb.UnimplementedKVServer
@@ -150,9 +153,18 @@ func against(t *testing.T, s *standIn, row int, outages ...string) (*story, []in
 		}
 		t.Cleanup(func() { _ = clients[i].Close() })
 	}
-	story := &story{ctx: ctx, writer: clients[0], second: clients[0], mod: map[string]int64{},
-		outages: outages, stopEtcd: func(context.Context, string) error { return nil }}
-	story.row = planFor(t, row).row
+	story := &story{ctx: ctx, writer: clients[0], second: clients[0], mod: map[string]int64{}, outages: outages}
+	if story.row, err = rows.ByNumber(row); err != nil {
+		t.Fatal(err)
+	}
+	// etcd is not stopped here. A step is refused if the watch was not up to date when it was taken.
+	story.stopEtcd = func(_ context.Context, what string) error {
+		if story.watch.change < story.last || story.watch.progress < story.last {
+			return fmt.Errorf("%q when the watch had the change at %d and progress at %d, want %d", what,
+				story.watch.change, story.watch.progress, story.last)
+		}
+		return nil
+	}
 	err = story.traffic(clients[1])
 	var seen []int64
 	for _, watch := range clients[1].Report().Watch {
@@ -163,15 +175,6 @@ func against(t *testing.T, s *standIn, row int, outages ...string) (*story, []in
 		}
 	}
 	return story, seen, err
-}
-
-func planFor(t *testing.T, row int) plan {
-	t.Helper()
-	p, err := options{row: []string{"", "1", "2", "3", "4"}[row], variant: "twin"}.plan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
 }
 
 // Issue 75: etcd could put several changes into one message if the writes start before it has the watch.
@@ -204,5 +207,13 @@ func TestTrafficFailsWhenAStepOfLabEtcdWasNotTaken(t *testing.T) {
 	_, _, err := against(t, &standIn{}, 4, "copy")
 	if err == nil || !strings.Contains(err.Error(), "0 of the steps") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// Row 7: the watch must have every change, and progress up to it, before etcd is stopped, both times.
+func TestEtcdIsStoppedOnlyWhenTheWatchHasEverything(t *testing.T) {
+	story, _, err := against(t, &standIn{}, 7, "copy", "put-back now")
+	if err != nil || story.taken != 2 {
+		t.Errorf("%d steps taken, %v", story.taken, err)
 	}
 }
