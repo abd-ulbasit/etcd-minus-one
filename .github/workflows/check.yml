@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+    # Only these: a run against another branch tests other files, and scripts/tested-tree.sh would take it
+    # for a run against main once the pull request is pointed there.
+    branches: [main]
     # ready_for_review: a draft that is marked ready runs every job.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -23,9 +26,11 @@ concurrency:
 # A commit of main skips the jobs that a pull request passed on exactly the same files
 # (scripts/tested-tree.sh). It always runs the mutation tests: main tries every package, a pull request
 # only those it can reach.
-# Not more than eight jobs of this repository run at once. A pull request has seven at most: check, specs
-# and then baseline in its place, five of mutants, and row1 in the place of check. That leaves one for
-# main, or for row1.yml. Nothing here can hold two pull requests to one limit.
+# Not more than eight jobs of this repository should run at once (issue 25). A pull request has seven at
+# most: check, specs and then baseline in its place, five of mutants, and row1 in the place of check.
+# That leaves one for the mutation tests of main, or for row1.yml on a pull request, which says five
+# there still. A commit of main that has to run everything takes two more, for some minutes. Nothing
+# here can hold two pull requests to one limit.
 jobs:
   changes:
     runs-on: ubuntu-latest

@@ -121,7 +121,8 @@ done
 TESTED=true gate success skipped skipped skipped success skipped ||
   { echo "affected-test.sh: gate.sh failed though four tested jobs were skipped" >&2 && failed=1; }
 for bad in 'success skipped skipped skipped success success' 'skipped skipped skipped skipped skipped success' \
-  'success skipped skipped skipped failure skipped' 'success success success'; do
+  'success skipped skipped skipped failure skipped' 'success skipped skipped skipped failure success' \
+  'success success success'; do
   # shellcheck disable=SC2086 # one word for each job
   ! TESTED=true gate $bad || { echo "affected-test.sh: gate.sh passed a tested commit with $bad" >&2 && failed=1; }
 done
@@ -131,9 +132,11 @@ done
 # What the workflow does with these cannot be run here, so its lines must be exactly these: what starts
 # it, which jobs wait for which, when each runs, what it runs, where the answers come from, which
 # commit is checked out, what a pull request leaves untried, what main need not run again, and how many
-# jobs run at once: seven on a pull request, so that main or row1.yml can run one beside it.
+# jobs run at once: seven on a pull request, so that the mutation tests of main or row1.yml can run one
+# beside it.
 want=$(
   cat <<'END'
+    branches: [main]
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -219,7 +222,7 @@ row1_job() {
 # workflow_problems FILE: print what is wrong with the workflow.
 workflow_problems() {
   local got parts n i jobs needed
-  got=$(grep -E '(needs|if|RESULTS|TESTED|include|exclude|types|branches|group|cancel-in-progress|ref|repository|matrix|max-parallel|AFFECTED|fetch-depth):|outputs\.|scripts/(affected|gate|scrub|tested)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
+  got=$(grep -E '(needs|if|RESULTS|TESTED|include|exclude|types|branches|branches-ignore|paths|paths-ignore|group|cancel-in-progress|ref|repository|matrix|max-parallel|AFFECTED|fetch-depth):|outputs\.|scripts/(affected|gate|scrub|tested)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
   if [ "$got" != "$want" ]; then
     echo 'not the expected lines (< expected, > in the file):'
     diff <(echo "$want") <(echo "$got") || true
@@ -281,6 +284,10 @@ plant 'expected lines' sed 's/^          TESTED: .*/          TESTED: true/'
 plant 'expected lines' sed 's/"\$GITHUB_SHA" |/HEAD |/'
 plant 'expected lines' sed "s/outputs.check != 'false'/outputs.check == 'true'/"
 plant 'expected lines' sed '/^    branches: /d'
+# A run against another branch than main would pass for one that tested the files of main.
+plant 'expected lines' awk '/^  pull_request:/ { on = 1 } on && /^    branches: / { on = 0; next } { print }'
+plant 'expected lines' awk '{ print } /^  push:/ { print "    paths-ignore: [docs/**]" }'
+plant 'expected lines' awk '{ print } /^  pull_request:/ { print "    paths-ignore: [docs/**]" }'
 plant 'expected lines' sed '/^concurrency:/,/^  cancel-in-progress: /d'
 plant 'expected lines' awk '{ print } /^  baseline:/ { print "    strategy:\n      matrix:\n        n: [1, 2, 3]" }'
 plant 'expected lines' sed 's/make check$/make vet/'
