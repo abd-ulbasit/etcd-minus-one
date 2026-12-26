@@ -9,7 +9,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutants-scope-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export GOTOOLCHAIN=local GOWORK=off MUTANTS_GOCACHE=${MUTANTS_GOCACHE:-$tmp/cache} MUTANTS_COEFFICIENT=200
 
-judge=(agree breaks fired follow noticed questions record rows runfolder storejudge)
+judge=(agree breaks fired follow noticed questions record rows runfolder runshape storejudge)
 others=(fakeetcd minus observe replay shape)
 failed=0
 fail() { echo "mutants-scope-test.sh: $*" >&2 && failed=1; }
@@ -63,7 +63,7 @@ expect fail 'record: in no part' check
 # The shares of a package have to make a whole: negation and rest, or negation, swaps and others.
 scope 's/"fired:rest"/"runfolder"/'
 expect fail 'fired: its shares do not make a whole: negation$' check
-scope 's/"agree:others"/"runfolder"/'
+scope 's/"agree:others /"runfolder /'
 expect fail 'agree: its shares do not make a whole: negation swaps$' check
 scope 's/"agree:swaps"/"agree:rest"/'
 expect fail 'agree: its shares do not make a whole: negation others rest$' check
@@ -148,7 +148,7 @@ reaches() {
   change "$@"
   tried "$want" "$*"
 }
-all='agree:negation agree:others agree:swaps breaks fired:negation fired:rest follow noticed questions:negation questions:rest record rows runfolder storejudge'
+all='agree:negation agree:others agree:swaps breaks fired:negation fired:rest follow noticed questions:negation questions:rest record rows runfolder runshape storejudge'
 reaches 'agree:negation agree:others agree:swaps fired:negation fired:rest follow noticed questions:negation questions:rest record' internal/record/p.go
 reaches 'breaks' internal/breaks/p_test.go
 reaches 'questions:negation questions:rest' internal/questions/testdata/a.json

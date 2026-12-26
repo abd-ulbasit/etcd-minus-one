@@ -4,188 +4,156 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
+	"slices"
 
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/tests/v3/robustness/client"
-	"go.etcd.io/etcd/tests/v3/robustness/model"
-	"go.etcd.io/etcd/tests/v3/robustness/report"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runshape"
 )
 
-// The break of the first row hides the delete of ghost. keep is written once more after it, because a
-// change that is missing is only proven lost when something later arrives.
+// The keys and values are those that the rules of internal/runshape look for.
 const (
-	keep  = "/registry/configmaps/default/keep"
-	ghost = "/registry/configmaps/default/ghost"
+	keep      = runshape.Keep
+	ghost     = runshape.Ghost
+	lastValue = runshape.LastValue
 )
 
-// traffic creates, updates, deletes and reads two keys while a second client watches them.
-// It returns once the watch has been told that it is up to date with the last write.
-func traffic(ctx context.Context, writer, watcher *client.RecordingClient) error {
+// story is one run of the traffic. After the first failure its steps do nothing more, so that the
+// steps of a row read one under the other and the first error is the one reported.
+type story struct {
+	ctx      context.Context
+	row      rows.Row
+	writer   *client.RecordingClient
+	second   *client.RecordingClient // writes in row 5 only
+	watch    *follower
+	outages  []string // the steps of lab/etcd.sh that this run takes
+	taken    int      // how many of them it has taken
+	stopEtcd func(ctx context.Context, what string) error
+	mod      map[string]int64 // the revision at which each key was last written, as far as we know
+	last     int64            // of the latest write that etcd accepted
+	err      error
+}
+
+// traffic is the frame that every row has: a first read of the empty store, a few writes, reads now
+// and at an older revision, the row's part, a last write, and then the watch until it has that write.
+func (s *story) traffic(watcher *client.RecordingClient) error {
 	// The validators want proof that the store was empty: a read that sees revision 1.
-	if _, err := writer.Get(ctx, keep); err != nil {
+	if _, err := s.writer.Get(s.ctx, keep); err != nil {
 		return fmt.Errorf("first read: %w", err)
 	}
-	watchCtx, stop := context.WithCancel(ctx)
+	watchCtx, stop := context.WithCancel(s.ctx)
 	defer stop()
-	responses := watcher.Watch(watchCtx, "/registry/", 2, true, true, true)
-	last, err := writes(ctx, writer)
-	if err != nil {
-		return err
+	s.watch = &follower{ask: watcher.RequestProgress,
+		responses: watcher.Watch(watchCtx, "/registry/", 1, true, true, true)}
+	// A progress message says that etcd has the watch. It sends none for a watch from a revision that
+	// is still to come, so the watch starts at 1. Before etcd has it, etcd could put several changes
+	// into one message, and a swap of minus would then move others too.
+	s.err = s.watch.until(watchCtx, 0, 1)
+	s.begin()
+	parts[s.row.Number](s)
+	s.put(keep, lastValue)
+	s.seen()
+	// A twin that never stops etcd would look like any good run.
+	if s.err == nil && s.taken != len(s.outages) {
+		s.err = fmt.Errorf("%d of the steps %q of lab/etcd.sh were taken", s.taken, s.outages)
 	}
-	if err := caughtUp(watchCtx, watcher.RequestProgress, responses, last); err != nil {
-		return err
+	if s.err != nil {
+		return s.err
 	}
 	stop()
-	for range responses { // the client records until the channel closes
+	for range s.watch.responses { // the client records until the channel closes
 	}
 	return nil
 }
 
-// writes makes the writes and reads and returns the revision of the last write.
-func writes(ctx context.Context, writer *client.RecordingClient) (int64, error) {
-	var last int64
-	var failed error
-	// write runs "if key was last changed at revision mod, then op, else read it" and wants it to be
-	// accepted or refused as said. After one failure it does nothing more.
-	write := func(key string, mod int64, op clientv3.Op, accepted bool) int64 {
-		if failed != nil {
-			return 0
-		}
-		response, err := writer.Txn(ctx).If(clientv3.Compare(clientv3.ModRevision(key), "=", mod)).
-			Then(op).Else(clientv3.OpGet(key)).Commit()
-		switch {
-		case err != nil:
-			failed = fmt.Errorf("writing %s: %w", key, err)
-			return 0
-		case response.Succeeded != accepted:
-			failed = fmt.Errorf("writing %s at revision %d: accepted is %v, want %v", key, mod, response.Succeeded, accepted)
-		}
-		last = response.Header.Revision
-		return last
+// begin makes the writes and reads before the row's part. ghost is there from the start in the rows
+// that do not create it themselves.
+func (s *story) begin() {
+	created := s.put(keep, "v1")
+	older := created
+	if !slices.Contains(s.row.Steps, rows.Create) {
+		older = s.put(ghost, "v1")
 	}
-	keepCreated := write(keep, 0, clientv3.OpPut(keep, "v1"), true)
-	ghostCreated := write(ghost, 0, clientv3.OpPut(ghost, "v1"), true)
-	keepUpdated := write(keep, keepCreated, clientv3.OpPut(keep, "v2"), true)
-	write(keep, keepCreated, clientv3.OpPut(keep, "stale"), false) // keep has changed since
-	if failed != nil {
-		return 0, failed
-	}
-	if err := reads(ctx, writer, ghostCreated); err != nil {
-		return 0, err
-	}
-	write(ghost, ghostCreated, clientv3.OpDelete(ghost), true)
-	write(keep, keepUpdated, clientv3.OpPut(keep, "v3"), true)
-	return last, failed
+	s.put(keep, "v2")
+	s.refused(keep, created, "stale") // keep has changed since
+	s.get(keep)
+	s.list("/registry/", "/registry0", 0)
+	s.list("/registry/", "/registry0", older)
 }
 
-// reads reads one key, then all keys now and at the older revision.
-func reads(ctx context.Context, writer *client.RecordingClient, older int64) error {
-	if _, err := writer.Get(ctx, keep); err != nil {
-		return fmt.Errorf("reading %s: %w", keep, err)
-	}
-	for _, revision := range []int64{0, older} {
-		if _, err := writer.Range(ctx, "/registry/", "/registry0", revision, 0, false); err != nil {
-			return fmt.Errorf("listing at revision %d: %w", revision, err)
-		}
-	}
-	return nil
-}
-
-// caughtUp asks for "you are up to date" messages until one covers revision last.
-func caughtUp(ctx context.Context, ask func(context.Context) error, responses clientv3.WatchChan, last int64) error {
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-tick.C:
-			if err := ask(ctx); err != nil {
-				return fmt.Errorf("asking for progress: %w", err)
-			}
-		case response, open := <-responses:
-			// The client closes the channel when ctx ends, so a closed channel may mean that time is over.
-			if !open && ctx.Err() == nil {
-				return fmt.Errorf("watch closed without an error before revision %d", last)
-			}
-			if !open {
-				return neverCaughtUp(ctx, last)
-			}
-			if err := response.Err(); err != nil {
-				return fmt.Errorf("watch ended early: %w", err)
-			}
-			if response.IsProgressNotify() && response.Header.Revision >= last {
-				return nil
-			}
-		case <-ctx.Done():
-			return neverCaughtUp(ctx, last)
-		}
+// seen waits until the watch has every change that was written, and a progress message that says
+// so. A change that minus hides is never the last one: the watch gets the ones written after it.
+func (s *story) seen() {
+	if s.err == nil {
+		s.err = s.watch.until(s.ctx, s.last, s.last)
 	}
 }
 
-func neverCaughtUp(ctx context.Context, last int64) error {
-	return fmt.Errorf("watch never caught up with revision %d: %w", last, ctx.Err())
+// commit runs "if key was last changed at revision mod, then op, else read it".
+func commit(ctx context.Context, c *client.RecordingClient, key string, mod int64, op clientv3.Op) (
+	*clientv3.TxnResponse, error,
+) {
+	response, err := c.Txn(ctx).If(clientv3.Compare(clientv3.ModRevision(key), "=", mod)).
+		Then(op).Else(clientv3.OpGet(key)).Commit()
+	if err != nil {
+		return nil, fmt.Errorf("writing %s at revision %d: %w", key, mod, err)
+	}
+	return response, nil
 }
 
-// checkShape refuses traffic that could not show a hidden delete of ghost. The changes are read from what
-// etcd stored, not from the watch: a change that the watch missed is for the checker to name.
-func checkShape(reports []report.ClientReport, stored []model.EtcdRequest) error {
-	before, deletes, after, last := 0, 0, 0, int64(0)
-	replay := model.NewReplay(stored)
-	for _, event := range replay.Events {
-		switch {
-		case event.Key == ghost && event.Type == model.DeleteOperation:
-			deletes++
-		case deletes == 0:
-			before++
-		default:
-			after++
-		}
-		last = event.Revision
+// write is a write that etcd must accept, or refuse, as said. It returns the revision of etcd.
+func (s *story) write(key string, mod int64, op clientv3.Op, accepted bool) int64 {
+	if s.err != nil {
+		return 0
 	}
+	response, err := commit(s.ctx, s.writer, key, mod, op)
 	switch {
-	case deletes != 1:
-		return fmt.Errorf("%s was deleted %d times, want once", ghost, deletes)
-	case before < 2:
-		return fmt.Errorf("%d changes before the delete of %s, want at least 2", before, ghost)
-	case after == 0:
-		return fmt.Errorf("no write after the delete of %s", ghost)
+	case err != nil:
+		s.err = err
+		return 0
+	case response.Succeeded != accepted:
+		s.err = fmt.Errorf("writing %s at revision %d: accepted is %v, want %v", key, mod, response.Succeeded, accepted)
+	case accepted:
+		s.mod[key], s.last = response.Header.Revision, response.Header.Revision
 	}
-	if progress := lastProgress(reports); progress < last {
-		return fmt.Errorf("the last progress message is at revision %d, want %d or later", progress, last)
-	}
-	return checkWatches(reports, replay)
+	return response.Header.Revision
 }
 
-// checkWatches refuses a watch that would give etcd's watch checks less to look at than there is: without
-// previous values PrevKV is skipped, and a change the watch never asked for cannot be found missing.
-func checkWatches(reports []report.ClientReport, replay *model.EtcdReplay) error {
-	for _, r := range reports {
-		for _, watch := range r.Watch {
-			asked := watch.Request
-			switch {
-			case !asked.WithPrevKV:
-				return errors.New("the watch does not ask for previous values")
-			case asked.Revision == 0: // "from now" may be after the first changes
-				return errors.New("the watch starts at no fixed revision")
-			case len(replay.EventsForWatch(asked)) != len(replay.Events):
-				return fmt.Errorf("the watch of %q from revision %d does not cover every change", asked.Key, asked.Revision)
-			}
-		}
-	}
-	return nil
+func (s *story) put(key, value string) int64 {
+	return s.write(key, s.mod[key], clientv3.OpPut(key, value), true)
 }
 
-// lastProgress is the highest revision a progress message named, or 0 without one.
-func lastProgress(reports []report.ClientReport) int64 {
-	revision := int64(0)
-	for _, r := range reports {
-		for _, watch := range r.Watch {
-			for _, response := range watch.Responses {
-				if response.IsProgressNotify {
-					revision = max(revision, response.Revision)
-				}
-			}
-		}
+func (s *story) refused(key string, mod int64, value string) {
+	s.write(key, mod, clientv3.OpPut(key, value), false)
+}
+
+func (s *story) remove(key string) { s.write(key, s.mod[key], clientv3.OpDelete(key), true) }
+
+func (s *story) get(key string) {
+	if s.err != nil {
+		return
 	}
-	return revision
+	if _, err := s.writer.Get(s.ctx, key); err != nil {
+		s.err = fmt.Errorf("reading %s: %w", key, err)
+	}
+}
+
+// list reads a range at a revision, 0 for the newest, and returns the revision etcd was at. A list
+// that etcd refuses because that revision is gone is an answer too: row 8 wants one.
+func (s *story) list(start, end string, revision int64) int64 {
+	if s.err != nil {
+		return 0
+	}
+	response, err := s.writer.Range(s.ctx, start, end, revision, 0, false)
+	switch {
+	case revision != 0 && errors.Is(err, rpctypes.ErrCompacted):
+		return 0
+	case err != nil:
+		s.err = fmt.Errorf("listing %s at revision %d: %w", start, revision, err)
+		return 0
+	}
+	return response.Header.Revision
 }
