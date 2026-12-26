@@ -173,11 +173,12 @@ func TestTheCommittedRunsOfRow1(t *testing.T) {
 	if first.Variant != fired.Break || first.ID != "0c8762e8073b" || first.Kubernetes != "v1.37.0" {
 		t.Errorf("%+v", first)
 	}
-	// One folder is enough to be refused, and judging is what takes the time here.
-	if one := judged("")(rows.All()[0], dirs[:1]); len(one.Blocking) == 0 || one.Signals != nil || len(one.Runs) != 1 {
+	// Judging takes the time here, once for each mutant too, and an empty folder is refused as well.
+	none := []string{t.TempDir()}
+	if one := judged("")(rows.All()[0], none); len(one.Blocking) == 0 || one.Signals != nil || len(one.Runs) != 1 {
 		t.Errorf("one run: %q %v", one.Blocking, one.Signals)
 	}
-	if set := judged(t.TempDir())(rows.All()[0], dirs[:1]); !strings.Contains(strings.Join(set.Blocking, " "), "alert rule") {
+	if set := judged(t.TempDir())(rows.All()[0], none); !strings.Contains(strings.Join(set.Blocking, " "), "alert rule") {
 		t.Errorf("a folder without alert rules: %q", set.Blocking)
 	}
 }
