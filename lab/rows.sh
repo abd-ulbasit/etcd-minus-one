@@ -5,8 +5,8 @@
 # "refused" is printed, so that the answers can be predicted first. Runs go side by side, each in its
 # own folders and on its own four ports from PORT_BASE (17300 by default). Every run has one
 # kube-apiserver. ROWS_MINUTES is the time from the row's last step to the restart, 20 by default.
-# ROWS_QUICK=1 cleans up history every 20 seconds, which no evidence may do. ROWS_OUT moves the
-# results, ROWS_NAME the folders under .lab/. ROWS_ROW1=1 is lab/row1.sh: row 1 alone, with the
+# ROWS_QUICK=1 cleans up history every 20 seconds (not for row 9), which no evidence may do. ROWS_OUT
+# moves the results, ROWS_NAME the folders under .lab/. ROWS_ROW1=1 is lab/row1.sh: row 1 alone, with the
 # names it has always had.
 #
 # It exists so that a whole row is one command. If it were wrong, a run could be judged under another
@@ -79,14 +79,15 @@ quick=${ROWS_QUICK:-}
   refuse "COMPACTION is set: a full run cleans up history every 5 minutes, unset it"
 # A single port or a flag left in the shell would change what runs, or make two runs collide.
 unset ETCD_PORT ETCD_PEER_PORT MINUS_PORT API_PORT RUN_NAME RUN_ID MINUS_FLAGS COMPACTION MINUS_BIN
-# Often enough that row 8 finds its page gone in a run of a few minutes.
+# Often enough that row 8 finds its page gone in a run of a few minutes. "one" leaves row 9 out.
 [ -z "$quick" ] || export COMPACTION=20s
 out=${ROWS_OUT:-$LAB/$caller}
 
 notes() {
   [ "$minutes" -ge 20 ] ||
     echo "This run is too short to count: $minutes minutes from the $since to the restart, not 20. It is not evidence."
-  [ -z "$quick" ] || echo "History is cleaned up every 20 seconds, not every 5 minutes. Not evidence."
+  [ -z "$quick" ] ||
+    echo "A quick run: history is cleaned up every 20 seconds, not every 5 minutes (row 9: every 5). Not evidence."
 }
 
 end_of() { echo "The end of ${1#"$ROOT"/}:" >&2; tail -n 15 "$1" >&2; }
@@ -144,6 +145,10 @@ one() {
   local row=${1%:*} variant=${1#*:} tag id raw log dest
   tag=row$row-$variant
   [ "$caller" != row1 ] || tag=$variant
+  # Row 9 reads ghost as it was before the update, in a quick run about 35 seconds after ghost was
+  # created. With 20 seconds, an API server that was slow to start has had that history cleaned up by
+  # then, the read is refused and the run fails. Row 9 needs no clean-up, so it keeps the 5 minutes.
+  [ "$row" != 9 ] || unset COMPACTION
   id=$(openssl rand -hex 6)
   raw=$LAB/$name-raw/$tag-$id
   log=$raw.log
@@ -189,7 +194,10 @@ for pair in "$@"; do
   pids+=($!)
   set +m
   i=$((i + 1))
+  [ "$interrupted" -eq 0 ] || break
 done
+# The signal may have come while a run was started, before stop knew its number.
+[ "$interrupted" -eq 0 ] || stop
 failed=0
 for i in "${!pids[@]}"; do
   # A trapped signal ends "wait" early, and the run may still be stopping its servers.

@@ -9,7 +9,8 @@
 
 # Stand-ins: a go that is first in PATH builds them in place of judge, observe and verdict. Each
 # client writes down how it was called. FAIL_A or FAIL_B names a run whose client writes all its
-# files and then fails; REFUSE one that verdict refuses; FAIL_BUILD a program that go cannot build.
+# files and then fails; REFUSE one that verdict refuses; NO_VERDICT one for which verdict gives none;
+# FAIL_BUILD a program that go cannot build.
 mkdir -p "$T/stand-ins"
 cat >"$T/stand-ins/go" <<'EOT'
 #!/usr/bin/env bash
@@ -28,6 +29,7 @@ set -e
 name=${0##*/}
 if [ "$name" = verdict ]; then # verdict run [-o FILE] DIR
   word=accepted status=0
+  case ${!#} in */"${NO_VERDICT:-}"-*) echo "the stand-in cannot judge" >&2 && exit 2 ;; esac
   case ${!#} in */"${REFUSE:-}"-*) word=refused status=1 ;; esac
   if [ "$2" = -o ]; then
     echo details >"$3"
@@ -88,7 +90,8 @@ set -e
 source "$(dirname "$0")/env.sh"
 shift
 mkdir -p "$RUN"
-echo "$RUN_NAME $PORT_BASE ${COMPACTION:-none} ${MINUS_BIN:-none} ${MINUS_FLAGS:-none}" >>"$ROOT/runs.txt"
+echo "$RUN_NAME $PORT_BASE ${COMPACTION:-none} ${MINUS_BIN:-none} ${MINUS_FLAGS:-none}" \
+  "$ETCD_PORT $ETCD_PEER_PORT $MINUS_PORT $API_PORT" >>"$ROOT/runs.txt"
 : >"$RUN/minus.jsonl"
 : >"$RUN/apiserver-1.log"
 : >"$RUN/apiserver-2.log"
@@ -136,6 +139,7 @@ in_tree lab/rows.sh "${all[@]}" || { cat "$T/out" >&2; fail "the stand-in runs o
 ! grep -q "too short to count" "$T/out" || fail "a run of 20 minutes is called too short"
 ! grep -q "Not evidence" "$T/out" || fail "a full run is called no evidence"
 [ "$(wc -l <"$tree/runs.txt")" -eq 54 ] || fail "27 runs did not start 54 times"
+[ -z "$(find "$tree/.lab/rows-raw" -mindepth 1 -type d)" ] || fail "a run that was collected left its raw folder"
 # Without the -a or -b of the part, 27 runs on 27 ports are 27 different lines.
 pairs=$(cut -d' ' -f1,2 "$tree/runs.txt" | sed 's/-[ab] / /' | sort -u)
 { [ "$(wc -l <<<"$pairs")" -eq 27 ] && [ "$(cut -d' ' -f2 <<<"$pairs" | sort -u | wc -l)" -eq 27 ]; } ||
@@ -153,7 +157,7 @@ ran() {
   id=${dir##*-}
   [ "$(cat "$dir/want.json")" = "{\"row\": $1, \"variant\": \"$2\", \"run\": \"$id\"}" ] || fail "row $1 $2: want.json: $(cat "$dir/want.json")"
   for part in a b; do
-    [ "$(grep "^rows-row$1-$2-$part " "$tree/runs.txt" | cut -d' ' -f5-)" = "$3" ] ||
+    [ "$(grep "^rows-row$1-$2-$part " "$tree/runs.txt" | cut -d' ' -f5- | sed -E 's/( [0-9]+){4}$//')" = "$3" ] ||
       fail "row $1 $2: run $part did not run with $3"
   done
   for part in a/saved/result.json b/observation.jsonl; do
@@ -183,7 +187,8 @@ started() {
   shift 3
   for pair in "$@"; do want+="$name-row${pair%:*}-${pair#*:}-a"$'\n'"$name-row${pair%:*}-${pair#*:}-b"$'\n'; done
   [ "$(cut -d' ' -f1 "$tree/runs.txt" | sort)" = "$(printf '%s' "$want" | sort)" ] || fail "other runs: $(cat "$tree/runs.txt")"
-  [ "$(cut -d' ' -f3 "$tree/runs.txt" | sort -u)" = "$compaction" ] || fail "the clean-up interval is not $compaction"
+  [ "$(grep -v -- '-row9-' "$tree/runs.txt" | cut -d' ' -f3 | sort -u)" = "$compaction" ] ||
+    fail "the clean-up interval is not $compaction"
   [ "$(gzip -dc "$tree/.lab/$name"/*/b/observation.jsonl.gz | grep -c -- "-minutes $minutes ")" -eq $# ] ||
     fail "a run did not get $minutes minutes"
 }
@@ -191,9 +196,21 @@ forget
 in_tree make rows ROWS="2 7" ROWS_QUICK=1 || { cat "$T/out" >&2; fail "make rows failed"; }
 started rows 20 none 2:break 2:twin 2:clean 7:break 7:twin 7:clean
 forget
-in_tree make rows-quick ROWS="8 3" || { cat "$T/out" >&2; fail "make rows-quick failed"; }
-started rows 2 20s 8:break 8:twin 3:break 3:twin
+in_tree env COMPACTION=9m make rows-quick ROWS="8 3 9" || { cat "$T/out" >&2; fail "make rows-quick failed"; }
+started rows 2 20s 8:break 8:twin 3:break 3:twin 9:break 9:twin
+# Row 9 reads an old revision: with 20 seconds it may be gone by then. No interval is the usual 5 minutes.
+[ "$(grep -- '-row9-' "$tree/runs.txt" | cut -d' ' -f3 | sort -u)" = none ] ||
+  fail "row 9 of a quick run does not clean up every 5 minutes: $(cat "$tree/runs.txt")"
+said "too short to count: 2 minutes"
 said "Not evidence"
+
+# What is left in the shell must not reach a run: a flag would break a clean run, a port would make
+# runs collide.
+forget
+in_tree env MINUS_FLAGS=-left=over ETCD_PORT=1 ETCD_PEER_PORT=2 MINUS_PORT=3 API_PORT=4 MINUS_BIN=/nowhere \
+  RUN_NAME=left RUN_ID=left lab/rows.sh 1:clean || { cat "$T/out" >&2; fail "a run with leftovers in the shell failed"; }
+[ "$(cat "$tree/runs.txt")" = "$(printf "rows-row1-clean-%s 17500 none $minus none 17500 17502 17501 17503\n" a b)" ] ||
+  fail "leftovers of the shell reached a run: $(cat "$tree/runs.txt")"
 
 # For rows 2 to 9 a failed step shows the end of its log, but for run B only its name.
 forget
@@ -212,6 +229,34 @@ forget
 ! REFUSE=row2-break in_tree lab/rows.sh 2:break 2:twin || fail "rows.sh passed although verdict refused one run"
 said "refused by the stand-in"
 said "accepted by the stand-in"
+forget
+! NO_VERDICT=row2-break in_tree lab/rows.sh 2:break || fail "rows.sh passed although verdict gave no verdict"
+said "row2-break: no verdict was given"
+said "the stand-in cannot judge"
+
+# A signal that arrives while the runs are being started stops all of them. The copy sends it to
+# itself right before or right after it notes the number of the second run. A run that the signal does
+# not reach comes to its end, writes that down, and rows.sh waits for it.
+sed 's/^  pids+=(\$!)$/  [ "$i" != "${BEFORE:-}" ] || kill -TERM $$\
+&\
+  echo "$i" >>launched; [ "$i" != "${AFTER:-}" ] || kill -TERM $$/' "$tree/lab/rows.sh" >"$tree/lab/signalled.sh"
+[ "$(grep -c 'kill -TERM \$\$' "$tree/lab/signalled.sh")" -eq 2 ] || fail "rows.sh no longer notes a run where this test looks"
+cat >"$tree/lab/run.sh" <<'EOT'
+#!/usr/bin/env bash
+sleep 10
+echo "$RUN_NAME" >>"$(dirname "$0")/../went-on.txt"
+EOT
+chmod +x "$tree/lab/signalled.sh"
+for when in BEFORE AFTER; do
+  forget
+  rm -f "$tree/launched" "$tree/went-on.txt"
+  status=0
+  in_tree env "$when=1" lab/signalled.sh 1:clean 2:clean 3:clean 4:clean || status=$?
+  [ "$status" -eq 130 ] || { cat "$T/out" >&2; fail "signal $when a run was noted: exit $status, want 130"; }
+  [ ! -e "$tree/went-on.txt" ] || fail "signal $when a run was noted: these went on: $(cat "$tree/went-on.txt")"
+  [ "$(cat "$tree/launched")" = "$(printf '0\n1')" ] ||
+    fail "signal $when a run was noted: more runs were started after it: $(cat "$tree/launched")"
+done
 
 # lab/row1.sh from end to end, in seconds: minus and the servers are the real ones.
 results=$T/row1
@@ -268,7 +313,8 @@ rm -rf "$LAB"/test-rows*
 free "$ports"
 
 # Stopped half way, row1 must take the servers of every variant with it. A variant that the signal
-# does not reach goes on to its end, which with 1 minute comes soon enough for a test.
+# does not reach goes on to its end, which with 1 minute comes soon enough for a test. Its shell holds
+# the signal back until then, so it never says "run B done": the restart of its API server shows it.
 # Not through row1 above: $! must be the script itself and not a shell around it.
 ROW1_OUT=$results ROW1_NAME=test-row1 ROW1_MINUTES=1 PORT_BASE=$ports "$ROOT/lab/row1.sh" clean twin >"$T/out" 2>&1 & stopped=$!
 for variant in clean twin; do
@@ -281,6 +327,10 @@ wait "$stopped" || status=$?
 [ "$status" -ne 0 ] || fail "a stopped row1 says that all went well"
 said "stopped by a signal, nothing collected from the unfinished variants, files are in .lab/test-row1-raw"
 ! grep -q "run B done" "$T/out" || { cat "$T/out" >&2; fail "a variant of a stopped row1 went on to its end"; }
+for variant in clean twin; do
+  [ ! -e "$LAB/test-row1-$variant-b/apiserver-2.log" ] ||
+    fail "$variant of a stopped row1 went on to restart its kube-apiserver: the signal did not reach it"
+done
 free "$ports"
 free $((ports + 4))
 nothing_collected
