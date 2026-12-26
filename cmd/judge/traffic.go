@@ -11,14 +11,14 @@ import (
 	"go.etcd.io/etcd/tests/v3/robustness/client"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runshape"
 )
 
-// keep is written once more after the row's part, because a change that is missing is only proven
-// lost when something later arrives. lastValue is what that last write puts.
+// The keys and values are those that the rules of internal/runshape look for.
 const (
-	keep      = "/registry/configmaps/default/keep"
-	ghost     = "/registry/configmaps/default/ghost"
-	lastValue = "v3"
+	keep      = runshape.Keep
+	ghost     = runshape.Ghost
+	lastValue = runshape.LastValue
 )
 
 // story is one run of the traffic. After the first failure its steps do nothing more, so that the
@@ -29,7 +29,8 @@ type story struct {
 	writer   *client.RecordingClient
 	second   *client.RecordingClient // writes in row 5 only
 	watch    *follower
-	outages  []string // the steps of lab/etcd.sh still to take
+	outages  []string // the steps of lab/etcd.sh that this run takes
+	taken    int      // how many of them it has taken
 	stopEtcd func(ctx context.Context, what string) error
 	mod      map[string]int64 // the revision at which each key was last written, as far as we know
 	last     int64            // of the latest write that etcd accepted
@@ -55,6 +56,10 @@ func (s *story) traffic(watcher *client.RecordingClient) error {
 	parts[s.row.Number](s)
 	s.put(keep, lastValue)
 	s.seen()
+	// A twin that never stops etcd would look like any good run.
+	if s.err == nil && s.taken != len(s.outages) {
+		s.err = fmt.Errorf("%d of the steps %q of lab/etcd.sh were taken", s.taken, s.outages)
+	}
 	if s.err != nil {
 		return s.err
 	}

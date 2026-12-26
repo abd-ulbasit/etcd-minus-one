@@ -11,7 +11,7 @@ parts=(
   "agree:rest"
   "agree:negation breaks noticed"
   "questions:rest"
-  "record storejudge runfolder follow rows"
+  "record storejudge runfolder follow rows runshape"
   "fired:rest"
   "fired:negation"
   "questions:negation"

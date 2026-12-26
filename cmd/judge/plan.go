@@ -51,9 +51,12 @@ func (p plan) check(o options) error {
 	switch {
 	case o.expect != "":
 		return errors.New("with -row the name comes from internal/rows, so -expect cannot go with it")
-	case o.etcdCommand != "" && (!restarts || o.load != ""):
-		return errors.New("-etcd-command is only run by the traffic of row 7, so it would be ignored")
-	case o.etcdCommand == "" && restarts && p.variant != fired.Clean && o.load == "":
+	// A saved folder does not say which row it is of, and some rows have the same traffic.
+	case o.load != "":
+		return errors.New("-load cannot go with -row: nothing shows that the saved folder is of that row")
+	case o.etcdCommand != "" && (!restarts || p.variant == fired.Clean):
+		return errors.New("-etcd-command is only run by the break and twin of row 7, so it would be ignored")
+	case o.etcdCommand == "" && restarts && p.variant != fired.Clean:
 		return fmt.Errorf("the %s of row %d stops etcd, so it needs -etcd-command", p.variant, p.row.Number)
 	}
 	return nil

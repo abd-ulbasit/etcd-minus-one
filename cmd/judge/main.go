@@ -1,9 +1,9 @@
 // Command judge is run A of a row: it sends the row's little traffic of its own to etcd with the
 // client from etcd's robustness tests, then asks etcd's validators whether the answers kept etcd's
 // promises. The list of what etcd really stored is read from etcd's own log on disk (the WAL).
-// internal/storejudge holds the verdict and internal/rows says which one a row wants. This command
-// makes the traffic, refuses traffic that did not come out as needed, saves what was judged when
-// asked, and can judge a saved folder again.
+// internal/storejudge holds the verdict, internal/rows says which one a row wants and internal/runshape
+// whether the traffic came out as the row needs. This command makes the traffic, saves what was judged
+// when asked, and can judge a saved folder again.
 //
 // It exists to show that a flag of minus breaks the promise it says it breaks, and that without it
 // the judge passes. If its traffic missed the row's situation, or it passed a history it should
@@ -26,6 +26,8 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
 
+const defaultEndpoint = "127.0.0.1:21791"
+
 type options struct {
 	endpoint, dataDir, expect, save, load, runID string
 	row, variant, etcdCommand                    string // empty if not given
@@ -42,6 +44,9 @@ func run(o options, record recorder) error {
 	}
 	if o.load != "" && o.save != "" {
 		return errors.New("-load judges a saved folder, so it cannot go with -save")
+	}
+	if o.load != "" && (o.endpoint != "" || o.dataDir != "") {
+		return errors.New("-load judges a saved folder, so -endpoint and -data-dir would be ignored")
 	}
 	if o.save != "" && o.runID == "" {
 		return errors.New("-save needs -run, the ID of this run")
@@ -65,7 +70,7 @@ func run(o options, record recorder) error {
 // parse reads the command line. A flag given twice or a word left over is refused: a run would then
 // not be what its command seems to say.
 func parse(args []string, out io.Writer) (options, error) {
-	o := options{endpoint: "127.0.0.1:21791"}
+	o := options{}
 	f := flag.NewFlagSet("judge", flag.ContinueOnError)
 	f.SetOutput(out)
 	given := map[string]bool{}
@@ -73,7 +78,7 @@ func parse(args []string, out io.Writer) (options, error) {
 		into        *string
 		name, usage string
 	}{
-		{&o.endpoint, "endpoint", "address of etcd, or of minus in front of it (default 127.0.0.1:21791)"},
+		{&o.endpoint, "endpoint", "address of etcd, or of minus in front of it (default " + defaultEndpoint + ")"},
 		{&o.dataDir, "data-dir", "etcd's data folder, which must start empty"},
 		{&o.row, "row", "the row of the table whose traffic to make; without it, row 1 judged by -expect"},
 		{&o.variant, "variant", "with -row: break, twin or clean"},

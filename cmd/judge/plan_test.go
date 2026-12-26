@@ -10,12 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"go.etcd.io/etcd/tests/v3/robustness/report"
-
 	logs "github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
-
-type reportsOf = []report.ClientReport
 
 func planFrom(args string) (plan, error) {
 	o, err := parse(strings.Fields(args), io.Discard)
@@ -44,8 +41,6 @@ func TestPlanSaysWhichRowAndName(t *testing.T) {
 			[]string{logs.WhatCopy, logs.WhatPutBackOld}},
 		{"-row 7 -variant twin -etcd-command e", 7, "pass", []string{logs.WhatCopy, logs.WhatPutBackNow}},
 		{"-row 7 -variant clean", 7, "pass", nil},
-		{"-row 7 -variant clean -etcd-command e", 7, "pass", nil},
-		{"-row 7 -variant break -load d", 7, "linearization", []string{logs.WhatCopy, logs.WhatPutBackOld}},
 	} {
 		p, err := planFrom(c.args)
 		if err != nil || p.row.Number != c.row || p.expect != c.expect || !slices.Equal(p.outages(), c.outages) {
@@ -63,7 +58,10 @@ func TestPlanRefusesWhatContradicts(t *testing.T) {
 		"-variant twin":                                 "needs -row",
 		"-etcd-command e":                               "needs -row 7",
 		"-row 2 -variant break -etcd-command e":         "would be ignored",
-		"-row 7 -variant break -load d -etcd-command e": "would be ignored",
+		"-row 7 -variant break -load d -etcd-command e": "cannot go with -row",
+		"-row 7 -variant break -load d":                 "cannot go with -row",
+		"-row 2 -variant twin -load d":                  "cannot go with -row",
+		"-row 7 -variant clean -etcd-command e":         "would be ignored",
 		"-row 7 -variant break":                         "needs -etcd-command",
 		"-row 7 -variant twin":                          "needs -etcd-command",
 		"-row 0 -variant twin":                          "no such row",
@@ -99,16 +97,31 @@ func TestEtcdStepsRunsTheCommandWithTheStepAndWaitsForAnAnswer(t *testing.T) {
 	}
 }
 
-func TestOutageTakesEachStepOnce(t *testing.T) {
+func TestOutageTakesEachStepOnceAndNoMore(t *testing.T) {
 	var took []string
 	s := &story{outages: []string{"a", "b"}, stopEtcd: func(_ context.Context, what string) error {
 		took = append(took, what)
 		return nil
 	}}
-	for range 3 {
-		s.outage()
-	}
+	s.outage()
+	s.outage()
 	if !slices.Equal(took, []string{"a", "b"}) || s.err != nil {
 		t.Errorf("took %q, %v", took, s.err)
+	}
+	s.outage()
+	if s.err == nil || !strings.Contains(s.err.Error(), "more often") || len(took) != 2 {
+		t.Errorf("a third step: took %q, %v", took, s.err)
+	}
+	none := &story{}
+	if none.outage(); none.err != nil {
+		t.Errorf("a run that stops nothing: %v", none.err)
+	}
+}
+
+func TestEveryRowHasItsPart(t *testing.T) {
+	for _, row := range rows.All() {
+		if parts[row.Number] == nil {
+			t.Errorf("row %d has no part", row.Number)
+		}
 	}
 }

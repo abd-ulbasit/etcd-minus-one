@@ -8,6 +8,8 @@ import (
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/tests/v3/robustness/client"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runshape"
 )
 
 // parts are what each row does in the middle of the frame. Rows 3 and 4 differ only in the flag
@@ -25,9 +27,6 @@ var parts = map[int]func(*story){
 	// The read that minus answers from the past is the first get after the update.
 	9: func(s *story) { s.put(ghost, "v2"); s.get(ghost); s.get(ghost) },
 }
-
-// apart is how long after the first client's update the second one sends its own.
-const apart = 500 * time.Millisecond
 
 // twoUpdates is row 5: two clients update ghost from the same revision. Where minus holds the first
 // one, the second is sent and answered while it waits.
@@ -47,8 +46,9 @@ func (s *story) twoUpdates() {
 		first <- outcome{revision, err}
 	}()
 	<-sending
-	// A little more than apart: the first client's call may start a moment after "sending".
-	time.Sleep(apart + apart/5)
+	// Twice what the rule wants: the first client's call may start some time after "sending". In the
+	// break and the twin it is held for 2 s, so there is room on both sides.
+	time.Sleep(2 * runshape.Apart)
 	revision, err := update(s.ctx, s.second, ghost, from, "second")
 	earlier := <-first
 	s.err = errors.Join(earlier.err, err)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"runtime/debug"
@@ -14,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runshape"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
 
@@ -58,19 +60,23 @@ func record(endpoint, dataDir string, p plan) ([]report.ClientReport, []model.Et
 
 // judge runs the traffic, checks its shape, judges it and, with -save, keeps what was judged.
 func judge(o options, p plan, record recorder) (storejudge.Result, error) {
-	reports, stored, err := record(o.endpoint, o.dataDir, p)
+	reports, stored, err := record(cmp.Or(o.endpoint, defaultEndpoint), o.dataDir, p)
 	if err != nil {
 		return storejudge.Result{}, err
 	}
-	if err := checkShape(p, reports, stored); err != nil {
+	if err := runshape.Check(p.row.Number, p.variant, reports, stored); err != nil {
 		return storejudge.Result{}, fmt.Errorf("the traffic did not come out as needed: %w", err)
 	}
 	result, err := storejudge.Judge(reports, stored)
 	if err != nil {
 		return result, err
 	}
+	requests := 0
+	for _, r := range reports {
+		requests += len(r.KeyValue)
+	}
 	fmt.Printf("judged %d requests, %d watch events, %d entries in etcd's log\n",
-		len(requestsOf(reports)), reports[1].WatchEventCount(), len(stored))
+		requests, reports[1].WatchEventCount(), len(stored))
 	if o.save == "" {
 		return result, nil
 	}

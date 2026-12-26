@@ -12,13 +12,17 @@ import (
 	"go.uber.org/zap"
 )
 
-// outage takes the next step of lab/etcd.sh. A run that does not stop etcd has none.
+// outage takes the next step of lab/etcd.sh. A run that does not stop etcd has none. One that does
+// must have a step for every place in the traffic that asks for one.
 func (s *story) outage() {
-	if s.err != nil || len(s.outages) == 0 {
-		return
+	switch {
+	case s.err != nil || len(s.outages) == 0:
+	case s.taken == len(s.outages):
+		s.err = fmt.Errorf("the traffic stops etcd more often than the steps %q say", s.outages)
+	default:
+		s.err = s.stopEtcd(s.ctx, s.outages[s.taken])
+		s.taken++
 	}
-	s.err = s.stopEtcd(s.ctx, s.outages[0])
-	s.outages = s.outages[1:]
 }
 
 // etcdSteps runs a step of lab/etcd.sh, named as in internal/rows, and waits until etcd can be

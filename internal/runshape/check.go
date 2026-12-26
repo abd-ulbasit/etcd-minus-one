@@ -1,15 +1,29 @@
-package main
+// Package runshape says whether the traffic of run A came out as its row needs, from what the clients
+// recorded and what etcd stored. It exists because a checker that passes says nothing if the situation
+// of the row never happened. If it were wrong, a run that could not show its break would count.
+package runshape
 
 import (
 	"cmp"
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"go.etcd.io/etcd/tests/v3/robustness/model"
 	"go.etcd.io/etcd/tests/v3/robustness/report"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+)
+
+// The traffic and the rules share these. Keep is written once more after the row's part, because a
+// change that is missing is only proven lost when something later arrives.
+const (
+	Keep      = "/registry/configmaps/default/keep"
+	Ghost     = "/registry/configmaps/default/ghost"
+	LastValue = "v3" // what the last write of Keep puts
+	// Apart is the least time between the two updates of row 5.
+	Apart = 500 * time.Millisecond
 )
 
 // view is what a rule of a row looks at.
@@ -44,7 +58,7 @@ func requestsOf(reports []report.ClientReport) []request {
 
 // putOf is the put that the request asks of the key, if it asks for one.
 func (r request) putOf(key string) (model.PutOptions, bool) {
-	if r.in.Type == model.Txn && r.in.Txn != nil {
+	if r.in.Txn != nil {
 		for _, op := range r.in.Txn.OperationsOnSuccess {
 			if op.Type == model.PutOperation && op.Put.Key == key {
 				return op.Put, true
@@ -84,24 +98,24 @@ func (h view) changesOf(key string) []model.PersistedEvent {
 	return of
 }
 
-// checkShape refuses traffic that could not show the break of its row. The changes are read from
+// Check refuses traffic that could not show the break of its row. The changes are read from
 // what etcd stored, not from the watch: a change that the watch missed is for the checker to name.
-func checkShape(p plan, reports []report.ClientReport, stored []model.EtcdRequest) error {
-	rule, known := shapes[p.row.Number]
+func Check(row int, variant fired.Variant, reports []report.ClientReport, stored []model.EtcdRequest) error {
+	rule, known := shapes[row]
 	if !known {
-		return fmt.Errorf("row %d has no rule for its traffic", p.row.Number)
+		return fmt.Errorf("row %d has no rule for its traffic", row)
 	}
 	replay := model.NewReplay(stored)
-	h := view{variant: p.variant, requests: requestsOf(reports), changes: replay.Events, stored: stored}
+	h := view{variant: variant, requests: requestsOf(reports), changes: replay.Events, stored: stored}
 	if err := rule(h); err != nil {
-		return fmt.Errorf("row %d: %w", p.row.Number, err)
+		return fmt.Errorf("row %d: %w", row, err)
 	}
 	if err := checkLastWrite(stored); err != nil {
 		return err
 	}
 	last := int64(0)
-	if len(replay.Events) > 0 {
-		last = replay.Events[len(replay.Events)-1].Revision
+	for _, event := range replay.Events { // etcd's log has them in the order of their revisions
+		last = event.Revision
 	}
 	if progress := lastProgress(reports); progress < last {
 		return fmt.Errorf("the last progress message is at revision %d, want %d or later", progress, last)
@@ -114,11 +128,11 @@ func checkShape(p plan, reports []report.ClientReport, stored []model.EtcdReques
 func checkLastWrite(stored []model.EtcdRequest) error {
 	if len(stored) > 0 {
 		last := request{in: stored[len(stored)-1]}
-		if put, ok := last.putOf(keep); ok && put.Value == model.ToValueOrHash(lastValue) {
+		if put, ok := last.putOf(Keep); ok && put.Value == model.ToValueOrHash(LastValue) {
 			return nil
 		}
 	}
-	return fmt.Errorf("no write after the row's part: the last request etcd stored is not the last put of %s", keep)
+	return fmt.Errorf("no write after the row's part: the last request etcd stored is not the last put of %s", Keep)
 }
 
 // checkWatches refuses a watch that would give etcd's watch checks less to look at than there is: without

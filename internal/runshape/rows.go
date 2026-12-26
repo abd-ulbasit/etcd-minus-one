@@ -1,4 +1,4 @@
-package main
+package runshape
 
 import (
 	"errors"
@@ -28,7 +28,7 @@ func deletedOnce(h view) error {
 	before, deletes := 0, 0
 	for _, event := range h.changes {
 		switch {
-		case event.Key == ghost && event.Type == model.DeleteOperation:
+		case event.Key == Ghost && event.Type == model.DeleteOperation:
 			deletes++
 		case deletes == 0:
 			before++
@@ -36,9 +36,9 @@ func deletedOnce(h view) error {
 	}
 	switch {
 	case deletes != 1:
-		return fmt.Errorf("%s was deleted %d times, want once", ghost, deletes)
+		return fmt.Errorf("%s was deleted %d times, want once", Ghost, deletes)
 	case before < 2:
-		return fmt.Errorf("%d changes before the delete of %s, want at least 2", before, ghost)
+		return fmt.Errorf("%d changes before the delete of %s, want at least 2", before, Ghost)
 	}
 	return nil
 }
@@ -60,8 +60,8 @@ func kinds(changes []model.PersistedEvent) []string {
 }
 
 func (h view) wantChanges(want ...string) error {
-	if got := kinds(h.changesOf(ghost)); !slices.Equal(got, want) {
-		return fmt.Errorf("the changes of %s are %q, want %q", ghost, got, want)
+	if got := kinds(h.changesOf(Ghost)); !slices.Equal(got, want) {
+		return fmt.Errorf("the changes of %s are %q, want %q", Ghost, got, want)
 	}
 	return nil
 }
@@ -70,10 +70,10 @@ func updatedThenDeleted(h view) error {
 	if err := h.wantChanges("create", "update", "delete"); err != nil {
 		return err
 	}
-	of := h.changesOf(ghost)
+	of := h.changesOf(Ghost)
 	update := slices.Index(h.changes, of[1])
 	if h.changes[update+1] != of[2] {
-		return fmt.Errorf("another change came between the update of %s and its delete", ghost)
+		return fmt.Errorf("another change came between the update of %s and its delete", Ghost)
 	}
 	return nil
 }
@@ -89,13 +89,13 @@ func createdThenRead(h view) error {
 	if err := h.wantChanges(want...); err != nil {
 		return err
 	}
-	created := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(ghost) })
+	created := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(Ghost) })
 	if created < 0 {
-		return fmt.Errorf("no client was told that %s was created", ghost)
+		return fmt.Errorf("no client was told that %s was created", Ghost)
 	}
-	after := func(r request) bool { return r.got(ghost) && r.call > h.requests[created].ret }
+	after := func(r request) bool { return r.got(Ghost) && r.call > h.requests[created].ret }
 	if !slices.ContainsFunc(h.requests, after) {
-		return fmt.Errorf("no read of %s after its create came back", ghost)
+		return fmt.Errorf("no read of %s after its create came back", Ghost)
 	}
 	return nil
 }
@@ -103,15 +103,16 @@ func createdThenRead(h view) error {
 // updatedThenReadTwice is row 9: the get is the next request of all after the update, because minus
 // picks the first one, and the second get follows it.
 func updatedThenReadTwice(h view) error {
-	update := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(ghost) && r.from() > 0 })
+	update := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(Ghost) && r.from() > 0 })
 	if update < 0 {
-		return fmt.Errorf("no client was told that %s was updated", ghost)
+		return fmt.Errorf("no client was told that %s was updated", Ghost)
 	}
 	next := h.requests[update+1:]
 	for i := range 2 {
-		if len(next) <= i || !next[i].got(ghost) || next[i].call <= h.requests[update].ret {
-			return errors.New("the two requests after the update are not two reads of " + ghost)
+		if len(next) <= i || !next[i].got(Ghost) || next[i].call <= h.requests[update].ret {
+			return errors.New("the two requests after the update are not two reads of " + Ghost)
 		}
 	}
-	return nil
+	// The reads alone would pass an update that was confirmed and never stored, which reads as stale.
+	return h.wantChanges("create", "update")
 }

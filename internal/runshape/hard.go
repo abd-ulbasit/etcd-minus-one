@@ -1,4 +1,4 @@
-package main
+package runshape
 
 import (
 	"errors"
@@ -22,20 +22,20 @@ import (
 func twoFromOneRevision(h view) error {
 	var writes []request // the updates of ghost, also a refused one
 	for _, r := range h.requests {
-		if _, put := r.putOf(ghost); put && r.from() > 0 {
+		if _, put := r.putOf(Ghost); put && r.from() > 0 {
 			writes = append(writes, r)
 		}
 	}
 	other := slices.IndexFunc(writes, func(r request) bool { return r.client != writes[0].client })
 	if other < 0 {
-		return fmt.Errorf("only one client updated %s", ghost)
+		return fmt.Errorf("only one client updated %s", Ghost)
 	}
 	first, second := writes[0], writes[other]
 	switch {
 	case first.from() != second.from():
 		return fmt.Errorf("the two updates start from revisions %d and %d, not from one", first.from(), second.from())
-	case second.call-first.call < apart.Nanoseconds():
-		return fmt.Errorf("the second update was sent less than %v after the first", apart)
+	case second.call-first.call < Apart.Nanoseconds():
+		return fmt.Errorf("the second update was sent less than %v after the first", Apart)
 	case h.variant != fired.Clean && second.call >= first.ret:
 		return errors.New("the second update was sent after the first came back, so they were never both in flight")
 	}
@@ -47,18 +47,18 @@ func twoFromOneRevision(h view) error {
 // the 5 updates of keep and the create of ghost are missing. In a twin or a clean run nothing is,
 // and where their copy was made cannot be seen here.
 func restored(h view) error {
-	created := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(ghost) })
+	created := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(Ghost) })
 	if created < 0 {
-		return fmt.Errorf("no client was told that %s was created", ghost)
+		return fmt.Errorf("no client was told that %s was created", Ghost)
 	}
 	between := 0
 	for _, r := range h.requests[:created] {
-		if put, _ := r.putOf(keep); r.wrote(keep) && strings.HasPrefix(put.Value.Value, "before-") {
+		if put, _ := r.putOf(Keep); r.wrote(Keep) && strings.HasPrefix(put.Value.Value, "before-") {
 			between++
 		}
 	}
 	if between != 5 {
-		return fmt.Errorf("%d of the 5 updates of %s between the copy and the create of %s", between, keep, ghost)
+		return fmt.Errorf("%d of the 5 updates of %s between the copy and the create of %s", between, Keep, Ghost)
 	}
 	if err := h.checkGoneOn(created); err != nil {
 		return err
@@ -69,18 +69,18 @@ func restored(h view) error {
 // checkGoneOn wants the read of ghost that follows the put-back, and the 20 writes of keep after it.
 func (h view) checkGoneOn(created int) error {
 	rest := h.requests[created+1:]
-	read := slices.IndexFunc(rest, func(r request) bool { return r.got(ghost) })
+	read := slices.IndexFunc(rest, func(r request) bool { return r.got(Ghost) })
 	if read < 0 {
-		return fmt.Errorf("no read of %s after its create", ghost)
+		return fmt.Errorf("no read of %s after its create", Ghost)
 	}
 	writes := 0
 	for _, r := range rest[read+1:] {
-		if put, _ := r.putOf(keep); r.wrote(keep) && put.Value != model.ToValueOrHash(lastValue) {
+		if put, _ := r.putOf(Keep); r.wrote(Keep) && put.Value != model.ToValueOrHash(LastValue) {
 			writes++
 		}
 	}
 	if writes != 20 {
-		return fmt.Errorf("%d writes of %s after the put-back, want 20", writes, keep)
+		return fmt.Errorf("%d writes of %s after the put-back, want 20", writes, Keep)
 	}
 	return nil
 }
@@ -94,7 +94,7 @@ func (h view) checkLost() error {
 	}
 	var lost []string
 	for _, r := range h.requests {
-		for _, key := range []string{keep, ghost} {
+		for _, key := range []string{Keep, Ghost} {
 			put, _ := r.putOf(key)
 			if r.wrote(key) && !kept[put] {
 				lost = append(lost, key+"="+put.Value.Value)
@@ -104,9 +104,9 @@ func (h view) checkLost() error {
 	var want []string
 	if h.variant == fired.Break {
 		for i := range 5 {
-			want = append(want, fmt.Sprintf("%s=before-%d", keep, i))
+			want = append(want, fmt.Sprintf("%s=before-%d", Keep, i))
 		}
-		want = append(want, ghost+"=v1")
+		want = append(want, Ghost+"=v1")
 	}
 	if !slices.Equal(lost, want) {
 		return fmt.Errorf("confirmed writes that etcd did not keep: %q, want %q", lost, want)
@@ -136,9 +136,10 @@ func oldListAfterCompaction(h view) error {
 		return fmt.Errorf("no second list of %s at revision %d", prefix, old)
 	}
 	between := h.requests[one : one+two]
-	written := func(r request) bool { return (r.wrote(keep) || r.wrote(ghost)) && r.out.Revision > old }
+	written := func(r request) bool { return (r.wrote(Keep) || r.wrote(Ghost)) && r.out.Revision > old }
 	gone := func(r model.EtcdRequest) bool { return r.Type == model.Compact && r.Compact.Revision > old }
-	compacted := func(r request) bool { return gone(r.in) && r.out.Error == "" }
+	// etcd's client records a compaction that etcd refused as answered, with the refusal beside it.
+	compacted := func(r request) bool { return gone(r.in) && r.out.Error == "" && r.out.ClientError == "" }
 	switch {
 	case !slices.ContainsFunc(between, written):
 		return fmt.Errorf("nothing under %s was written after the list at revision %d", prefix, old)

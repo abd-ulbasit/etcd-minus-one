@@ -27,6 +27,8 @@ func TestRunRefusesBadFlagsBeforeItDoesAnything(t *testing.T) {
 		{options{expect: "pass", save: "out"}, "-run"},
 		{options{expect: "pass", load: "in", save: "out", runID: "1"}, "-load"},
 		{options{expect: "pass", load: "no-such-folder"}, "no-such-folder"},
+		{options{expect: "pass", load: "in", endpoint: "nowhere:1"}, "would be ignored"},
+		{options{expect: "pass", load: "in", dataDir: "d"}, "would be ignored"},
 		{options{expect: "pass", runID: "1"}, "-run"},
 		{options{expect: "pass", load: "in", runID: "1"}, "-run"},
 	} {
