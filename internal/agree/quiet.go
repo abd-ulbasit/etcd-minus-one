@@ -1,8 +1,8 @@
 package agree
 
-// Telling a verdict. The owner predicts the answers of rows 2 to 9 before seeing them, and the logs
-// of GitHub runs are public. So for those rows everything goes into a file, and the screen gets one
-// line that says accepted or refused.
+// Telling a verdict. A reader may want to predict the answers of rows 2 to 9 before seeing them, and
+// the logs of GitHub runs are public. So for those rows everything goes into a file, and the screen
+// gets one line that says accepted or refused.
 
 import (
 	"errors"

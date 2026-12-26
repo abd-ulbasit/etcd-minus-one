@@ -73,13 +73,16 @@ checker on a little traffic of its own. `make contract` rewrites that list on pu
 - [etcd robustness tests](https://github.com/etcd-io/etcd/tree/main/tests/robustness): we use their checker as our judge.
 - [Kubernetes storage tests](https://github.com/kubernetes/kubernetes/tree/master/test/integration/apiserver/storage): the API server's cache and etcd code against a model, with faults injected inside the test program.
 - [KEP-2340](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache) and [KEP-4988](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/4988-snapshottable-api-server-cache): reads from the cache, and its self-check.
-- [Sieve](https://github.com/sieve-project/sieve): stale or missing data shown to controllers.
+- [Sieve](https://github.com/sieve-project/sieve): stale or missing data shown to controllers. [Partial histories](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s11-sun.pdf), mostly by the same authors, names the three ways in which such a view can be wrong.
+- [Kubernetes issue 123072](https://github.com/kubernetes/kubernetes/issues/123072), fixed by [etcd 17555](https://github.com/etcd-io/etcd/pull/17555): an etcd bug that lost watch events in real clusters. Row 1 breaks the same promise.
+- [etcd issue 23189](https://github.com/etcd-io/etcd/issues/23189) and [Kubernetes issue 145239](https://github.com/kubernetes/kubernetes/issues/145239): "you are up to date", said too early. Row 4 breaks that promise.
+- [etcd's recovery guide](https://etcd.io/docs/v3.6/op-guide/recovery/) and [etcd issue 16028](https://github.com/etcd-io/etcd/issues/16028): what restoring an old copy does to those who watch, and how to avoid it. Row 7 leaves the cure out.
 - [Holt](https://arxiv.org/abs/2612.15270): proofs about etcd's own code.
 - [f8n](https://github.com/melgenek/f8n), [t4](https://github.com/t4db/t4), [kube-foundationdb](https://github.com/railgrid/kube-foundationdb): other stores that run etcd's robustness tests on themselves.
 
 ## Who writes it
 
 All code in this repository is written and reviewed by Claude, an AI model. The owner decides what is built and
-keeps a notebook of predictions and explanations.
+can keep a [notebook](docs/NOTEBOOK.md) of explanations. The owner chose to make no predictions.
 
 Licence: [Apache-2.0](LICENSE).
