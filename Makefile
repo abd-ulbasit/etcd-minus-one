@@ -71,6 +71,12 @@ row1-quick: ## row 1 in about 5 minutes: break and twin side by side. Too short 
 row1: ## row 1 with 20 minutes before the restart: break, twin and clean side by side
 	@ROW1_MINUTES=20 lab/row1.sh break twin clean
 
+rows: ## any rows, 20 minutes: make rows ROWS="2 5". Break, twin and clean: 3 API servers a row
+	@ROWS_ROW1= ROWS_QUICK= ROWS_MINUTES=20 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin $(r):clean)
+
+rows-quick: ## any rows, 2 minutes: make rows-quick ROWS="2 5". Break and twin: 2 API servers a row
+	@ROWS_ROW1= ROWS_QUICK=1 ROWS_MINUTES=2 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin)
+
 contract: ## rewrite contract/requests.txt on purpose
 	lab/baseline.sh write
 
@@ -80,4 +86,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help table evidence-release row1-quick row1 evidence evidence-test check fmt vet test coverage-test affected-test tested-tree-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help table evidence-release rows rows-quick row1-quick row1 evidence evidence-test check fmt vet test coverage-test affected-test tested-tree-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean
