@@ -128,7 +128,8 @@ func TestABreakWantsTheCheckerNameOfItsRow(t *testing.T) {
 	etcd := Judge(f.Dir).etcd // "Reliable", the name of row 1
 	for row, refused := range map[int]bool{1: false, 2: true} {
 		f.row = rows.All()[row-1]
-		reasons := strings.Join(mustBe(f, etcd, Judge(f.Dir).answers), "\n")
+		all, _ := mustBe(f, etcd, Judge(f.Dir).answers)
+		reasons := strings.Join(all, "\n")
 		if got := strings.Contains(reasons, `a break wants "Ordered" from etcd's checker`); got != refused {
 			t.Errorf("row %d: %q", row, reasons)
 		}

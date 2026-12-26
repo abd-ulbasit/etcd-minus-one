@@ -34,6 +34,13 @@ evidence: ## judge the committed runs again: a change to the judge must not chan
 evidence-test: ## check that judging the committed runs again fails when it must
 	scripts/evidence-test.sh
 
+# The run folders of all nine rows, nine to a row.
+RUNS ?= $(wildcard .lab/evidence/*)
+
+table: ## write docs/TABLE.md from the runs of all nine rows (RUNS="DIR ...")
+	@lab/fetch.sh rules
+	@go run ./cmd/verdict table -rules ".lab/$$(sed -n 's/^ *chart=//p' lab/fetch.sh)" -o docs/TABLE.md $(RUNS)
+
 shellcheck: ## check the shell scripts
 	@lab/fetch.sh shellcheck
 	@source lab/env.sh && "$$SHELLCHECK" -x $$(git ls-files --cached --others --exclude-standard "*.sh")
@@ -64,4 +71,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help row1-quick row1 evidence evidence-test check fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help table row1-quick row1 evidence evidence-test check fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean

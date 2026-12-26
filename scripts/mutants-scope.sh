@@ -16,7 +16,7 @@ parts=(
   "fired:rest"
   "fired:negation"
   "questions:negation breaks"
-  "agree:others"
+  "agree:others table"
 )
 read -ra packages <<<"${parts[*]}"
 
