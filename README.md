@@ -4,7 +4,8 @@ Kubernetes keeps what it knows in etcd and relies on a set of promises etcd make
 what happens to a cluster when exactly one of those promises is broken? What do people see, does it heal,
 and who notices? [The plan](docs/PRD.md) has the details.
 
-**Status: being built.** All nine promises can be broken from end to end. Results are published for one: *no change is skipped*.
+**Status: being built.** All nine promises were broken, three times each, in front of one API server. The results are in [one table](docs/TABLE.md), and [in plain words](docs/milestones/2-runs.md#which-rows-count).
+If you want to predict them first, start with [the nine promises](docs/PRD.md#the-nine-promises). Row 1 is told below.
 
 ## Row 1: a change that never arrives
 
