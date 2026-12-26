@@ -16,7 +16,8 @@ for row in 1 2 3 4 5 6 7 8 9; do
   file=$folder/row$row.txt status=0
   # A pattern that finds nothing stays as it is: one folder that is not there, which is refused.
   runs=("$folder/runs/row$row-"*)
-  # Standard error holds what etcd's validator prints. It goes into a file, never into the log.
+  # For row 1 standard error holds what etcd's validator prints. For the others verdict puts that into
+  # -o itself. Standard error goes into a file for every row, never into the log.
   .lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* -o "$file" "$row" "${runs[@]}" \
     2>"$folder/row$row.stderr" || status=$?
   # Row 1 is public: what it says is printed. The others say only accepted or refused.

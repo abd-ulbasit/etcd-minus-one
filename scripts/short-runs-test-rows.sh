@@ -59,6 +59,7 @@ for row in 2 5 9; do
   rm "$tree/status$row"
 done
 ! agree workflow_dispatch 2 || fail 'passed although verdict judged nothing'
+! grep -q 'STDERR of row' "$tmp/said" || fail 'what verdict said on standard error was printed when it judged nothing'
 
 # On a pull request every row must be refused, and only for being short.
 for row in 1 2 3 4 5 6 7 8 9; do
