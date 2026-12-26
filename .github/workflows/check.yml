@@ -119,7 +119,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       # On main one at a time: nobody waits for it, and the next pull request needs the room.
       max-parallel: ${{ github.event_name == 'push' && 1 || 5 }}
