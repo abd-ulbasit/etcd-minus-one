@@ -9,7 +9,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutants-scope-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export GOTOOLCHAIN=local GOWORK=off MUTANTS_GOCACHE=${MUTANTS_GOCACHE:-$tmp/cache} MUTANTS_COEFFICIENT=200
 
-judge=(agree breaks fired follow noticed questions record rows runfolder runshape storejudge)
+judge=(agree breaks fired follow noticed questions record rows runfolder runshape storejudge table)
 others=(fakeetcd minus observe replay shape)
 failed=0
 fail() { echo "mutants-scope-test.sh: $*" >&2 && failed=1; }
@@ -46,7 +46,7 @@ expect pass 'every package under internal/ is mutated or has a reason' check
 # A name that no real package will take.
 package unlistedplant
 expect fail 'unlistedplant: in no part and not in the list of packages that are not mutated' check
-expect fail 'unlistedplant: in no part' part 1 8
+expect fail 'unlistedplant: in no part' part 1 10
 expect fail 'unlistedplant: in no part' list HEAD HEAD
 expect fail 'unlistedplant: in no part' affected HEAD HEAD
 expect fail 'unlistedplant: in no part'
@@ -98,21 +98,21 @@ every=$(printf -- '--%s=true\n' arithmetic-base conditionals-boundary conditiona
   invert-assignments invert-bitwise invert-bwassign invert-logical invert-loopctrl invert-negatives \
   remove-self-assignments)
 : >"$tmp/ran" && : >"$tmp/flags"
-for i in 1 2 3 4 5 6 7 8; do
-  expect pass 'mutants, ' part "$i" 8
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  expect pass 'mutants, ' part "$i" 10
   sed -n 's/^\([a-z]*\)[:a-z]*: [0-9]* mutants, .*/\1/p' "$tmp/out" >>"$tmp/ran"
 done
 ran=$(LC_ALL=C sort -u "$tmp/ran" | tr '\n' ' ')
-[ "$ran" = "${judge[*]} " ] || fail "the eight parts ran: $ran"
+[ "$ran" = "${judge[*]} " ] || fail "the ten parts ran: $ran"
 for name in "${judge[@]}"; do
   got=$(grep "/internal/$name\$" "$tmp/flags" | tr ' ' '\n' | grep '=true$' | LC_ALL=C sort) || got=''
   [ "$got" = "$every" ] || fail "$name: not every kind of mutant once: $got"
 done
-expect fail 'there are 8 parts' part 1 7
-expect fail 'usage' part 9 8
-expect fail 'usage' part 0 8
-expect fail 'usage' part 1 8 affected HEAD
-expect fail 'usage' part 1 8 other HEAD HEAD
+expect fail 'there are 10 parts' part 1 9
+expect fail 'usage' part 11 10
+expect fail 'usage' part 0 10
+expect fail 'usage' part 1 10 affected HEAD
+expect fail 'usage' part 1 10 other HEAD HEAD
 unset MUTANTS_GREMLINS
 
 # What a change can reach. fired imports record, questions imports fired, noticed imports record only
@@ -148,7 +148,7 @@ reaches() {
   change "$@"
   tried "$want" "$*"
 }
-all='agree:negation agree:others agree:swaps breaks fired:negation fired:rest follow noticed questions:negation questions:rest record rows runfolder runshape storejudge'
+all='agree:negation agree:others agree:swaps breaks fired:negation fired:rest follow noticed questions:negation questions:rest record rows runfolder runshape storejudge table:negation table:rest'
 reaches 'agree:negation agree:others agree:swaps fired:negation fired:rest follow noticed questions:negation questions:rest record' internal/record/p.go
 reaches 'breaks' internal/breaks/p_test.go
 reaches 'questions:negation questions:rest' internal/questions/testdata/a.json
@@ -183,7 +183,7 @@ base=$fork
 
 # A failure of git or of go list is a failure, never "nothing is affected".
 expect fail 'cannot compare' list no-such-commit HEAD
-expect fail 'cannot compare' part 1 8 affected no-such-commit HEAD
+expect fail 'cannot compare' part 1 10 affected no-such-commit HEAD
 change internal/record/p.go
 echo 'not Go' >"$dir/internal/shape/p.go"
 expect fail 'go list failed' list "$base" "$head"
@@ -192,11 +192,11 @@ package shape
 
 # Nothing to try is said in words, and only the packages of the part are tried.
 change docs/a.md
-expect pass 'NOTHING WAS TRIED: no package of part 7 of 8 is reached' part 7 8 affected "$base" "$head"
+expect pass 'NOTHING WAS TRIED: no package of part 7 of 10 is reached' part 7 10 affected "$base" "$head"
 expect pass 'NOTHING WAS TRIED: no package is reached' affected "$base" "$head"
 change internal/breaks/p.go
-expect pass 'NOTHING WAS TRIED: no package of part 1 of 8' part 1 8 affected "$base" "$head"
-expect pass '^breaks: [0-9]+ mutants' part 7 8 affected "$base" "$head"
+expect pass 'NOTHING WAS TRIED: no package of part 1 of 10' part 1 10 affected "$base" "$head"
+expect pass '^breaks: [0-9]+ mutants' part 7 10 affected "$base" "$head"
 
 # A mutant that survives in a package that only imports the changed one. The real gremlins.
 imports agree/i.go agree shape

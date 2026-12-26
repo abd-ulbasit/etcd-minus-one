@@ -17,20 +17,28 @@ func nineOf(t *testing.T, number int, edit func(i int, f *folder)) []string {
 	t.Helper()
 	var dirs []string
 	for i := range allRuns {
-		f := goodRow(number, variants[i/runsPerVariant], "id"+strconv.Itoa(i))
-		// No two real runs change ghost in the same microsecond.
-		for j, line := range f.observation.Lines {
-			if w, ok := line.(record.Write); ok && w.Name == ghost && w.Start == at(39) {
-				w.Start, w.End = w.Start+int64(i)+1, w.End+int64(i)+1
-				f.observation.Lines[j] = w
-			}
-		}
+		f := oneOfNine(number, i, "id"+strconv.Itoa(i))
 		if edit != nil {
 			edit(i, f)
 		}
 		dirs = append(dirs, f.write(t))
 	}
 	return dirs
+}
+
+// oneOfNine is the good run at index i of the nine of a row.
+func oneOfNine(number, i int, id string) *folder {
+	f := goodRow(number, variants[i/runsPerVariant], id)
+	// No two real runs change ghost in the same microsecond.
+	for j, line := range f.observation.Lines {
+		if w, ok := line.(record.Write); ok && w.Name == ghost && w.Start == at(39) {
+			// The rows get times of their own too: a table wants 81 different ones.
+			shift := int64(10*number + i)
+			w.Start, w.End = w.Start+shift, w.End+shift
+			f.observation.Lines[j] = w
+		}
+	}
+	return f
 }
 
 // The set of row 1 is tried in nine_test.go. Rows 2 and 8 stand for the others: row 8 has four answers.

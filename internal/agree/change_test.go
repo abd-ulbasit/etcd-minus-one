@@ -210,7 +210,7 @@ func TestTheAnswerAboutPagesCounts(t *testing.T) {
 	f := readFolder(good(fired.Twin, "id1").write(t))
 	f.row = rows.All()[7]
 	etcd := Judge(f.Dir).etcd
-	got := mustBe(f, etcd, report)
+	got, _ := mustBe(f, etcd, report)
 	if len(got) != 1 || got[0] != "a twin wants four times yes: question 4 is no: a page" {
 		t.Errorf("twin: %q", got)
 	}
@@ -222,7 +222,8 @@ func TestTheAnswerAboutPagesCounts(t *testing.T) {
 		t.Error(got)
 	}
 	f.Variant = fired.Break
-	for _, reason := range mustBe(f, etcd, report) {
+	reasons, _ := mustBe(f, etcd, report)
+	for _, reason := range reasons {
 		if strings.Contains(reason, "question") {
 			t.Errorf("a break whose only no is about pages: %q", reason)
 		}

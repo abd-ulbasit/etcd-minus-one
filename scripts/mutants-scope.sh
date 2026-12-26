@@ -6,8 +6,8 @@
 # shellcheck disable=SC2154,SC2034 # set there and read there
 
 # Each line is one part of the CI job. They are spread by their time in CI, to stay well under the
-# limit of 15 minutes for each: the slowest took 11. agree, fired and questions take longest, so each
-# is in two or three shares in as many parts. "takes" in scripts/mutants.sh says what each share is.
+# limit of 15 minutes for each: the slowest took 11. agree, fired, questions and table take longest, so
+# each is in two or three shares in as many parts. "takes" in scripts/mutants.sh says what each share is.
 parts=(
   "agree:swaps"
   "agree:negation"
@@ -17,6 +17,8 @@ parts=(
   "fired:negation"
   "questions:negation breaks"
   "agree:others runshape"
+  "table:negation"
+  "table:rest"
 )
 read -ra packages <<<"${parts[*]}"
 
