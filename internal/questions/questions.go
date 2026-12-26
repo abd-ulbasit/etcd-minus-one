@@ -12,9 +12,8 @@
 // Only the objects keep and ghost count. Versions are compared only for equality. Every time is a
 // start, end, t or ready field of the file, all from one clock.
 //
-// A file of format 2 also says which writes an answer includes: each create and update adds its
-// own mark to the object. It must also have a second client, watch 3, which opens after the row's
-// steps.
+// The file also says which writes an answer includes: each create and update adds its own mark to
+// the object. It must also have a second client, watch 3, which opens after the row's steps.
 //
 // Writes that overlap. Only a row with two updates of ghost at once (row 5) may have them. Nothing
 // says which of the two etcd did first, so either order is right: this is linearizability for one

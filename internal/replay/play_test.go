@@ -59,11 +59,7 @@ func newPlayer(t *testing.T, pl plan, late time.Duration) (*player, error) {
 		return nil, err
 	}
 	p.broken = late == hide
-	format := 0 // format 1
-	if pl.early {
-		format = record.Format2
-	}
-	if p.minus, err = startProxy(t, p.etcd.Addr(), flag, format); err != nil {
+	if p.minus, err = startProxy(t, p.etcd.Addr(), flag); err != nil {
 		return nil, err
 	}
 	if p.client, err = dial(p.minus.addr); err != nil {

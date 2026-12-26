@@ -87,7 +87,6 @@ type Options struct {
 	Requests io.Writer      // one line per request: its kind and shape
 	Log      *record.Writer // the message log, or nil for none. The caller writes its end line.
 	Break    *breaks.Break  // the flag, or nil for none
-	Format2  bool           // Log is of format 2: its run line says so
 
 	dial  []grpc.DialOption // for tests that need to see what is read from etcd
 	limit time.Duration     // for tests that must not meet the limit, or meet a short one. 0: HoldLimit
@@ -102,7 +101,7 @@ func New(o Options) (*grpc.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to etcd at %s: %w", o.Etcd, err)
 	}
-	p := &proxy{etcd: conn, breaker: o.Break, requests: o.Requests, messages: messageLog{out: o.Log, clock: record.NewClock(), format2: o.Format2},
+	p := &proxy{etcd: conn, breaker: o.Break, requests: o.Requests, messages: messageLog{out: o.Log, clock: record.NewClock()},
 		limit: longestHold(o.limit, o.Break)}
 	return grpc.NewServer(
 		grpc.ForceServerCodec(rawCodec{}),

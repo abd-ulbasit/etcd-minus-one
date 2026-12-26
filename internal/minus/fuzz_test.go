@@ -20,7 +20,7 @@ func FuzzWatchFields(f *testing.F) {
 	f.Add(response(t, change(mvccpb.Event_PUT, "", 0)))
 	f.Add([]byte{0xff})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		fields, err := watchFields(data)
+		fields, err := readWatch(data)
 		if err != nil {
 			return
 		}
@@ -30,7 +30,7 @@ func FuzzWatchFields(f *testing.F) {
 			t.Fatal(err)
 		}
 		defer file.Close()
-		run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Setting: &record.Setting{}}
+		run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Format: record.Format2, Setting: &record.Setting{}}
 		writer, err := record.NewWriter(file, record.MinusFile, run)
 		if err != nil {
 			t.Fatal(err)

@@ -58,10 +58,14 @@ var (
 	after  = state{keep: "13"}
 )
 
-// good is a run in which nothing is wrong. The writes are at second 1, 3, 41 (the delete) and 42.5
+// good is a run in which nothing is wrong.
+func good() record.Observation { return edited(func(*record.Observation) {}) }
+
+// draft is good before what follows from its writes is added, see finish. An edit is made to the
+// draft, so that what it changes gets the marks of the version it shows. The writes are at second 1, 3, 41 (the delete) and 42.5
 // (the update, confirmed at 43). Rounds come every second until 103, then every 10 seconds, and
 // again every second after the restart.
-func good() record.Observation {
+func draft() record.Observation {
 	lines := []record.ObservationLine{
 		write(record.OpCreate, "keep", "10", 1, 2),
 		write(record.OpCreate, "ghost", "11", 3, 4),

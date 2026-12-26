@@ -65,7 +65,7 @@ func TestRestoreReadsEveryPartOfAList(t *testing.T) {
 	highList := both(add(listed(9, 8, 0, 9)...), at7(10, 9, 4))
 	// The stream closed soon enough to say why the last message never left.
 	lastUnsent := both(change(9, 2, func(m *record.Message) { unsent(m); m.CallOut = nil }),
-		closing(9, func(c *record.Close) { *c = ended(9, 9) }))
+		closing(9, func(c *record.Close) { *c = closedAt(9, 9) }))
 	refusesRows(t, []planted{
 		{"a list is told a lower revision", 7, Twin, lowList, noneLow},
 		{"a list is told a lower revision", 7, Clean, lowList, noneLow},
@@ -87,7 +87,7 @@ func TestRestoreReadsEveryPartOfAList(t *testing.T) {
 
 func TestRestoreRules(t *testing.T) {
 	noStop := func(stream int) edit {
-		return closing(stream, func(c *record.Close) { *c = ended(stream, 9) })
+		return closing(stream, func(c *record.Close) { *c = closedAt(stream, 9) })
 	}
 	// The whole create moves behind the second stop.
 	lateCreate := both(when(4, record.DirRequest, 6.5, 6.5), when(4, record.DirResponse, 6.6, 6.6),
@@ -106,7 +106,7 @@ func TestRestoreRules(t *testing.T) {
 	beganAsConfirmed := both(told(6, shows(4, 4)), add(rpc(7, get, 4.2, read(ghost), shows(3, 3))...),
 		line(7, record.DirRequest, func(m *record.Message) { m.TIn, m.TOut = confirmed, confirmed }))
 	// A watch that the client ended, with a call that succeeds after it.
-	canceled := add(append(watching(7, 4.5, 4), ended(7, 5))...)
+	canceled := add(append(watching(7, 4.5, 4), closedAt(7, 5))...)
 	refusesRows(t, []planted{
 		{"the second stop as the create was confirmed", 7, Twin, asConfirmed, second},
 		{"the lower call began as the create was confirmed", 7, Break, beganAsConfirmed, lower},

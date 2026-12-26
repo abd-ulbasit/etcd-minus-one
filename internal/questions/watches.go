@@ -11,12 +11,9 @@ import (
 // addWatch keeps the lines of each watch. The one OPEN comes first, CLOSED comes last, and time
 // does not go back.
 func (r *run) addWatch(w record.Watch) error {
-	// Watch 3 is the second client, which only format 2 has.
-	switch {
-	case r.v2 && (w.Watch < 1 || w.Watch > 3):
+	// Watch 3 is the second client.
+	if w.Watch < 1 || w.Watch > 3 {
 		return fmt.Errorf("watch %d is not 1, 2 or 3", w.Watch)
-	case !r.v2 && w.Watch != 1 && w.Watch != 2:
-		return fmt.Errorf("watch %d is not 1 or 2", w.Watch)
 	}
 	lines := r.watches[w.Watch]
 	if len(lines) > 0 && lines[len(lines)-1].Type == record.TypeClosed {

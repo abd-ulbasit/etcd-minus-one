@@ -30,7 +30,7 @@ func Record(ctx context.Context, s Setup) error {
 	if err != nil {
 		return err
 	}
-	// What this client writes has marks and a second client, which is what format 2 says.
+	// What this client writes has marks and a second client, as the format wants.
 	s.Run.Format = record.Format2
 	if err := os.MkdirAll(s.Out, 0o755); err != nil {
 		return fmt.Errorf("making the folder for the files: %w", err)

@@ -43,17 +43,16 @@ func (p *proxy) Write(line []byte) (int, error) {
 	return len(line), nil
 }
 
-// format is that of the message log. Only format 2, which cmd/minus writes, has "overtook".
-func startProxy(t *testing.T, etcd string, flag *breaks.Flag, format int) (*proxy, error) {
+func startProxy(t *testing.T, etcd string, flag *breaks.Flag) (*proxy, error) {
 	t.Helper()
 	// Far more room than a story of a few dozen messages needs, so that minus never waits for us.
 	p := &proxy{lines: make(chan []byte, 10000)}
-	run := record.Run{ID: "replay", Part: record.PartA, Commit: "unknown", Format: format, Setting: &record.Setting{}}
+	run := record.Run{ID: "replay", Part: record.PartA, Commit: "unknown", Format: record.Format2, Setting: &record.Setting{}}
 	out, err := record.NewWriter(p, record.MinusFile, run)
 	if err != nil {
 		return nil, err
 	}
-	options := minus.Options{Etcd: etcd, Requests: io.Discard, Log: out, Format2: format == record.Format2}
+	options := minus.Options{Etcd: etcd, Requests: io.Discard, Log: out}
 	if flag != nil {
 		options.Break = breaks.New(*flag)
 	}
@@ -80,7 +79,7 @@ func (p *proxy) keep(line []byte) error {
 	if err := json.Unmarshal(line, &l); err != nil {
 		return fmt.Errorf("reading the log line %s: %w", line, err)
 	}
-	// Format 2 also says when each key was created. A story does not, and events are compared whole.
+	// The log also says when each key was created. A story does not, and events are compared whole.
 	for _, events := range []record.Events{l.EventsIn, l.EventsOut} {
 		for i := range events {
 			events[i].Created = record.Number{}

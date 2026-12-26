@@ -254,7 +254,8 @@ func TestRunRefuses(t *testing.T) {
 func cutRightAfter(log record.Log) record.Log {
 	later := log.Lines[2].(record.Message)
 	return record.Log{Run: log.Run, Lines: slices.Insert(log.Lines, 3,
-		record.LogLine(record.Close{Stream: 1, Status: "Canceled", T: later.TOut + 90}))}
+		record.LogLine(record.Close{Stream: 1, Status: "Canceled", T: later.TOut + 90,
+			Ending: &record.Ending{TIn: later.TOut + 90, StatusIn: "Canceled"}}))}
 }
 
 func TestBreakWhoseLaterMessageNeverReachedTheClientOfRunA(t *testing.T) {

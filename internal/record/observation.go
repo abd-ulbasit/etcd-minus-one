@@ -10,7 +10,7 @@ const (
 
 	HowGet  = "get"
 	HowList = "list"
-	HowPage = "page" // one page of a list, format 2 only
+	HowPage = "page" // one page of a list
 
 	// The values of Outage.What.
 	WhatCopy       = "copy"
@@ -91,14 +91,14 @@ type Write struct {
 	OK      bool   `json:"ok"`
 	Version string `json:"version"` // "" when the API returned none
 	Error   string `json:"error"`
-	// Mark is what this write adds to the object. Format 2 only, and a delete adds none.
+	// Mark is what this write adds to the object. A delete adds none.
 	Mark string `json:"mark,omitempty"`
 }
 
 // Watch is one thing that happened on a watch of the client.
 type Watch struct {
 	T       int64  `json:"t"`
-	Watch   int    `json:"watch"` // 1, then 2 after the restart. 3, in format 2, is the second client
+	Watch   int    `json:"watch"` // 1, then 2 after the restart. 3 is the second client
 	Type    string `json:"type"`
 	Name    string `json:"name"`
 	Version string `json:"version"`
@@ -113,7 +113,7 @@ type Restart struct {
 	Ready int64 `json:"ready"`
 }
 
-// Outage is a time in which etcd was stopped. Format 2 only.
+// Outage is a time in which etcd was stopped.
 type Outage struct {
 	What   string `json:"what"`
 	Start  int64  `json:"start"`
@@ -130,9 +130,8 @@ func (o *Outage) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-func (o Outage) check(v2 bool) error {
+func (o Outage) check() error {
 	return first(
-		inFormat2(v2, "an outage line", true),
 		oneOf("what", o.What, WhatCopy, WhatPutBackOld, WhatPutBackNow),
 		timeSet("start", o.Start), timeSet("ready", o.Ready), atLeast("failed", int64(o.Failed), 0))
 }
@@ -166,14 +165,12 @@ func (r *Restart) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-func (w Write) check(v2 bool) error {
+func (w Write) check() error {
 	switch {
-	case v2 && w.Op == OpDelete && w.Mark != "":
+	case w.Op == OpDelete && w.Mark != "":
 		return fmt.Errorf("a delete has no mark: %q", w.Mark)
-	case w.Op != OpDelete || !v2:
-		if err := inFormat2(v2, "a mark", w.Mark != ""); err != nil {
-			return err
-		}
+	case w.Op != OpDelete && w.Mark == "":
+		return fmt.Errorf("a write of op %q needs a mark", w.Op)
 	}
 	return first(
 		utf8Text("mark", w.Mark),
@@ -183,7 +180,7 @@ func (w Write) check(v2 bool) error {
 		utf8Text("version", w.Version))
 }
 
-func (w Watch) check(v2 bool) error {
+func (w Watch) check() error {
 	if (w.Type == TypeOpen) != (w.Objects != nil) {
 		return fmt.Errorf("an OPEN has objects and no other type does: type %q", w.Type)
 	}
@@ -200,17 +197,17 @@ func (w Watch) check(v2 bool) error {
 			return err
 		}
 	}
-	if w.Watch < 1 || w.Watch > 3 || (w.Watch == 3 && !v2) {
-		return fmt.Errorf("watch %d is not 1 or 2, or 3 in format 2", w.Watch)
+	if w.Watch < 1 || w.Watch > 3 {
+		return fmt.Errorf("watch %d is not 1, 2 or 3", w.Watch)
 	}
 	return first(
 		timeSet("t", w.T),
 		oneOf("type", w.Type, TypeOpen, TypeAdded, TypeModified, TypeDeleted, TypeBookmark, TypeError, TypeClosed),
 		utf8Text("name", w.Name),
 		utf8Text("version", w.Version),
-		w.Objects.check(v2))
+		w.Objects.check())
 }
 
-func (r Restart) check(bool) error {
+func (r Restart) check() error {
 	return first(timeSet("start", r.Start), timeSet("ready", r.Ready))
 }

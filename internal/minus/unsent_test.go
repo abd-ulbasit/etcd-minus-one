@@ -33,11 +33,12 @@ func TestDoesNotLogAsSentWhatGRPCRefused(t *testing.T) {
 	}
 	defer file.Close()
 	writer, err := record.NewWriter(file, record.MinusFile,
-		record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Setting: &record.Setting{}})
+		record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Format: record.Format2, Setting: &record.Setting{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := &proxy{messages: messageLog{out: writer, clock: record.NewClock()}}
+	p.messages.open(watchMethod, 0) // the log refuses a message of a stream that was never opened
 	s := &stream{proxy: p, client: deadClient{}, etcd: deadEtcd{}}
 
 	if s.sendRequest(p.messages.received(1, requestSide, 1, time.Now(), []byte("q"))) {

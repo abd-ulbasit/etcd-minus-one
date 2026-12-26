@@ -1,7 +1,7 @@
 package agree
 
 // Good folders of rows 2 to 9, made from small pieces. This file makes what the client of run B saw,
-// rowlogs_test.go and rowcalls_test.go what minus wrote. Everything is in format 2. A break looks to the
+// rowlogs_test.go and rowcalls_test.go what minus wrote. A break looks to the
 // client like a clean run here: what a break shows is not a reason to accept or refuse it.
 
 import (

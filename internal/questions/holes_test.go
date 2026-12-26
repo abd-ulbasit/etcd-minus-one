@@ -16,11 +16,9 @@ type hole struct {
 func refused(t *testing.T, holes []hole) {
 	for _, h := range holes {
 		t.Run(h.name, func(t *testing.T) {
-			for _, v2 := range []bool{false, true} {
-				report := Judge(edited(h.edit, v2))
-				if got := judged(report); got != cannot || !strings.Contains(report.Confirmed.Reason, h.because) {
-					t.Errorf("format 2 %v: want cannot judge because %q, got %+v", v2, h.because, report)
-				}
+			report := Judge(edited(h.edit))
+			if got := judged(report); got != cannot || !strings.Contains(report.Confirmed.Reason, h.because) {
+				t.Errorf("want cannot judge because %q, got %+v", h.because, report)
 			}
 		})
 	}
@@ -136,7 +134,7 @@ func TestNotARunB(t *testing.T) {
 // A file cut off before the first list after the restart is never judged. A longer cut can be
 // answered. Those are refused before they get here: internal/record wants the end line.
 func TestEveryShortFile(t *testing.T) {
-	whole := good()
+	whole := draft()
 	first := 0
 	for i, line := range whole.Lines {
 		if a, ok := line.(record.Answer); ok && a.Start >= at(224) && a.How == record.HowList {
@@ -145,8 +143,8 @@ func TestEveryShortFile(t *testing.T) {
 		}
 	}
 	for length := range first {
-		o := whole
-		o.Lines = whole.Lines[:length]
+		// Cut first, so that the second client is whole and only the cut is missing.
+		o := edited(func(o *record.Observation) { o.Lines = o.Lines[:length] })
 		if got := judged(Judge(o)); got != cannot {
 			t.Fatalf("the first %d lines: %v", length, got)
 		}

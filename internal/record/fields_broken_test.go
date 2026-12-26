@@ -14,47 +14,22 @@ type edit struct {
 	want     string
 }
 
-// Each new field and value put into a good file of format 1.
-var newInFormat1 = []edit{
-	{"flag swap-change", MinusFile, 1, `"skip-change"`, `"swap-change"`, `flag "swap-change"`},
-	{"flag double-change", MinusFile, 1, `"skip-change"`, `"double-change"`, `flag "double-change"`},
-	{"flag early-progress", MinusFile, 1, `"skip-change"`, `"early-progress"`, `flag "early-progress"`},
-	{"flag drop-condition", MinusFile, 1, `"skip-change"`, `"drop-condition"`, `flag "drop-condition"`},
-	{"flag lose-write", MinusFile, 1, `"skip-change"`, `"lose-write"`, `flag "lose-write"`},
-	{"flag answer-compacted", MinusFile, 1, `"skip-change"`, `"answer-compacted"`, `flag "answer-compacted"`},
-	{"flag stale-read", MinusFile, 1, `"skip-change"`, `"stale-read"`, `flag "stale-read"`},
-	{"for", MinusFile, 2, `"t":5`, `"t":5,"for":1`, `format 2`},
-	{"did swapped", MinusFile, 4, `"did":"hid"`, `"did":"swapped"`, `did "swapped"`},
-	{"did doubled", MinusFile, 4, `"did":"hid"`, `"did":"doubled"`, `did "doubled"`},
-	{"did overtook", MinusFile, 4, `"did":"hid"`, `"did":"overtook"`, `did "overtook"`},
-	{"did altered", MinusFile, 4, `"did":"hid"`, `"did":"altered"`, `did "altered"`},
-	{"call_in", MinusFile, 3, `"did":""`, `"did":"","call_in":{"revision":1,"count":0,"newest":0,"accepted":true}`, `format 2`},
-	{"call_out", MinusFile, 3, `"did":""`, `"did":"","call_out":{"revision":1,"count":0,"newest":0,"accepted":true}`, `format 2`},
-	{"created", MinusFile, 4, `"revision":4}]`, `"revision":4,"created":0}]`, `format 2`},
-	{"t_in of a close", MinusFile, 5, `"t":9`, `"t":9,"t_in":8,"status_in":"OK","did":"","compacted":false`, `format 2`},
-	{"mark", ObservationFile, 2, `"error":""`, `"error":"","mark":"w1"`, `format 2`},
-	{"empty mark", ObservationFile, 2, `"error":""`, `"error":"","mark":""`, `mark is empty`},
-	{"marks", ObservationFile, 3, `"version":"10"}`, `"version":"10","marks":[]}`, `format 2`},
-	{"page", ObservationFile, 4, `"how":"list"`, `"how":"page","page":1,"expired":false`, `how "page"`},
-	{"page on a list", ObservationFile, 4, `"how":"list"`, `"how":"list","page":1`, `only a page`},
-	{"expired on a list", ObservationFile, 4, `"how":"list"`, `"how":"list","expired":false`, `only a page`},
-	{"page 0 on a list", ObservationFile, 4, `"how":"list"`, `"how":"list","page":0`, `leave the field out`},
-	{"page 0 on a get", ObservationFile, 3, `"how":"get"`, `"how":"get","page":0`, `leave the field out`},
-	{"page -0", ObservationFile, 4, `"how":"list"`, `"how":"list","page":-0`, `leave the field out`},
-	{"for -0", MinusFile, 2, `"t":5`, `"t":5,"for":-0`, `leave the field out`},
-	{"empty version on a list", ObservationFile, 4, `"how":"list"`, `"how":"list","version":""`, `version is empty`},
-	{"mark on a delete", ObservationFile, 2, `"op":"create","name":"keep","ok":true,"version":"10","error":""`,
-		`"op":"delete","name":"ghost","ok":true,"version":"","error":"","mark":"w1"`, `format 2`},
-	{"version on a list", ObservationFile, 4, `"how":"list"`, `"how":"list","version":"1"`, `version`},
-	{"watch 3", ObservationFile, 5, `"watch":1`, `"watch":3`, `watch 3`},
-	{"outage", ObservationFile, 7, obsRestart, obsOutage, `format 2`},
-	{"format 1 written out", MetricsFile, 1, `"abc"`, `"abc","format":1`, `format 1`},
-	{"format 0", MetricsFile, 1, `"abc"`, `"abc","format":0`, `format 0`},
-	{"unknown format", MetricsFile, 1, `"abc"`, `"abc","format":3`, `format 3`},
-}
-
-// Each new field left out of a good file of format 2, and each rule of a new field broken.
-var brokenIn2 = []edit{
+// Each field of the fuller samples left out, and each rule of one broken.
+var brokenFields = []edit{
+	{"format 1 written out", MetricsFile, 1, `"format":2`, `"format":1`, `format 1`},
+	{"format 0", MetricsFile, 1, `"format":2`, `"format":0`, `format 0`},
+	{"format 3 in metrics.jsonl", MetricsFile, 1, `"format":2`, `"format":3`, `format 3`},
+	{"call_out on a watch", MinusFile, 8, `"did":"swapped"`,
+		`"did":"swapped","call_out":{"revision":1,"count":0,"newest":0,"accepted":true}`, `not a call`},
+	{"empty mark on a create", ObservationFile, 2, `"mark":"w1"`, `"mark":""`, `mark is empty`},
+	{"page on a list", ObservationFile, 5, `"how":"list"`, `"how":"list","page":1`, `only a page`},
+	{"expired false on a list", ObservationFile, 5, `"how":"list"`, `"how":"list","expired":false`, `only a page`},
+	{"version on a list", ObservationFile, 5, `"how":"list"`, `"how":"list","version":"1"`, `only a page`},
+	{"page 0 on a list", ObservationFile, 5, `"how":"list"`, `"how":"list","page":0`, `leave the field out`},
+	{"page 0 on a get", ObservationFile, 4, `"how":"get"`, `"how":"get","page":0`, `leave the field out`},
+	{"page -0", ObservationFile, 5, `"how":"list"`, `"how":"list","page":-0`, `leave the field out`},
+	{"for -0", MinusFile, 4, `"for":2`, `"for":-0`, `leave the field out`},
+	{"empty version on a list", ObservationFile, 5, `"how":"list"`, `"how":"list","version":""`, `version is empty`},
 	{"unknown format", MinusFile, 1, `"format":2`, `"format":3`, `format 3`},
 	{"unknown flag", MinusFile, 1, `"stale-read"`, `"stale"`, `flag "stale"`},
 	{"for 0", MinusFile, 4, `"for":2`, `"for":0`, `for 0`},
@@ -111,7 +86,7 @@ var brokenIn2 = []edit{
 	{"no status_in", MinusFile, 9, `"status_in":"OutOfRange",`, ``, `close`},
 	{"no did", MinusFile, 9, `"did":"answered",`, ``, `close`},
 	{"no compacted", MinusFile, 9, `,"compacted":true`, ``, `close`},
-	{"none of the four", MinusFile, 9, `,"t_in":15,"status_in":"OutOfRange","did":"answered","compacted":true`, ``, `format 2`},
+	{"none of the four", MinusFile, 9, `,"t_in":15,"status_in":"OutOfRange","did":"answered","compacted":true`, ``, `needs all of t_in`},
 	{"t_in 0", MinusFile, 9, `"t_in":15`, `"t_in":0`, `time t_in`},
 	{"status_in", MinusFile, 9, `"status_in":"OutOfRange"`, `"status_in":"Gone"`, `status "Gone"`},
 	{"did of a close", MinusFile, 9, `"answered"`, `"hid"`, `did "hid"`},
@@ -162,22 +137,17 @@ func editedIn(t testing.TB, good []string, line int, old, new string) string {
 	return join(lines)
 }
 
-func TestNewFieldsAreRefused(t *testing.T) {
-	for name, c := range map[string]struct {
-		good  func(File) []string
-		edits []edit
-	}{"into format 1": {goodLines, newInFormat1}, "in format 2": {goodLines2, brokenIn2}} {
-		for _, e := range c.edits {
-			t.Run(name+"/"+e.rule, func(t *testing.T) {
-				data := editedIn(t, c.good(e.file), e.line, e.old, e.new)
-				_, _, err := read(strings.NewReader(data), "some.jsonl", e.file)
-				if err == nil || !strings.Contains(err.Error(), e.want) {
-					t.Errorf("got %v, want %q", err, e.want)
-				}
-				if at := "some.jsonl:" + strconv.Itoa(e.line) + ":"; err != nil && !strings.Contains(err.Error(), at) {
-					t.Errorf("got %v, want it at %s", err, at)
-				}
-			})
-		}
+func TestBrokenFieldsAreRefused(t *testing.T) {
+	for _, e := range brokenFields {
+		t.Run(e.rule, func(t *testing.T) {
+			data := editedIn(t, fullLines(e.file), e.line, e.old, e.new)
+			_, _, err := read(strings.NewReader(data), "some.jsonl", e.file)
+			if err == nil || !strings.Contains(err.Error(), e.want) {
+				t.Errorf("got %v, want %q", err, e.want)
+			}
+			if at := "some.jsonl:" + strconv.Itoa(e.line) + ":"; err != nil && !strings.Contains(err.Error(), at) {
+				t.Errorf("got %v, want it at %s", err, at)
+			}
+		})
 	}
 }

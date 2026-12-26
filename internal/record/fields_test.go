@@ -7,12 +7,12 @@ import (
 	"testing"
 )
 
-// Good lines of format 2, written by hand: one or more for each row of the table in issue 62.
+// Good lines with every field, written by hand: one or more for each row of the table in issue 62.
 const (
-	logRun2  = `{"kind":"run","run":"r1","part":"A","commit":"abc","format":2,"flag":"stale-read","target":"UPDATE:/k","late_us":0}`
-	logTxn2  = `{"kind":"open","stream":2,"method":"/etcdserverpb.KV/Txn","t":6}`
-	logOwn2  = `{"kind":"open","stream":3,"method":"/etcdserverpb.KV/Range","t":7,"for":2}`
-	logAsked = `{"kind":"message","stream":2,"dir":"request","pos":1,"t_in":8,"t_out":9,"hash_in":"cc","hash_out":"dd","did":"altered",` +
+	fullLogRun = `{"kind":"run","run":"r1","part":"A","commit":"abc","format":2,"flag":"stale-read","target":"UPDATE:/k","late_us":0}`
+	fullLogTxn = `{"kind":"open","stream":2,"method":"/etcdserverpb.KV/Txn","t":6}`
+	fullLogOwn = `{"kind":"open","stream":3,"method":"/etcdserverpb.KV/Range","t":7,"for":2}`
+	logAsked   = `{"kind":"message","stream":2,"dir":"request","pos":1,"t_in":8,"t_out":9,"hash_in":"cc","hash_out":"dd","did":"altered",` +
 		`"call_in":{"op":"put","key":"/k","end":"","asked":0,"condition":3,"limit":0},` +
 		`"call_out":{"op":"put","key":"/k","end":"","asked":0,"condition":-1,"limit":0}}`
 	logAnswer = `{"kind":"message","stream":2,"dir":"response","pos":1,"t_in":10,"t_out":11,"hash_in":"ee","hash_out":"ee","did":"",` +
@@ -22,57 +22,56 @@ const (
 	logWatched = `{"kind":"message","stream":1,"dir":"response","pos":1,"t_in":13,"t_out":14,"hash_in":"ab","hash_out":"ba","did":"swapped",` +
 		`"watch":0,"revision":5,"events_in":[{"type":"PUT","key":"/k","revision":4,"created":2},{"type":"DELETE","key":"/j","revision":5,"created":0}],` +
 		`"events_out":[{"type":"DELETE","key":"/j","revision":5,"created":0},{"type":"PUT","key":"/k","revision":4,"created":2}]}`
-	logClose2 = `{"kind":"close","stream":2,"status":"OK","t":16,"t_in":15,"status_in":"OutOfRange","did":"answered","compacted":true}`
+	fullLogClose = `{"kind":"close","stream":2,"status":"OK","t":16,"t_in":15,"status_in":"OutOfRange","did":"answered","compacted":true}`
 
-	obsRun2     = `{"kind":"run","run":"r1","part":"B","commit":"abc","format":2}`
-	obsCreate2  = `{"kind":"write","start":1,"end":2,"op":"create","name":"keep","ok":true,"version":"10","error":"","mark":"w1"}`
-	obsDelete2  = `{"kind":"write","start":1,"end":2,"op":"delete","name":"ghost","ok":true,"version":"","error":""}`
-	obsGet2     = `{"kind":"answer","start":3,"end":4,"round":1,"how":"get","name":"keep","ok":true,"objects":[{"name":"keep","version":"10","marks":["w1","w2"]}],"error":""}`
-	obsList2    = `{"kind":"answer","start":3,"end":4,"round":1,"how":"list","ok":true,"objects":[{"name":"keep","version":"10","marks":[]}],"error":""}`
-	obsPage     = `{"kind":"answer","start":3,"end":4,"round":1,"how":"page","page":1,"ok":true,"objects":[{"name":"keep","version":"10","marks":["w1"]}],"version":"12","expired":false,"error":""}`
-	obsFailed   = `{"kind":"answer","start":3,"end":4,"round":3,"how":"page","page":2,"ok":false,"objects":[],"expired":false,"error":"refused"}`
-	obsExpired  = `{"kind":"answer","start":3,"end":4,"round":2,"how":"page","page":2,"ok":false,"objects":[],"expired":true,"error":"too old"}`
-	obsOpen2    = `{"kind":"watch","t":5,"watch":1,"type":"OPEN","name":"","version":"10","objects":[{"name":"keep","version":"10","marks":["w1"]}]}`
-	obsThird    = `{"kind":"watch","t":6,"watch":3,"type":"ADDED","name":"keep","version":"11"}`
-	obsOutage   = `{"kind":"outage","what":"put-back-old","start":7,"ready":8,"failed":2}`
-	metRun2     = `{"kind":"run","run":"r1","part":"B","commit":"abc","format":2}`
-	logWatch2ID = `{"kind":"open","stream":1,"method":"/etcdserverpb.Watch/Watch","t":5}`
+	fullObsRun    = `{"kind":"run","run":"r1","part":"B","commit":"abc","format":2}`
+	fullObsCreate = `{"kind":"write","start":1,"end":2,"op":"create","name":"keep","ok":true,"version":"10","error":"","mark":"w1"}`
+	fullObsDelete = `{"kind":"write","start":1,"end":2,"op":"delete","name":"ghost","ok":true,"version":"","error":""}`
+	fullObsGet    = `{"kind":"answer","start":3,"end":4,"round":1,"how":"get","name":"keep","ok":true,"objects":[{"name":"keep","version":"10","marks":["w1","w2"]}],"error":""}`
+	fullObsList   = `{"kind":"answer","start":3,"end":4,"round":1,"how":"list","ok":true,"objects":[{"name":"keep","version":"10","marks":[]}],"error":""}`
+	obsPage       = `{"kind":"answer","start":3,"end":4,"round":1,"how":"page","page":1,"ok":true,"objects":[{"name":"keep","version":"10","marks":["w1"]}],"version":"12","expired":false,"error":""}`
+	obsFailed     = `{"kind":"answer","start":3,"end":4,"round":3,"how":"page","page":2,"ok":false,"objects":[],"expired":false,"error":"refused"}`
+	obsExpired    = `{"kind":"answer","start":3,"end":4,"round":2,"how":"page","page":2,"ok":false,"objects":[],"expired":true,"error":"too old"}`
+	fullObsOpen   = `{"kind":"watch","t":5,"watch":1,"type":"OPEN","name":"","version":"10","objects":[{"name":"keep","version":"10","marks":["w1"]}]}`
+	obsThird      = `{"kind":"watch","t":6,"watch":3,"type":"ADDED","name":"keep","version":"11"}`
+	obsOutage     = `{"kind":"outage","what":"put-back-old","start":7,"ready":8,"failed":2}`
+	fullMetRun    = `{"kind":"run","run":"r1","part":"B","commit":"abc","format":2}`
+	fullLogWatch  = `{"kind":"open","stream":1,"method":"/etcdserverpb.Watch/Watch","t":5}`
 )
 
-func goodLines2(f File) []string {
+func fullLines(f File) []string {
 	switch f {
 	case MinusFile:
-		return []string{logRun2, logWatch2ID, logTxn2, logOwn2, logAsked, logAnswer, logUnsent, logWatched, logClose2,
+		return []string{fullLogRun, fullLogWatch, fullLogTxn, fullLogOwn, logAsked, logAnswer, logUnsent, logWatched, fullLogClose,
 			`{"kind":"end","lines":9}`}
 	case ObservationFile:
-		return []string{obsRun2, obsCreate2, obsDelete2, obsGet2, obsList2, obsPage, obsExpired, obsOpen2, obsThird,
+		return []string{fullObsRun, fullObsCreate, fullObsDelete, fullObsGet, fullObsList, obsPage, obsExpired, fullObsOpen, obsThird,
 			obsRestart, obsOutage, obsFailed,
 			`{"kind":"end","lines":12}`}
 	default:
-		return []string{metRun2, metMetric, `{"kind":"end","lines":2}`}
+		return []string{fullMetRun, metMetric, `{"kind":"end","lines":2}`}
 	}
 }
 
 var allFiles = []File{MinusFile, ObservationFile, MetricsFile}
 
-// The promise to the runs that are committed as evidence: what was read is written again byte for byte.
-// The same for format 2 pins the names and the order of the new fields.
+// What was read is written again byte for byte. That pins the names and the order of the fields.
 func TestGoodFilesAreWrittenAgainByteForByte(t *testing.T) {
 	for _, f := range allFiles {
-		for format, lines := range map[int][]string{1: goodLines(f), 2: goodLines2(f)} {
+		for samples, lines := range map[string][]string{"small": goodLines(f), "full": fullLines(f)} {
 			run, body, err := read(strings.NewReader(join(lines)), "good", f)
 			if err != nil {
-				t.Fatalf("file %d, format %d: %v", f, format, err)
+				t.Fatalf("file %d, %s: %v", f, samples, err)
 			}
 			if got := string(write(t, f, run, body)); got != join(lines) {
-				t.Errorf("file %d, format %d: wrote\n%s\nwant\n%s", f, format, got, join(lines))
+				t.Errorf("file %d, %s: wrote\n%s\nwant\n%s", f, samples, got, join(lines))
 			}
 		}
 	}
 }
 
-func TestFormat2SamplesAreReadAsTheseValues(t *testing.T) {
-	run, lines, err := read(strings.NewReader(join(goodLines2(MinusFile))), "good", MinusFile)
+func TestFullSamplesAreReadAsTheseValues(t *testing.T) {
+	run, lines, err := read(strings.NewReader(join(fullLines(MinusFile))), "good", MinusFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +93,7 @@ func TestFormat2SamplesAreReadAsTheseValues(t *testing.T) {
 		t.Errorf("read %+v %+v\nwant %+v", run, got, want)
 	}
 
-	_, lines, err = read(strings.NewReader(join(goodLines2(ObservationFile))), "good", ObservationFile)
+	_, lines, err = read(strings.NewReader(join(fullLines(ObservationFile))), "good", ObservationFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +120,10 @@ func TestMessagesFindsAndOutagesAreCounted(t *testing.T) {
 }
 
 // Every value the table allows, and the edges of the numbers.
-func TestFormat2ValuesAreAccepted(t *testing.T) {
+func TestEveryValueOfAFieldIsAccepted(t *testing.T) {
 	change := func(f File, line int, old string, values ...string) {
 		for _, new := range values {
-			data := editedIn(t, goodLines2(f), line, old, new)
+			data := editedIn(t, fullLines(f), line, old, new)
 			if _, _, err := read(strings.NewReader(data), "good", f); err != nil {
 				t.Errorf("%s: %v", new, err)
 			}
@@ -143,19 +142,23 @@ func TestFormat2ValuesAreAccepted(t *testing.T) {
 }
 
 func TestTheWriterRefusesWhatTheReaderRefuses(t *testing.T) {
-	v1, _ := logOfEveryKind()
-	v2 := v1
-	v2.Format = Format2
+	logFirst, _ := logOfEveryKind()
 	sent := Message{Stream: 1, Dir: DirRequest, Pos: 1, TIn: 1, TOut: 2, HashIn: "a", HashOut: "a"}
+	called := sent
+	called.CallIn = &Call{}
 	for name, c := range map[string]struct {
 		run   Run
 		lines []Line
 	}{
-		"a mark in format 1":           {run, []Line{Write{Start: 1, End: 2, Op: OpCreate, Name: "a", Mark: "w1"}}},
-		"no mark in format 2":          {Run{ID: "r", Part: PartB, Commit: "c", Format: Format2}, []Line{Write{Start: 1, End: 2, Op: OpCreate, Name: "a"}}},
-		"a call without its open line": {v2, []Line{sent}},
-		"a call without call_in":       {v2, []Line{Open{Stream: 1, Method: "/etcdserverpb.KV/Put", T: 1}, sent}},
-		"a call in format 1":           {v1, []Line{Message{Stream: 1, Dir: DirRequest, Pos: 1, TIn: 1, HashIn: "a", CallIn: &Call{}}}},
+		"a mark on a delete":           {run, []Line{Write{Start: 1, End: 2, Op: OpDelete, Name: "a", Mark: "w1"}}},
+		"no mark on a create":          {run, []Line{Write{Start: 1, End: 2, Op: OpCreate, Name: "a"}}},
+		"an object without marks":      {run, []Line{Answer{Start: 1, End: 2, How: HowList, Objects: Objects{{Name: "a", Version: "1"}}}}},
+		"a call without its open line": {logFirst, []Line{sent}},
+		"a call without call_in":       {logFirst, []Line{Open{Stream: 1, Method: "/etcdserverpb.KV/Put", T: 1}, sent}},
+		"a call on another method":     {logFirst, []Line{Open{Stream: 1, Method: "/m", T: 1}, called}},
+		"an event without created": {logFirst, []Line{Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 1, HashIn: "a",
+			WatchResponse: &WatchResponse{EventsIn: Events{{Type: EventPut, Key: "/k", Revision: 1}}}}}},
+		"a close without its ending": {logFirst, []Line{Close{Stream: 1, Status: "OK", T: 1}}},
 	} {
 		f := ObservationFile
 		if c.run.Setting != nil {
@@ -173,7 +176,7 @@ func TestTheWriterRefusesWhatTheReaderRefuses(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	for _, format := range []int{1, 3, -1} {
+	for _, format := range []int{0, 1, 3, -1} {
 		first := run
 		first.Format = format
 		if _, err := NewWriter(&bytes.Buffer{}, MetricsFile, first); err == nil {

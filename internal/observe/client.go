@@ -8,7 +8,7 @@
 // reorders anything. It never reopens a watch.
 //
 // Each write leaves a mark in the object, and a second client reads and watches after the row's
-// steps. The files are of format 2. steps.go says what each row does.
+// steps. steps.go says what each row does.
 package observe
 
 import (

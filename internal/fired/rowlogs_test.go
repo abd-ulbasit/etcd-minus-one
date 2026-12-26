@@ -7,7 +7,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
-// The good logs of rows 2 to 4, and the table of all of them. They are in format 2, which says when a key was created.
+// The good logs of rows 2 to 4, and the table of all of them.
 
 func change2(typ, key string, revision, created int64) record.Event {
 	return record.Event{Type: typ, Key: key, Revision: revision,

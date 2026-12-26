@@ -91,7 +91,7 @@ func read(r io.Reader, name string, f File) (Run, []Line, error) {
 			if err := checkRun(f, run); err != nil {
 				return fail(err)
 			}
-			checker = newLineChecker(run)
+			checker = newLineChecker()
 			continue
 		}
 		if end, ok := line.(End); ok {

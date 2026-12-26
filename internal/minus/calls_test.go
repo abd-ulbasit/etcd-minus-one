@@ -28,7 +28,7 @@ const (
 	deleteMethod = "/etcdserverpb.KV/DeleteRange"
 )
 
-// start2 builds a proxy with a break made up by the test and a log of format 2.
+// start2 builds a proxy with a break made up by the test and a message log.
 func start2(t *testing.T, etcd string, b *breaks.Break, dial ...grpc.DialOption) (*logged, *syncBuffer) {
 	t.Helper()
 	return startWith(t, Options{Etcd: etcd, Break: b, dial: dial})
@@ -52,7 +52,7 @@ func startWith(t *testing.T, o Options) (*logged, *syncBuffer) {
 		t.Fatal(err)
 	}
 	requests := &syncBuffer{}
-	o.Requests, o.Log, o.Format2 = requests, p.writer, true
+	o.Requests, o.Log = requests, p.writer
 	p.server, err = New(o)
 	if err != nil {
 		t.Fatal(err)

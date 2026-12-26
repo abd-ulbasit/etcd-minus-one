@@ -26,9 +26,7 @@ func TestHealed(t *testing.T) {
 		{"nothing is said of a run with a hole", drop(theRestart), Healed{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			o := good()
-			c.edit(&o)
-			if got := Judge(o).Healed; got != c.want {
+			if got := Judge(edited(c.edit)).Healed; got != c.want {
 				t.Errorf("got %+v, want %+v", got, c.want)
 			}
 		})

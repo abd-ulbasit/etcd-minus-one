@@ -23,9 +23,9 @@ var wants = map[Variant]Want{
 }
 
 var (
-	ghostPut    = record.Event{Type: record.EventPut, Key: ghost, Revision: 4}
-	ghostDelete = record.Event{Type: record.EventDelete, Key: ghost, Revision: 5}
-	keepPut     = record.Event{Type: record.EventPut, Key: keep, Revision: 6}
+	ghostPut    = change2(record.EventPut, ghost, 4, 4)
+	ghostDelete = change2(record.EventDelete, ghost, 5, 0)
+	keepPut     = change2(record.EventPut, keep, 6, 2)
 )
 
 // at is a time in the log, in microseconds, s seconds after the run began.
@@ -75,9 +75,25 @@ func compaction(stream int, t float64, status string) []record.LogLine {
 
 // call is a unary call: one request, one response and the end of its stream.
 func call(stream int, method string, t float64, status string) []record.LogLine {
-	return []record.LogLine{open(stream, method),
-		plain(stream, record.DirRequest, 1, t), plain(stream, record.DirResponse, 1, t+0.1),
-		record.Close{Stream: stream, Status: status, T: at(t + 0.2)}}
+	request, response := plain(stream, record.DirRequest, 1, t), plain(stream, record.DirResponse, 1, t+0.1)
+	request.CallIn = callOf(method, record.DirRequest)
+	response.CallIn = callOf(method, record.DirResponse)
+	request.CallOut, response.CallOut = request.CallIn, response.CallIn
+	end := closedAt(stream, t+0.2)
+	end.Status, end.StatusIn = status, status
+	return []record.LogLine{open(stream, method), request, response, end}
+}
+
+// callOf is what minus reads inside a message of a call. No rule of the watch flags looks inside.
+func callOf(method, dir string) *record.Call {
+	if dir == record.DirResponse {
+		return &record.Call{CallAnswer: &record.CallAnswer{Revision: 1}}
+	}
+	r := &record.CallRequest{Op: record.CallRange, Key: ghost, Condition: record.Number{Set: true, N: -1}}
+	if method == methodCompact {
+		r.Op, r.Key = record.CallCompact, ""
+	}
+	return &record.Call{CallRequest: r}
 }
 
 func log(flag, to string, late int64, lines ...record.LogLine) record.Log {
@@ -87,7 +103,7 @@ func log(flag, to string, late int64, lines ...record.LogLine) record.Log {
 	lines = append(lines, compaction(10, 200, "OK")...)
 	lines = append(lines, call(11, "/etcdserverpb.KV/Range", 250, "OK")...)
 	return record.Log{Run: record.Run{ID: "r1", Part: record.PartB, Commit: "abc",
-		Setting: &record.Setting{Flag: flag, Target: to, LateUS: late}}, Lines: lines}
+		Format: record.Format2, Setting: &record.Setting{Flag: flag, Target: to, LateUS: late}}, Lines: lines}
 }
 
 // watches opens two Watch calls, each with one watch that was just created.

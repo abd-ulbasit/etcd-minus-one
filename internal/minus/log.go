@@ -58,7 +58,6 @@ type messageLog struct {
 	out     *record.Writer
 	clock   record.Clock
 	streams atomic.Int64
-	format2 bool // the log has the fields that format 2 added
 }
 
 func (l *messageLog) add(line record.Line) {
@@ -79,11 +78,7 @@ func (l *messageLog) open(method string, of int) int {
 }
 
 func (l *messageLog) close(id int, sent error, ending *record.Ending) {
-	line := record.Close{Stream: id, Status: code(sent), T: l.clock.Now()}
-	if l.format2 {
-		line.Ending = ending
-	}
-	l.add(line)
+	l.add(record.Close{Stream: id, Status: code(sent), T: l.clock.Now(), Ending: ending})
 }
 
 // code names how a stream ended. A read of a stream that ended well says EOF.
@@ -130,7 +125,7 @@ func (l *messageLog) write(m message, left bool) {
 			line.EventsOut = l.mustWatchFields(m.out).EventsIn
 		}
 	}
-	if l.format2 && isCall(m.method) {
+	if isCall(m.method) {
 		line.CallIn = mustCallFields(m.method, line.Dir, m.in)
 		if left {
 			line.CallOut = mustCallFields(m.method, line.Dir, m.out)
@@ -143,31 +138,25 @@ func hash(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
 // mustWatchFields ends the program on a response it cannot read: its line would be a hole.
 func (l *messageLog) mustWatchFields(data []byte) *record.WatchResponse {
-	fields, err := readWatch(data, l.format2)
+	fields, err := readWatch(data)
 	if err != nil {
 		log.Fatalf("reading a watch response for the message log, %d bytes: %v", len(data), err)
 	}
 	return fields
 }
 
-// watchFields reads what the log of format 1 keeps of a watch response: everything but the values.
-func watchFields(data []byte) (*record.WatchResponse, error) { return readWatch(data, false) }
-
-// readWatch also reads when each key was created, which only format 2 has.
-func readWatch(data []byte, created bool) (*record.WatchResponse, error) {
+// readWatch reads what the log keeps of a watch response: everything but the values.
+func readWatch(data []byte) (*record.WatchResponse, error) {
 	var decoded pb.WatchResponse
 	if err := proto.Unmarshal(data, &decoded); err != nil {
 		return nil, err
 	}
 	fields := &record.WatchResponse{Watch: decoded.WatchId, Revision: decoded.GetHeader().GetRevision()}
 	for _, e := range decoded.Events {
-		event := record.Event{
+		fields.EventsIn = append(fields.EventsIn, record.Event{
 			Type: e.GetType().String(), Key: string(e.GetKv().GetKey()), Revision: e.GetKv().GetModRevision(),
-		}
-		if created {
-			event.Created = record.Number{Set: true, N: e.GetKv().GetCreateRevision()}
-		}
-		fields.EventsIn = append(fields.EventsIn, event)
+			Created: record.Number{Set: true, N: e.GetKv().GetCreateRevision()},
+		})
 	}
 	return fields, nil
 }
