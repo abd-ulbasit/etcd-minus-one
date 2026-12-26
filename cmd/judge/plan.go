@@ -20,8 +20,8 @@ type plan struct {
 	etcdCommand string
 }
 
-// plan reads the flags that say what is run. Two ways are kept apart: -expect alone is row 1 as
-// lab/baseline.sh and lab/rows.sh call it, and -row with -variant takes the name from internal/rows.
+// plan reads the flags that say what is run. Two ways are kept apart: without -row it is row 1, as
+// lab/baseline.sh calls it, and lab/rows.sh uses -row with -variant, which takes the name from internal/rows.
 func (o options) plan() (plan, error) {
 	if o.row == "" {
 		return o.planWithoutRow()

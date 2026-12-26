@@ -16,6 +16,7 @@ cat >"$tree/.lab/bin/verdict" <<'EOT'
 [ "$1 $2 $4" = "agree -rules -o" ] && [ -d "$3" ] || exit 2
 file=$5 row=$6
 echo "$*" >>asked.txt
+echo "STDERR of row $row" >&2
 if [ -e "output$row" ]; then sed "s|runs/|$(dirname "$file")/runs/|g" "output$row" >"$file"; else echo "ANSWERS of row $row" >"$file"; fi
 [ "$row" = 1 ] || echo "row $row, all variants: see $file"
 status=$(cat "status$row" 2>/dev/null || cat status)
@@ -45,6 +46,11 @@ agree workflow_dispatch 0 || fail "nine rows that agree were not accepted: $(cat
 every_row || fail "not every row was judged: $(cat "$tree/asked.txt")"
 grep -q 'ANSWERS of row 1$' "$tmp/said" || fail 'the verdict on row 1, which is public, was not printed'
 ! grep -qE 'ANSWERS of row [2-9]' "$tmp/said" || fail 'the verdict on a row of 2 to 9 was printed'
+# What verdict says on standard error stays with the files: the log is public.
+! grep -q 'STDERR of row' "$tmp/said" || fail 'what verdict said on standard error was printed'
+for row in 1 2 3 4 5 6 7 8 9; do
+  grep -qx "STDERR of row $row" "$tree/all/row$row.stderr" || fail "standard error of row $row is not in its file"
+done
 for row in 2 5 9; do
   echo 1 >"$tree/status$row"
   ! agree workflow_dispatch 0 || fail "passed although row $row was refused"
@@ -53,7 +59,6 @@ for row in 2 5 9; do
   rm "$tree/status$row"
 done
 ! agree workflow_dispatch 2 || fail 'passed although verdict judged nothing'
-! agree push 1 || fail 'passed refused runs of an event that is no pull request'
 
 # On a pull request every row must be refused, and only for being short.
 for row in 1 2 3 4 5 6 7 8 9; do
@@ -62,6 +67,8 @@ for row in 1 2 3 4 5 6 7 8 9; do
 done
 agree pull_request 1 || fail "short runs were not accepted on a pull request: $(cat "$tmp/said")"
 every_row || fail "not every row was judged: $(cat "$tree/asked.txt")"
+# Here, where short-runs.sh would accept the output: only the event can fail it.
+! agree push 1 || fail 'passed refused runs of an event that is no pull request'
 ! agree pull_request 0 || fail 'passed short runs that agree accepted'
 ! agree pull_request 2 || fail 'passed although verdict judged nothing'
 for row in 1 6 9; do
@@ -116,6 +123,20 @@ plant sed 's/ \&\& steps.scrub.outcome == .success.//'
 plant sed 's| .lab/rows-verdicts .lab| .lab|'
 plant sed '/name: rows-runs-/,/include-hidden/ s|path: .lab/rows/$|path: .lab/rows-bin/|'
 plant sed 's|scripts/held.sh .lab/rows/\*$|true|'
+# Without its limit a verdict that hangs takes the upload of the verdict files with it.
+plant sed '/timeout-minutes: 25$/d'
+
+# The numbers of the machine are wanted most when no run was collected, and then held.sh fails. So
+# the step is run as GitHub runs it, with bash -e, in the tree, which has no .lab/rows.
+step=$(awk '/^        run: \|$/ { block = ""; inside = 1; next }
+  inside && /^          / { block = block substr($0, 11) "\n"; next }
+  inside { inside = 0; if (block ~ /held\.sh/) printf "%s", block }' "$workflow")
+cp scripts/held.sh "$tree/scripts/"
+status=0
+(cd "$tree" && bash -ec "free() { echo FREE; }; df() { echo DF; }; $step") >"$tmp/said" 2>&1 || status=$?
+if [ "$status" -eq 0 ] || ! grep -qx FREE "$tmp/said" || ! grep -qx DF "$tmp/said"; then
+  fail "with no run collected, the step did not print the memory and disk and fail: $(cat "$tmp/said")"
+fi
 
 # The pairs of the workflow are what bash makes of one line, so it can be run: 27 runs, each row
 # with each variant.

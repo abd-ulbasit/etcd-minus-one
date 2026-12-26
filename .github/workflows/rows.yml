@@ -6,7 +6,7 @@
 # anything else does not start them: the job rows of check.yml runs that.
 #
 # The log of this workflow is public. For rows 2 to 9 it says accepted or refused and no more, so that
-# the owner can predict the answers first. They are in the files that are uploaded.
+# a reader can predict the answers first. They are in the files that are uploaded.
 name: rows
 on:
   workflow_dispatch:
@@ -67,9 +67,9 @@ jobs:
       # How near the twins came to the 3 seconds that verdict allows, and what the machine had left.
       - if: ${{ !cancelled() }}
         run: |
-          scripts/held.sh .lab/rows/*
           free -m
           df -h .
+          scripts/held.sh .lab/rows/*
       # What a run that failed before it was collected left, the logs, and what verdict said of each
       # run. Nothing has looked into these files yet, so what must not be published is removed first.
       - id: scrub
@@ -108,7 +108,9 @@ jobs:
           pattern: rows-runs-*
           path: .lab/all/runs
           merge-multiple: true
-      - env:
+      # Its own limit, under that of the job, so that a hang still leaves time for the upload.
+      - timeout-minutes: 25
+        env:
           EVENT: ${{ github.event_name }}
         run: |
           lab/fetch.sh rules

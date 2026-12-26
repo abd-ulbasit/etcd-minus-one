@@ -5,8 +5,8 @@
 # and for that alone (scripts/short-runs.sh). verdict and the alert rules are those under .lab/.
 #
 # It exists for the last job of rows.yml. If it were wrong, a row could be left out or a refusal
-# passed over, or an answer of rows 2 to 9 could be printed into a public log before the owner has
-# predicted it.
+# passed over, or an answer of rows 2 to 9 could be printed into a public log, where a reader who
+# wants to predict it first would meet it.
 set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: scripts/agree-rows.sh EVENT FOLDER" >&2 && exit 2; }
@@ -16,7 +16,7 @@ for row in 1 2 3 4 5 6 7 8 9; do
   file=$folder/row$row.txt status=0
   # A pattern that finds nothing stays as it is: one folder that is not there, which is refused.
   runs=("$folder/runs/row$row-"*)
-  # Standard error holds what etcd's validator prints for row 1. Of the other rows it goes into the file.
+  # Standard error holds what etcd's validator prints. It goes into a file, never into the log.
   .lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* -o "$file" "$row" "${runs[@]}" \
     2>"$folder/row$row.stderr" || status=$?
   # Row 1 is public: what it says is printed. The others say only accepted or refused.

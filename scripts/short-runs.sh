@@ -6,8 +6,8 @@
 #
 # If it were wrong, the workflow could be merged with a fault in it that only the long runs would
 # show. So every line must be one that is expected here: a line this script does not know fails it.
-# The words are those of internal/agree. For rows 2 to 9 the file holds answers that the owner has
-# not predicted yet and the log is public, so this script names a line by its number and never prints it.
+# The words are those of internal/agree. For rows 2 to 9 the file holds answers that a reader may want
+# to predict first, and the log is public, so this script names a line by its number and never prints it.
 set -euo pipefail
 
 fail() { echo "short-runs.sh: $1" >&2 && exit 1; }

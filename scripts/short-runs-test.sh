@@ -66,6 +66,7 @@ refused() {
 # shellcheck disable=SC2329 # refused calls it
 more() { cat && echo "$1"; }
 refused 'no output' true
+grep -q 'wrote nothing into' "$tmp/said" || fail "did not say that the file is empty: $(cat "$tmp/said")"
 refused 'runs that agree accepted' sed '/^refused/d'
 refused 'the last words of an accepting agree' more 'the nine runs agree'
 refused 'another reason for one folder' more 'refused: runs/row2-twin-2: a twin wants three times yes: question 1 is no: x'

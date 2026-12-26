@@ -48,9 +48,9 @@ jobs:
           if-no-files-found: error
       - if: ${{ !cancelled() }}
         run: |
-          scripts/held.sh .lab/rows/*
           free -m
           df -h .
+          scripts/held.sh .lab/rows/*
       - id: scrub
         if: failure()
         run: scripts/scrub.sh .lab/rows-raw .lab/rows-verdicts .lab/rows-*/*.log
@@ -84,7 +84,8 @@ jobs:
           pattern: rows-runs-*
           path: .lab/all/runs
           merge-multiple: true
-      - env:
+      - timeout-minutes: 25
+        env:
           EVENT: ${{ github.event_name }}
         run: |
           lab/fetch.sh rules
