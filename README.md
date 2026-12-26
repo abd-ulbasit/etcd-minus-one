@@ -34,7 +34,7 @@ runs, with etcd 3.7.0, Kubernetes 1.37.0 and one API server. It is not a stateme
 
 ## Try it
 
-You need Go 1.26.12 or newer (any Go from 1.21 on fetches it by itself), make, git, curl and openssl, on an Apple silicon Mac or on Linux (amd64 or arm64). On Linux, `make check` also needs a C
+You need Go 1.26.12 or newer (Go 1.22 or newer fetches it by itself, unless GOTOOLCHAIN is set to local), make, git, curl and openssl, on an Apple silicon Mac or on Linux (amd64 or arm64). On Linux, `make check` also needs a C
 compiler, for the race detector.
 
 ```bash
