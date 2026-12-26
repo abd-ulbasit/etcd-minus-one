@@ -8,6 +8,11 @@ import (
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/agree"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/table"
 )
 
 func row1(t *testing.T) []string {
@@ -48,6 +53,66 @@ func TestTableAndStopRuleCommandLine(t *testing.T) {
 	// A table that cannot be written leaves the old one.
 	if text, err := os.ReadFile(file); err != nil || string(text) != "old" {
 		t.Errorf("%q %v", text, err)
+	}
+}
+
+// madeRuns stands for the judging of 81 folders: nine good rows, of which the first counting ones have
+// a no to question 1 in all breaks. Row 1 raised a metric, and its alerts are looked up where the
+// command says.
+func madeRuns(counting int) reader {
+	return func(_ []string, rulesDir string) ([]table.Set, error) {
+		var sets []table.Set
+		for _, row := range rows.All() {
+			set := table.Set{Row: row}
+			for _, variant := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
+				answers := []questions.Result{{Verdict: questions.Yes}, {Verdict: questions.Yes}, {Verdict: questions.Yes}}
+				if variant == fired.Break && row.Number <= counting {
+					answers[0].Verdict = questions.No
+				}
+				for range 3 {
+					set.Runs = append(set.Runs, agree.Facts{Variant: variant, Answers: answers})
+				}
+			}
+			sets = append(sets, set)
+		}
+		sets[0].Signals = []noticed.Row{{Signal: noticed.Signal{Kind: noticed.Metric, Name: "mismatch_total"},
+			Breaks: 3}}
+		if rulesDir != "" {
+			rules, err := noticed.ReadRules(rulesDir)
+			if err != nil {
+				return nil, err
+			}
+			sets[0].Alerts = map[string][]string{"mismatch_total": rules.Naming("mismatch_total")}
+		}
+		return sets, nil
+	}
+}
+
+func TestTableLooksUpTheAlertsOfTheRulesItIsGiven(t *testing.T) {
+	dir := t.TempDir()
+	rule := "    - alert: Mismatch\n      expr: increase(mismatch_total[5m]) > 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(rule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "TABLE.md")
+	var said strings.Builder
+	if code := writeTable(madeRuns(0), []string{"-rules", dir, "-o", file, "a"}, &said); code != agree.ExitOK {
+		t.Fatalf("exit %d: %s", code, said.String())
+	}
+	text, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(text), "metrics: mismatch_total; alerts: Mismatch |") {
+		t.Errorf("%v:\n%s", err, text)
+	}
+}
+
+// This line decides whether the project goes on, so the whole of it is held, and where it goes.
+func TestStopRuleAnswersOnStandardOutput(t *testing.T) {
+	for counting, want := range map[int]string{3: "fewer than 4 rows can count\n", 4: "at least 4 rows can count\n"} {
+		var out, errors strings.Builder
+		code := stopRule(madeRuns(counting), []string{"a"}, &out, &errors)
+		if code != agree.ExitOK || out.String() != want || errors.Len() > 0 {
+			t.Errorf("%d rows: exit %d, %q, %q", counting, code, out.String(), errors.String())
+		}
 	}
 }
 

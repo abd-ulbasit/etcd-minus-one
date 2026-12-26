@@ -7,6 +7,9 @@
 #
 # It exists so that the published table can be had again from the published runs. If it were wrong, a
 # run that was changed, lost or swapped after the fact would still carry the table.
+#
+# "There and not on the list" is looked for in .lab/evidence-release/ only. The script does not ask
+# GitHub what the release holds: a file there that is not on the list is never fetched, judged or seen.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C

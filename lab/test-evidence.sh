@@ -26,7 +26,16 @@ for run in "$tmp"/runs/*; do
   tar -czf "$tmp/good/${run##*/}.tar.gz" -C "$tmp/runs" "${run##*/}"
 done
 (cd "$tmp/good" && sum -- *.tar.gz | sed 's/ \*/  /') >"$tmp/rows.sha256"
-"$tmp/verdict" table -rules ".lab/$chart" -o "$tmp/TABLE.md" "$tmp"/runs/*
+# The made runs raise a metric that no alert of the chart reads. One rule of our own names it, so that
+# the table shows whether the command looked the alerts up: the comparisons below could not, because
+# both of their sides come from the same command.
+cp -R ".lab/$chart" "$tmp/$chart"
+printf '    - alert: MadeUp\n      expr: increase(mismatch_total[5m]) > 0\n' >"$tmp/$chart/made-up.yaml"
+"$tmp/verdict" table -rules "$tmp/$chart" -o "$tmp/TABLE.md" "$tmp"/runs/*
+grep -qF 'alerts: MadeUp |' "$tmp/TABLE.md" || fail 'the table names no alert of the metric that was noticed'
+# The stop rule over the same runs says one line, on standard output.
+said=$("$tmp/verdict" stop-rule "$tmp"/runs/* 2>"$tmp/stop.err") || fail "stop-rule failed: $(cat "$tmp/stop.err")"
+[ "$said" = 'fewer than 4 rows can count' ] || fail "stop-rule said: $said"
 
 # Python's server, because it is on the Mac and on GitHub's machines and needs nothing built.
 python3 -u -I -m http.server 0 --bind 127.0.0.1 --directory "$tmp/served" >"$tmp/server.log" 2>&1 &
@@ -52,7 +61,7 @@ tree() {
   name=$1 dir=$tmp/tree-$1 release=$tmp/served/$1
   mkdir -p "$dir/lab" "$dir/docs/evidence" "$dir/.lab"
   cp lab/env.sh lab/fetch.sh lab/evidence.sh "$dir/lab/"
-  cp -R ".lab/$chart" "$dir/.lab/"
+  cp -R "$tmp/$chart" "$dir/.lab/"
   cp -R "$tmp/good" "$release"
   cp "$tmp/rows.sha256" "$dir/docs/evidence/"
   cp "$tmp/TABLE.md" "$dir/docs/"

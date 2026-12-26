@@ -18,6 +18,7 @@ import (
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/agree"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/table"
 )
 
 const usage = `usage: verdict run [-o FILE] DIR
@@ -35,9 +36,9 @@ table and stop-rule take the folders of all nine rows. table replaces FILE.
 func verdict(args []string, out, stderr io.Writer) int {
 	switch {
 	case len(args) > 0 && args[0] == "table":
-		return writeTable(args[1:], stderr)
+		return writeTable(table.Read, args[1:], stderr)
 	case len(args) > 0 && args[0] == "stop-rule":
-		return stopRule(args[1:], out, stderr)
+		return stopRule(table.Read, args[1:], out, stderr)
 	case len(args) > 0 && args[0] == "run":
 		set, file := flags("run", stderr)
 		if set.Parse(args[1:]) != nil || set.NArg() != 1 || strings.HasPrefix(set.Arg(0), "-") {

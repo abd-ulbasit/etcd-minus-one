@@ -60,6 +60,8 @@ func TestOneRowRunByRun(t *testing.T) {
 | clean 2 | r1-clean-2 | pass | yes | yes | yes | not asked | no get or list was wrong |
 | clean 3 | r1-clean-3 | pass | yes | yes | yes | not asked | no get or list was wrong |
 
+Signals are counters that grew and warning or error lines of the API server's log, between the create and the restart. Only counters named _total or _count are looked at. Gauges are not looked at, because they go up and down in healthy runs. What grew after the last reading of the metrics before the restart is lost. Alerts that read a metric only through a recording rule are not listed.
+
 Signals of more breaks than twins and than clean runs:
 
 ~~~text
@@ -124,7 +126,7 @@ func TestRunsThatDisagreeAreSaidAndShown(t *testing.T) {
 	sets := lossy()
 	answer(sets, 1, 1, 3, yes)
 	text := table(t, sets, nil)
-	want(t, summary(t, text, 1), "| 1 (runs disagree) |", "| runs disagree: no, yes, no |")
+	want(t, summary(t, text, 1), "| 1 (runs disagree) |", "| runs disagree: no; yes; no |")
 	want(t, section(t, text, 1), "The runs of this row disagree.",
 		"| break 2 | r1-break-2 | Reliable (not run: PrevKV) | no | yes | yes |")
 	if strings.Contains(summary(t, text, 2), "disagree") || strings.Contains(section(t, text, 2), "disagree") {
@@ -141,7 +143,7 @@ func TestNoCellMergesRunsThatDiffer(t *testing.T) {
 		cells := strings.Split(summary(t, table(t, sets, nil), 8), "|")
 		three := []string{"yes", "yes", "yes"}
 		three[run] = "no"
-		if got := strings.TrimSpace(cells[7]); got != "runs disagree: "+strings.Join(three, ", ") {
+		if got := strings.TrimSpace(cells[7]); got != "runs disagree: "+strings.Join(three, "; ") {
 			t.Errorf("run %d: %q", run, got)
 		}
 		sets = nineRows()
@@ -205,10 +207,45 @@ func TestWhoNoticed(t *testing.T) {
 	sets := nineRows()
 	sets[1].Signals = []noticed.Row{signal(noticed.LogLine, "E a", 3, 0, 0), signal(noticed.LogLine, "E b", 3, 0, 0),
 		signal(noticed.Metric, "a_total", 3, 0, 0)}
+	sets[1].Alerts = map[string][]string{"a_total": nil}
 	sets[2].Signals = []noticed.Row{signal(noticed.Metric, "b_total", 3, 0, 1)}
+	// Two noticed metrics: the alerts of both are told, whichever of them has one.
+	two := []noticed.Row{signal(noticed.Metric, "a_total", 3, 0, 0), signal(noticed.Metric, "b_total", 3, 0, 0)}
+	sets[3].Signals, sets[3].Alerts = two, map[string][]string{"a_total": {"A"}, "b_total": nil}
+	sets[4].Signals, sets[4].Alerts = two, map[string][]string{"a_total": {"Z", "A"}, "b_total": {"B", "A"}}
+	// Alerts that were not looked up are not "none".
+	sets[5].Signals, sets[5].Alerts = two, map[string][]string{"a_total": {"A"}}
 	text := table(t, sets, nil)
+	want(t, summary(t, text, 4), "| metrics: a_total, b_total; alerts: A |")
+	want(t, summary(t, text, 5), "| metrics: a_total, b_total; alerts: A, B, Z |")
+	want(t, summary(t, text, 6), "| metrics: a_total, b_total; alerts: not looked up |")
+	want(t, section(t, text, 6), "metric b_total: noticed: 3 of 3 breaks, 0 of 6 other runs\n  alerts were not looked up\n")
 	want(t, summary(t, text, 2), "| log: 2 lines; metrics: a_total; alerts: none |")
 	want(t, summary(t, text, 3), "| no signal that every break and no other run raised |")
+}
+
+// "alerts: none" and "no signal" say only as much as was looked at.
+func TestWhatWasNotLookedAtIsSaid(t *testing.T) {
+	t.Parallel()
+	sets := lossy()
+	for i := range sets[0].Runs {
+		sets[0].Runs[i].Change = "delete"
+	}
+	text := table(t, sets, nil)
+	want(t, section(t, text, 1), noticed.Note("delete"), "between the delete and the restart")
+	want(t, section(t, text, 2), noticed.Note("create"), "Gauges are not looked at")
+	head, _, _ := strings.Cut(text, "| Row |")
+	want(t, head, "Not everything was looked at")
+}
+
+// Values with a comma of their own can still be told apart.
+func TestRunsThatDisagreeCanBeToldApart(t *testing.T) {
+	t.Parallel()
+	sets := nineRows()
+	healed(sets, 4, 0, questions.Alone, 90*time.Second)
+	healed(sets, 4, 1, questions.Alone, 2*time.Second)
+	want(t, summary(t, table(t, sets, nil), 4),
+		"| runs disagree: healed alone, after 1m30s; healed alone, after 2s; no get or list was wrong |")
 }
 
 // A row whose twin is slow is in the table only with a written reason, and a reason without such a

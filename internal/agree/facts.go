@@ -32,6 +32,7 @@ type Facts struct {
 	// Kubernetes is the version the API server's metrics say, "" when they say none.
 	Kubernetes string
 	Change     string // what the row's change does, such as "delete"
+	ChangedAt  int64  // when the change began, in microseconds since 1970
 	Checker    storejudge.Result
 	Answers    []questions.Result // by question, from 1. A row with pages has a fourth.
 	Healed     questions.Healed
@@ -48,7 +49,8 @@ func (r Run) Facts() Facts {
 	}
 	f := Facts{ID: r.files.ID, Variant: r.files.Variant, Commit: eachOnce(commits), Kubernetes: r.kubernetes}
 	if r.judged {
-		f.Change, f.Checker, f.Answers = r.files.change.Op, r.etcd, asked(r.answers)
+		f.Change, f.ChangedAt = r.files.change.Op, r.files.change.Start
+		f.Checker, f.Answers = r.etcd, asked(r.answers)
 		f.Healed, f.Outcome = r.answers.Healed, outcomeOf(r)
 		// Without a round from which all are right there is no time: agree's field then holds another round.
 		if r.answers.Healed.Round > 0 {
@@ -98,10 +100,16 @@ func (a Agreement) Compared(rulesDir string) ([]noticed.Row, noticed.Rules, erro
 			return nil, rules, err
 		}
 	}
+	found, err := a.compare()
+	return found, rules, err
+}
+
+// compare holds the signals of the breaks against those of the twins and of the clean runs. Every run
+// has to be judged.
+func (a Agreement) compare() ([]noticed.Row, error) {
 	sets := map[fired.Variant][]noticed.Set{}
 	for _, run := range a.Runs {
 		sets[run.files.Variant] = append(sets[run.files.Variant], run.signals)
 	}
-	found, err := noticed.Compare(sets[fired.Break], sets[fired.Twin], sets[fired.Clean])
-	return found, rules, err
+	return noticed.Compare(sets[fired.Break], sets[fired.Twin], sets[fired.Clean])
 }

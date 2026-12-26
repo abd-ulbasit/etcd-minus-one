@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"go.etcd.io/etcd/tests/v3/robustness/model"
+
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -26,7 +28,7 @@ func TestFactsOfARun(t *testing.T) {
 	a := Agree(nine(t, func(_ int, f *folder) { version(f, "v1.37.0", "v1.37.0") }), "")
 	broken, clean := a.Runs[0].Facts(), a.Runs[8].Facts()
 	if broken.ID != "id0" || broken.Variant != fired.Break || broken.Commit != commit ||
-		broken.Kubernetes != "v1.37.0" || broken.Change != record.OpDelete {
+		broken.Kubernetes != "v1.37.0" || broken.Change != record.OpDelete || broken.ChangedAt != at(39)+1 {
 		t.Errorf("%+v", broken)
 	}
 	if broken.Checker.Name != "Reliable" || len(broken.Answers) != 3 ||
@@ -88,6 +90,14 @@ func TestBlockingLeavesOutOnlyWhatATableCanShow(t *testing.T) {
 	if got := both.Blocking(); len(got) != 1 || !strings.Contains(got[0], "want one commit") {
 		t.Errorf("blocking %q of %q", got, both.Refusals)
 	}
+	// The no of a twin does not take its other reasons with it: here run A does not pass etcd's checker.
+	unproven := Agree(nine(t, only(3, func(f *folder) {
+		twinNo(f)
+		f.events = func(e []model.WatchEvent) []model.WatchEvent { return slices.Delete(e, 2, 3) }
+	})), "")
+	if got := unproven.Blocking(); len(got) != 1 || !strings.Contains(got[0], `a twin wants "pass"`) {
+		t.Errorf("blocking %q of %q", got, unproven.Refusals)
+	}
 }
 
 // A twin that could not be judged proves nothing, and a clean run has to be all yes: neither is slowness.
@@ -127,6 +137,21 @@ func TestComparedForASetThatIsRefused(t *testing.T) {
 	}
 	if _, _, err := Agree(nine(t, nil)[:8], "").Compared(""); err == nil {
 		t.Error("eight runs were compared")
+	}
+	// What a twin or a clean run raises too is not noticed.
+	raised := Agree(nine(t, func(i int, f *folder) {
+		if i == 3 || i == 7 || i == 8 {
+			f.metrics, f.log1 = signals(fired.Break, "id"+string(rune('0'+i)), f.restartSecond)
+		}
+	}), "")
+	found, _, err = raised.Compared("")
+	if err != nil || len(found) != 2 {
+		t.Fatalf("%q: %v %v", raised.Blocking(), found, err)
+	}
+	for _, row := range found {
+		if row.Twins != 1 || row.Clean != 2 || row.Noticed() {
+			t.Errorf("%v", row)
+		}
 	}
 	blind := nine(t, only(7, func(f *folder) { f.metrics.Lines = f.metrics.Lines[:3] }))
 	if _, _, err := Agree(blind, "").Compared(""); err == nil || !strings.Contains(err.Error(), "who noticed") {

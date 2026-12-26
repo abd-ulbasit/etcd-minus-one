@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/runfolder"
 )
@@ -21,7 +20,6 @@ func (a *Agreement) whoNoticed(rulesDir string) {
 			a.refuse("%v", err)
 		}
 	}
-	sets := map[fired.Variant][]noticed.Set{}
 	change := "" // what the change of these runs does: they are of one row
 	for _, run := range a.Runs {
 		if !run.judged {
@@ -30,13 +28,13 @@ func (a *Agreement) whoNoticed(rulesDir string) {
 		if run.blind != nil {
 			a.refuse("%s: who noticed: %v", run.Dir, run.blind)
 		}
-		sets[run.files.Variant] = append(sets[run.files.Variant], run.signals)
 		change = run.files.change.Op
 	}
+	// A run that was not judged has left a refusal, so compare sees only judged runs.
 	if len(a.Refusals) > 0 {
 		return
 	}
-	table, err := noticed.Compare(sets[fired.Break], sets[fired.Twin], sets[fired.Clean])
+	table, err := a.compare()
 	if err != nil {
 		a.refuse("%v", err)
 		return

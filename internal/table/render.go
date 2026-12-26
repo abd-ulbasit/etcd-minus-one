@@ -11,6 +11,7 @@ import (
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/agree"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 )
 
 // promises are those of the table in docs/PRD.md. A test holds them against it.
@@ -80,6 +81,8 @@ You may want to predict first: [the notebook](NOTEBOOK.md). The answers start be
 - A time is from the confirmed change to the first round of reads from which on every round was right. It is what
   our client saw at its polling interval: it reads every 1s for the first 1m0s after the row's steps and after the
   restart, and every 10s in between.
+- Who noticed: a counter or a line of the API server's log, and the default alerts that name the counter.
+  Not everything was looked at. Each row's section says what was left out.
 
 The questions, answered yes, no or cannot judge:
 
@@ -156,12 +159,15 @@ func rowSection(s Set, reason string) string {
 	return b.String()
 }
 
-// signals lists them in a code block: a line of a log may hold anything.
+// signals lists them in a code block: a line of a log may hold anything. Above them is what was looked
+// at, so that neither a list nor the lack of one claims more.
 func signals(s Set) string {
-	if len(s.Signals) == 0 {
-		return "\nNo signal was in more of the breaks than of the twins and than of the clean runs.\n"
-	}
 	var b strings.Builder
+	b.WriteString("\n" + noticed.Note(s.of(fired.Break)[0].Change) + "\n")
+	if len(s.Signals) == 0 {
+		b.WriteString("\nNo signal was in more of the breaks than of the twins and than of the clean runs.\n")
+		return b.String()
+	}
 	b.WriteString("\nSignals of more breaks than twins and than clean runs:\n\n~~~text\n")
 	for _, signal := range s.Signals {
 		b.WriteString(signal.String() + "\n")
@@ -170,6 +176,8 @@ func signals(s Set) string {
 			b.WriteString("  alerts that name it: " + strings.Join(alerts, ", ") + "\n")
 		case looked:
 			b.WriteString("  no default alert names it\n")
+		case signal.Kind == noticed.Metric:
+			b.WriteString("  alerts were not looked up\n")
 		}
 	}
 	b.WriteString("~~~\n")

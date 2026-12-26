@@ -32,7 +32,9 @@ func oneOfNine(number, i int, id string) *folder {
 	// No two real runs change ghost in the same microsecond.
 	for j, line := range f.observation.Lines {
 		if w, ok := line.(record.Write); ok && w.Name == ghost && w.Start == at(39) {
-			w.Start, w.End = w.Start+int64(i)+1, w.End+int64(i)+1
+			// The rows get times of their own too: a table wants 81 different ones.
+			shift := int64(10*number + i)
+			w.Start, w.End = w.Start+shift, w.End+shift
 			f.observation.Lines[j] = w
 		}
 	}

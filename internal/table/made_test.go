@@ -4,6 +4,7 @@ package table
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
+
+var variants = []fired.Variant{fired.Break, fired.Twin, fired.Clean}
 
 var (
 	yes    = questions.Result{Verdict: questions.Yes}
@@ -38,6 +41,8 @@ func made(row rows.Row, variant fired.Variant, n int) agree.Facts {
 		f.Checker.Watch, f.Checker.Serializable = storejudge.NotRun, storejudge.NotRun
 	}
 	f.Outcome = fmt.Sprint(f.Checker.Name, answers)
+	// No two runs change ghost in the same microsecond.
+	f.ChangedAt = int64(100*row.Number + 10*slices.Index(variants, variant) + n)
 	return f
 }
 

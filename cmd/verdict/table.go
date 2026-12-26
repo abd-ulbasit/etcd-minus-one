@@ -15,8 +15,12 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/table"
 )
 
+// reader judges the folders of all nine rows. It is table.Read, except in a test, which cannot make 81
+// folders.
+type reader func(dirs []string, rulesDir string) ([]table.Set, error)
+
 // writeTable writes the table of the folders in args. It returns the exit code.
-func writeTable(args []string, stderr io.Writer) int {
+func writeTable(read reader, args []string, stderr io.Writer) int {
 	set := flag.NewFlagSet("table", flag.ContinueOnError)
 	set.SetOutput(stderr)
 	rules := set.String("rules", "", "folder with the alert rules of kube-prometheus-stack")
@@ -32,7 +36,7 @@ func writeTable(args []string, stderr io.Writer) int {
 	var err error
 	quiet := quietly(func() {
 		var sets []table.Set
-		if sets, err = table.Read(set.Args(), *rules); err == nil {
+		if sets, err = read(set.Args(), *rules); err == nil {
 			text, err = table.Markdown(sets)
 		}
 	})
@@ -48,7 +52,7 @@ func writeTable(args []string, stderr io.Writer) int {
 }
 
 // stopRule prints one line. When it cannot answer it does not say why: the reasons name rows.
-func stopRule(dirs []string, out, stderr io.Writer) int {
+func stopRule(read reader, dirs []string, out, stderr io.Writer) int {
 	if !allFolders(dirs, stderr) {
 		return agree.ExitUsage
 	}
@@ -56,12 +60,12 @@ func stopRule(dirs []string, out, stderr io.Writer) int {
 	var err error
 	quiet := quietly(func() {
 		var sets []table.Set
-		if sets, err = table.Read(dirs, ""); err == nil {
-			line = table.StopRule(sets)
+		if sets, err = read(dirs, ""); err == nil {
+			line, err = table.StopRule(sets)
 		}
 	})
 	if errors.Join(quiet, err) != nil {
-		fmt.Fprintln(stderr, "cannot tell: the runs are not complete or some are refused, and verdict table says which")
+		fmt.Fprintln(stderr, "cannot tell: verdict table writes no table from these runs, and says why")
 		return agree.ExitRefused
 	}
 	fmt.Fprintln(out, line)

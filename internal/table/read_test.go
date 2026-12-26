@@ -84,6 +84,20 @@ func TestReadingRefuses(t *testing.T) {
 		"a run too many":    {func(_ []Set, d []string) []string { return append(d, d[80]) }, "row 9 has 10 runs, want 9"},
 		"a folder of no row": {func(_ []Set, d []string) []string { return append(d, "!nowhere") },
 			"!nowhere: want.json names no row"},
+		"one run ID in two rows": {func(s []Set, d []string) []string {
+			s[3].Runs[6].ID = s[2].Runs[6].ID
+			// asMade looks a folder up by its name, so the folder of row 4 takes the ID too.
+			old := d[33]
+			d[33] = filepath.Join(filepath.Dir(old), s[2].Runs[6].ID)
+			if err := os.Rename(old, d[33]); err != nil {
+				panic(err)
+			}
+			return d
+		}, `rows 3 and 4 both have a run with ID "r3-clean-1"`},
+		"one change in two rows": {func(s []Set, d []string) []string {
+			s[5].Runs[0].ChangedAt = s[2].Runs[8].ChangedAt
+			return d
+		}, "rows 3 and 6 each have a run that changed ghost in the same microsecond"},
 		"a refused set": {func(s []Set, d []string) []string {
 			s[2].Blocking = []string{"x: question 1 is no", "y"}
 			return d

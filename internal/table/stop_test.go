@@ -1,6 +1,7 @@
 package table
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -44,8 +45,30 @@ func TestTheStopRule(t *testing.T) {
 	} {
 		sets := threeRows()
 		c.more(sets)
-		if got := StopRule(sets); got != c.want {
-			t.Errorf("%s: %q", name, got)
+		// A slow row has a written reason here: what a slow twin does to the count is what is tried.
+		why := map[int]string{}
+		for _, set := range sets {
+			if set.slow() {
+				why[set.Row.Number] = "why"
+			}
 		}
+		if got, err := stopRule(sets, why); err != nil || got != c.want {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+}
+
+// What verdict table refuses, the stop rule does not answer: a twin with a no to question 3 alone would
+// otherwise take its row out of the count without a word.
+func TestTheStopRuleAnswersOnlyWhereThereIsATable(t *testing.T) {
+	t.Parallel()
+	sets := threeRows()
+	breaksSay(sets, 9, 1, no)
+	if got, err := StopRule(sets); err != nil || got != atLeast {
+		t.Errorf("%q %v", got, err)
+	}
+	answer(sets, 9, 3, 3, no)
+	if got, err := StopRule(sets); err == nil || got != "" || !strings.Contains(err.Error(), "row 9: a twin") {
+		t.Errorf("%q %v", got, err)
 	}
 }

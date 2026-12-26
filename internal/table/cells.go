@@ -23,7 +23,8 @@ func cell(runs []agree.Facts, of func(agree.Facts) string) string {
 	if len(slices.Compact(slices.Clone(values))) == 1 {
 		return fmt.Sprintf("%s in all %d", values[0], len(values))
 	}
-	return "runs disagree: " + strings.Join(values, ", ")
+	// A value may hold commas of its own.
+	return "runs disagree: " + strings.Join(values, "; ")
 }
 
 func (s Set) of(v fired.Variant) []agree.Facts {
@@ -160,6 +161,7 @@ func twinAnswers(f agree.Facts) string {
 func (s Set) who() string {
 	lines := 0
 	var metrics, alerts []string
+	looked := true
 	for _, signal := range s.Signals {
 		switch {
 		case !signal.Noticed():
@@ -167,6 +169,8 @@ func (s Set) who() string {
 			lines++
 		default:
 			metrics = append(metrics, signal.Name)
+			_, found := s.Alerts[signal.Name]
+			looked = looked && found
 			alerts = append(alerts, s.Alerts[signal.Name]...)
 		}
 	}
@@ -178,7 +182,10 @@ func (s Set) who() string {
 	}
 	if len(metrics) > 0 {
 		names := "none"
-		if len(alerts) > 0 {
+		switch {
+		case !looked:
+			names = "not looked up"
+		case len(alerts) > 0:
 			names = strings.Join(slices.Compact(alerts), ", ")
 		}
 		said = append(said, "metrics: "+strings.Join(slices.Compact(metrics), ", "), "alerts: "+names)

@@ -89,7 +89,7 @@ func collect(dirs []string, judgeRow judge) ([]Set, error) {
 	}
 	// Only now: a set that was refused may hold runs that say nothing.
 	if len(problems) == 0 {
-		problems = append(problems, oneValue(sets, "commit in all rows",
+		problems = append(problems, ownRuns(sets), oneValue(sets, "commit in all rows",
 			func(f agree.Facts) string { return f.Commit }),
 			oneValue(sets, "Kubernetes version in all runs", func(f agree.Facts) string { return f.Kubernetes }))
 	}
@@ -118,6 +118,28 @@ func grouped(dirs []string) (map[int][]string, []error) {
 		byRow[number] = append(byRow[number], dir)
 	}
 	return byRow, problems
+}
+
+// ownRuns wants every run to stand for one row only. agree looks for a run given twice within a row,
+// and rows with the same steps have runs that look alike. A copy under another ID still has the time of
+// the change.
+func ownRuns(sets []Set) error {
+	ids, times := map[string]int{}, map[int64]int{}
+	var problems []error
+	for _, set := range sets {
+		n := set.Row.Number
+		for _, run := range set.Runs {
+			if other, twice := ids[run.ID]; twice && other != n {
+				problems = append(problems, fmt.Errorf("rows %d and %d both have a run with ID %q", other, n, run.ID))
+			}
+			if other, twice := times[run.ChangedAt]; twice && other != n {
+				problems = append(problems, fmt.Errorf(
+					"rows %d and %d each have a run that changed ghost in the same microsecond: they are one run", other, n))
+			}
+			ids[run.ID], times[run.ChangedAt] = n, n
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // order is the place of a variant in the table.
