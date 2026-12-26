@@ -41,6 +41,11 @@ table: ## write docs/TABLE.md from the runs of all nine rows (RUNS="DIR ...")
 	@lab/fetch.sh rules
 	@go run ./cmd/verdict table -rules ".lab/$$(sed -n 's/^ *chart=//p' lab/fetch.sh)" -o docs/TABLE.md $(RUNS)
 
+# Not in "make check" yet: docs/evidence/rows.sha256 and docs/TABLE.md come with the 81 runs, and until
+# then this fails. It takes the name "evidence" when the runs of row 1 go. "make baseline" tests it.
+evidence-release: ## judge the runs of all nine rows again, from the GitHub release
+	lab/evidence.sh
+
 shellcheck: ## check the shell scripts
 	@lab/fetch.sh shellcheck
 	@source lab/env.sh && "$$SHELLCHECK" -x $$(git ls-files --cached --others --exclude-standard "*.sh")
@@ -55,6 +60,7 @@ mutants: ## change the judge one line at a time, then fuzz; slow, CI runs it in 
 baseline: ## real API server and etcd: compare the request list, run etcd's checker, check the lab scripts
 	lab/baseline.sh
 	lab/test.sh
+	lab/test-evidence.sh
 
 row1-quick: ## row 1 in about 5 minutes: break and twin side by side. Too short to count
 	@ROW1_MINUTES=2 lab/row1.sh break twin
@@ -71,4 +77,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help table row1-quick row1 evidence evidence-test check fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help table evidence-release row1-quick row1 evidence evidence-test check fmt vet test coverage-test affected-test short-runs-test scrub-test shellcheck check-text mutants baseline contract specs clean
