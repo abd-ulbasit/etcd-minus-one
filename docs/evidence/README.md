@@ -25,7 +25,9 @@ In each folder: `want.json` says what the run was meant to be. `a/` is run A, wi
 **One signal in the table that means little.** For row 7 the table also names `etcd_request_errors_total`. It grew for one kind of object in all three breaks and in no other run, so it meets the rule. But etcd is stopped
 twice in the twins of that row too, for about 8 seconds each time, and there the same counter names 10 to 23 combinations of object and request. It shows that etcd was away, not that it came back with an older copy.
 
-**The new row 1 against the old one** (next section): no difference in what was asked. The same answers, healed by the restart, three failed self-checks in each break, the first 4 to 7 minutes after the delete.
+**Two cells under "Healing" that need a word.** Row 4: "healed by the restart" is about the copy of the second client. Every `get` and `list` was right again about 2 seconds after the create. Row 9: "cannot say" means that an answer was wrong, but in none of the rounds that the judge counts. The one wrong `get` came before them, and every later `get` and `list` was right.
+
+**The new row 1 against the old one** (next section): the same answers to questions 1 to 3, healed by the restart, and three failed self-checks in each break, the first 4 to 7 minutes after the delete. The new runs were asked more: each answer also had to carry the marks of the confirmed writes, and the copy of a second client had to agree.
 
 ## Row 1: no change is skipped
 

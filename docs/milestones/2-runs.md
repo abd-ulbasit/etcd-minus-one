@@ -46,7 +46,7 @@ Every start on `main` is listed here with its link and what came of it, also one
 
 The answers of all nine rows start here. To predict them first, stop reading.
 
-`verdict stop-rule` said about the 81 runs: "at least 4 rows can count". No twin got a no. By the rule at the top of this page **8 of the 9 rows count, so the stop rule does not apply.** What the table says was seen in all three breaks of its row and in none of the six other runs, and no wrong answer came with an error. "The restart" is that of the API server, 20 minutes after the change.
+`verdict stop-rule` said about the 81 runs: "at least 4 rows can count". No twin got a no. By the rule at the top of this page **8 of the 9 rows count, so the stop rule does not apply.** The wrong answers in the table were seen in all three breaks of their row and in none of the six other runs. Each came as a success, with no error. Our client does not record the warnings that an API server can send in a header, so the files cannot show that there was none. "The restart" is that of the API server, 20 minutes after the change.
 
 | | Counts | What the client was shown in the breaks | How long |
 |---|---|---|---|
