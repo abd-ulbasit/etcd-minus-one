@@ -3,7 +3,8 @@
 # Usage: lab/run.sh etcd|all COMMAND...
 # RUN_NAME and PORT_BASE (see env.sh) keep runs side by side apart. MINUS_FLAGS, split on spaces,
 # adds flags to minus. With RUN_ID, minus writes its message log, as part A (etcd) or part B (all).
-# COMPACTION is the API server's compaction interval (see apiserver.sh).
+# COMPACTION is the API server's compaction interval (see apiserver.sh). MINUS_BIN is a minus that is
+# built already, for many runs side by side. Without it, this script builds one.
 #
 # It exists so that every run is set up and torn down the same way. If it were wrong, a run could
 # talk to a server left over from another run, or leave one behind.
@@ -37,6 +38,10 @@ if [ -n "${MINUS_FLAGS+set}" ]; then
     esac
   done
   minus_args+=("${flags[@]}")
+fi
+# Never a build in place of a program that was asked for: it would be another one than was meant.
+if [ -n "${MINUS_BIN+set}" ]; then
+  { [ -f "$MINUS_BIN" ] && [ -x "$MINUS_BIN" ]; } || refuse "MINUS_BIN '$MINUS_BIN': not a program"
 fi
 
 # Two runs in one folder would delete each other's files, even on different ports. The lock lies outside
@@ -134,7 +139,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-(cd "$ROOT" && go build -o "$RUN/minus" ./cmd/minus)
+if [ -n "${MINUS_BIN+set}" ]; then
+  cp "$MINUS_BIN" "$RUN/minus" # its own copy: it is started, and found by name, inside the run folder
+else
+  (cd "$ROOT" && go build -o "$RUN/minus" ./cmd/minus)
+fi
 
 # Ready means that our own server says in its own log that it listens (etcd.sh does the same). An
 # answer on the port alone may come from another run's server, started while ours fails to bind.

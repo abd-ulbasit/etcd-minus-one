@@ -162,7 +162,9 @@ rm "$LAB/test-refused.lock"
 source "$ROOT/lab/test-stop.sh" # lab/apiserver.sh stop
 
 # shellcheck source=lab/test-row1.sh
-source "$ROOT/lab/test-row1.sh" # lab/collect.sh and lab/row1.sh
+source "$ROOT/lab/test-row1.sh" # lab/collect.sh
+# shellcheck source=lab/test-rows.sh
+source "$ROOT/lab/test-rows.sh" # lab/rows.sh, lab/row1.sh and make rows
 
 # shellcheck source=lab/test-etcd.sh
 source "$ROOT/lab/test-etcd.sh" # lab/etcd.sh
