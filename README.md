@@ -66,13 +66,18 @@ these lines of a verdict with it:
 |---|---|
 | `etcd's checker says name:` and `checks not run after` | etcd's checker, and `(not run: ...)` |
 | `question 1:` and so on, only yes or no | columns 1 to 4. Only row 8 has question 4 |
-| the line about healing, without its times | Healing. `no round was wrong` is `no get or list was wrong` there |
+| the line about healing, without its times | Healing. `no round was wrong` is `no get or list was wrong` there, or `cannot say` if question 1, 2 or 4 is no |
 
 The times differ from run to run. "Who noticed" is not in the verdict of one run. `make rows-quick` restarts the API server after 2 minutes and
 cleans up history every 20 seconds instead of every 5 minutes (not for row 9), so compare the answers and how it healed, never the times.
 
-**If a run is refused or fails,** the command says why and ends with an error. A failed run has no verdict, and its logs stay where the message says.
-This is also what you see when a flag did not do its work. `make check` then shows whether the code is at fault.
+**If a run is refused or fails,** the command ends with an error. This is also what you see when a flag did not do its work.
+
+- **Refused:** the files and the verdict are in the usual places. The reasons are the lines of the verdict that start with `refused:`.
+- **Failed:** there is no verdict. The command says which step failed and where its log is. It also shows the end of the log, but not for run B of rows 2 to 9,
+  because that could give answers away.
+
+`make check` tests the Go code, and `make baseline` tests the scripts in `lab/`.
 
 In a break of 20 minutes of row 1, this shows when the API server's self-check failed (the times are UTC):
 
