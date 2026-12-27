@@ -50,10 +50,27 @@ make help       # every target
 
 `make rows ROWS=1` makes its three runs side by side. For each it prints what etcd's checker says (run A), the answers to the three questions in
 the order of the table (run B), when it healed, and a timeline that counts from the delete. `accepted` in the last lines means that the run
-was what it should be, not that Kubernetes did well. If a run is refused, the command fails. The files of each run are in
-`.lab/rows/rowROW-VARIANT-ID/`, and `.lab/` takes about 0.8 GB. `ROWS` takes any rows, as in `ROWS="2 5"`. For rows 2 to 9 the command prints
-only accepted or refused, so that you can guess the answers first: the verdicts are in `.lab/rows-verdicts/`. In a break of 20 minutes of row 1,
-this shows when the API server's self-check failed (the times are UTC):
+was what it should be, not that Kubernetes did well. The files of each run are in `.lab/rows/rowROW-VARIANT-ID/`, and `.lab/` takes about 0.8 GB.
+
+`ROWS` takes any rows, as in `ROWS="2 5"`. They run side by side too, so more rows take little longer. For rows 2 to 9 the command prints only accepted or
+refused, so that you can guess the answers first. The verdict of each run, with the same lines as for row 1, is in
+`.lab/rows-verdicts/rowROW-VARIANT-ID.txt`.
+
+**Is it the same as in [the table](docs/TABLE.md)?** Compare these lines of a verdict with the row of the table:
+
+| In the verdict | In the table |
+|---|---|
+| `etcd's checker says name:` | etcd's checker. For a twin and a clean run it is `pass` |
+| `question 1:` and so on, only yes or no | columns 1 to 4 |
+| the line about healing, without its times | Healing |
+
+The times differ from run to run. "Who noticed" is not in the verdict of one run. `make rows-quick` restarts the API server after 2 minutes and
+cleans up history every 20 seconds instead of every 5 minutes (not for row 9), so compare the answers and how it healed, never the times.
+
+**If a run is refused or fails,** the command says why and ends with an error. A failed run has no verdict, and its logs stay where the message says.
+This is also what you see when a flag did not do its work. `make check` then shows whether the code is at fault.
+
+In a break of 20 minutes of row 1, this shows when the API server's self-check failed (the times are UTC):
 
 ```bash
 gzip -dc .lab/rows/row1-break-*/b/apiserver-1.log.gz | grep 'consistency check failed'
