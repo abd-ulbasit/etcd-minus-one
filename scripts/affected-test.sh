@@ -356,6 +356,7 @@ scripts/check-text.sh
 scripts/coverage-test.sh
 scripts/coverage.sh
 scripts/gate.sh
+scripts/made-row1.sh
 scripts/tested-tree-test.sh
 scripts/tested-tree.sh'
 unknown=$(git ls-files --cached --others --exclude-standard | LC_ALL=C sort |
