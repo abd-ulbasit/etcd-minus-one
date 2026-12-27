@@ -39,7 +39,7 @@ After that, remove one condition from the unbroken model yourself, predict, and 
 
 ## Saved stories
 
-`stories/` holds some of the model's stories as files. A Go test will play them against the real `minus` and compare
+`stories/` holds some of the model's stories as files. A Go test plays them against the real `minus` and compares
 after every step.
 
 ```bash

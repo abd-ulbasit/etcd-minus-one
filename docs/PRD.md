@@ -1,6 +1,6 @@
 # etcd minus one: what we are building
 
-Status: accepted by the owner on 2026-12-23. Being built, one milestone at a time. On 2026-12-26 the owner decided to stop
+Status: accepted by the owner on 2026-12-23. Milestones 0 to 2 are built. On 2026-12-26 the owner decided to stop
 after milestone 2 for now. Milestones 3 to 5 stay in the plan. This is not the stop rule under
 [Risks and when to stop](#risks-and-when-to-stop).
 Three points of milestone 3 and two of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
