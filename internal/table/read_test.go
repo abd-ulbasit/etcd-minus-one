@@ -4,7 +4,6 @@ package table
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -147,28 +146,14 @@ func TestAlertsAreLookedUpOnlyInARulesFolder(t *testing.T) {
 	}
 }
 
-// madeRow1 is nine good folders of row 1, made by a test of package agree.
-func madeRow1(t *testing.T) []string {
-	t.Helper()
-	out := t.TempDir()
-	make := exec.Command("go", "test", "-trimpath", "-count=1", "-tags", "madeevidence",
-		"-run", "^TestWriteMadeRuns$", "../agree")
-	make.Env = append(os.Environ(), "MADE_RUNS="+out, "MADE_ROW=1")
-	if said, err := make.CombinedOutput(); err != nil {
-		t.Fatalf("making the runs of row 1: %v\n%s", err, said)
-	}
-	dirs, err := filepath.Glob(filepath.Join(out, "*-*"))
-	if err != nil || len(dirs) != 9 {
-		t.Fatalf("%q %v", dirs, err)
-	}
-	return dirs
-}
-
-// Folders written by the writers of the other packages are judged from end to end. They are of one
+// The folders in testdata/row1 are judged from end to end. They are made up by test code, and of one
 // row, so the table stops at row 2.
 func TestTheMadeRunsOfRow1(t *testing.T) {
 	t.Parallel()
-	dirs := madeRow1(t)
+	dirs, err := filepath.Glob("testdata/row1/*-*")
+	if err != nil || len(dirs) != 9 {
+		t.Fatalf("%q %v", dirs, err)
+	}
 	if _, err := Read(dirs[:8], ""); err == nil || !strings.Contains(err.Error(), "row 1 has 8 runs") {
 		t.Error(err)
 	}

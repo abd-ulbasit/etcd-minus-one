@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,17 +15,10 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/table"
 )
 
-// row1 is nine good folders of row 1, made by a test of package agree.
+// row1 is nine good folders of row 1, made up by test code: see the README.md beside them.
 func row1(t *testing.T) []string {
 	t.Helper()
-	out := t.TempDir()
-	make := exec.Command("go", "test", "-trimpath", "-count=1", "-tags", "madeevidence",
-		"-run", "^TestWriteMadeRuns$", "../../internal/agree")
-	make.Env = append(os.Environ(), "MADE_RUNS="+out, "MADE_ROW=1")
-	if said, err := make.CombinedOutput(); err != nil {
-		t.Fatalf("making the runs of row 1: %v\n%s", err, said)
-	}
-	dirs, err := filepath.Glob(filepath.Join(out, "*-*"))
+	dirs, err := filepath.Glob("../../internal/table/testdata/row1/*-*")
 	if err != nil || len(dirs) != 9 {
 		t.Fatalf("%q %v", dirs, err)
 	}
