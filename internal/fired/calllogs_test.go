@@ -49,7 +49,7 @@ func rpc(stream int, method string, t float64, asks record.CallRequest, told rec
 
 // endedOK is how a call ends of which the client got the answer.
 func endedOK(stream int, t float64) record.Close {
-	c := ended(stream, t)
+	c := closedAt(stream, t)
 	c.Status, c.StatusIn = "OK", "OK"
 	return c
 }

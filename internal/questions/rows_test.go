@@ -2,6 +2,7 @@ package questions
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -259,10 +260,21 @@ func TestHoles(t *testing.T) {
 			w.Objects = record.Objects{{Name: "keep", Version: "10"}}
 		}), `the OPEN of watch 3`},
 	})
-	o := play(2)
-	o.Run.Format = 0
-	if report := judgeRow(t, 2, o); !strings.Contains(report.Confirmed.Reason, "format 1 is judged for row 1 only") {
-		t.Errorf("%+v", report)
+}
+
+// The reader refuses a file that does not name format 2. A run made by hand is refused too, also in
+// row 1.
+func TestARunOfAnotherFormatIsNotJudged(t *testing.T) {
+	for _, number := range []int{1, 2} {
+		for _, format := range []int{0, 1, 3} {
+			o := play(number)
+			o.Run.Format = format
+			report := judgeRow(t, number, o)
+			want := "the run is of format " + strconv.Itoa(format) + ", not 2"
+			if judged(report) != cannot || report.Confirmed.Reason != want {
+				t.Errorf("row %d, format %d: %+v", number, format, report)
+			}
+		}
 	}
 }
 
@@ -295,9 +307,7 @@ func TestMarksOfTheOldObjectBesideANewCreate(t *testing.T) {
 
 // In row 1 ghost is created again after it was deleted. The mark of the old one must be gone.
 func TestMarkFromBeforeADelete(t *testing.T) {
-	o := good()
-	createdAgain(event(1, record.TypeAdded, "ghost", "15", 43.5))(&o)
-	o = inFormat2(o)
+	o := edited(createdAgain(event(1, record.TypeAdded, "ghost", "15", 43.5)))
 	if report := Judge(o); judged(report) != allYes {
 		t.Fatalf("%+v", report)
 	}

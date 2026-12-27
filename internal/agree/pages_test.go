@@ -98,14 +98,14 @@ func TestPageTwoInTheTimeline(t *testing.T) {
 	}
 }
 
-// The questions are those of the row of the folder. JudgeRow refuses a file of format 1 for every
-// row but row 1, and names the row.
+// The questions are those of the row of the folder. A run of row 1 judged as one of row 8 has no
+// update of ghost, which is what row 8 changes.
 func TestTheQuestionsAreThoseOfTheRow(t *testing.T) {
 	t.Parallel()
 	f := readFolder(good(fired.Twin, "id1").write(t))
 	f.row = rows.All()[7]
 	got := f.questions()
-	if got.Pages == nil || !strings.Contains(got.Confirmed.Reason, "not for row 8") {
+	if got.Pages == nil || got.Confirmed.Reason != "ghost was never updated" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -117,7 +117,7 @@ func TestTheVerdictsAskTheQuestionsOfTheRow(t *testing.T) {
 	f.didTheFlagWork()
 	f.row = rows.All()[7]
 	run := f.verdicts()
-	if run.answers.Pages == nil || !strings.Contains(run.answers.Confirmed.Reason, "not for row 8") {
+	if run.answers.Pages == nil || run.answers.Confirmed.Reason != "ghost was never updated" {
 		t.Errorf("%+v, refused: %q", run.answers, run.Refusals)
 	}
 }

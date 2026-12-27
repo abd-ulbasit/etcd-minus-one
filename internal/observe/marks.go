@@ -37,7 +37,7 @@ func updateBody(mark string) []byte {
 }
 
 // marksOf gives the marks of an object, sorted. Other objects of the namespace have data of their
-// own, which is not looked at: they get no marks, which format 2 writes as [].
+// own, which is not looked at: they get no marks, which are written as [].
 func marksOf(o object) ([]string, error) {
 	if o.Metadata.Name != Keep && o.Metadata.Name != Ghost {
 		return []string{}, nil

@@ -9,7 +9,6 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
-	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
 
@@ -35,7 +34,6 @@ type Run struct {
 // Judge judges one run folder from its raw files.
 func Judge(dir string) Run {
 	f := readFolder(dir)
-	f.checkFormat()
 	f.didTheFlagWork()
 	f.checkRunB()
 	return f.verdicts()
@@ -61,18 +59,6 @@ func (f *files) verdicts() Run {
 
 // ExitCode is 0 only for a run that is what its variant must be.
 func (r Run) ExitCode() int { return exitCode(r.Refusals) }
-
-// checkFormat wants format 2 in every file of rows 2 to 9: only it has the marks and the second client.
-func (f *files) checkFormat() {
-	if f.row.Number <= 1 {
-		return
-	}
-	for _, file := range f.formats {
-		if file.format != record.Format2 {
-			f.Fail("%s: a run of row %d is in format 2, this file is not", file.file, f.row.Number)
-		}
-	}
-}
 
 // didTheFlagWork asks package fired about both logs of minus. Of run A only the refusal counts.
 func (f *files) didTheFlagWork() {

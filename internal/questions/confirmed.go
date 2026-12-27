@@ -34,9 +34,8 @@ func (r *run) wrong(a record.Answer) string {
 }
 
 // Wrong is the rule of question 1 for one get or list, given the writes of the run. It returns
-// what the answer shows of keep or ghost that it must not, or "". Marks count only for writes that
-// have one, so a file of format 1 is judged by its versions. It is exported so that package agree
-// does not state the rule a second time.
+// what the answer shows of keep or ghost that it must not, or "". It is exported so that package
+// agree does not state the rule a second time.
 func Wrong(writes []record.Write, a record.Answer) string {
 	names := []string{keep, ghost}
 	switch a.How {

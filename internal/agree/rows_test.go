@@ -3,6 +3,8 @@ package agree
 // One good folder for each row and variant, and what agree asks of the answers.
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,7 +65,7 @@ func goodRow(number int, variant fired.Variant, id string) *folder {
 	f.logA, f.logB = rowLog(number, variant, id, record.PartA), rowLog(number, variant, id, record.PartB)
 	f.observation = rowObservation(number, variant, id)
 	f.metrics, f.log1 = signals(variant, id, rowRestart)
-	f.metrics.Run.Format, f.log2 = record.Format2, startedAt(rowRestart)
+	f.log2 = startedAt(rowRestart)
 	if variant == fired.Break {
 		f.damage = brokenStore[rows.All()[number-1].Name]
 	}
@@ -166,17 +168,29 @@ func TestARunTheFlagDidNotWorkInIsNotJudged(t *testing.T) {
 	})
 }
 
-// Format 2 is wanted in every file of rows 2 to 9.
-func TestFormat1IsRefusedInRows2To9(t *testing.T) {
+// withoutFormat takes the format out of the run line of one file of a folder that was written.
+func withoutFormat(t *testing.T, dir, name string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	data, err := os.ReadFile(path)
+	check(t, err)
+	edited := strings.Replace(string(data), `,"format":2`, "", 1)
+	if edited == string(data) {
+		t.Fatalf("%s names no format to take out", name)
+	}
+	check(t, os.WriteFile(path, []byte(edited), 0o600))
+}
+
+// Every file of every row has to name the format.
+func TestAFileWithoutFormatIsRefused(t *testing.T) {
 	t.Parallel()
-	for name, edit := range map[string]func(*folder){
-		"a/minus.jsonl":       func(f *folder) { f.logA = minusLog(fired.Clean, "id1", record.PartA) },
-		"b/minus.jsonl":       func(f *folder) { f.logB = minusLog(fired.Clean, "id1", record.PartB) },
-		"b/observation.jsonl": func(f *folder) { f.observation = observation(fired.Clean, "id1", f.restartSecond) },
-		"b/metrics.jsonl":     func(f *folder) { f.metrics.Run.Format = 0 },
-	} {
-		f := goodRow(2, fired.Clean, "id1")
-		edit(f)
-		refused(t, f.write(t), name+": a run of row 2 is in format 2")
+	for _, number := range []int{1, 2} {
+		for _, name := range []string{"a/minus.jsonl", "b/minus.jsonl", "b/observation.jsonl", "b/metrics.jsonl"} {
+			dir := goodRow(number, fired.Clean, "id1").write(t)
+			withoutFormat(t, dir, name)
+			if run := refused(t, dir, name+`:1: no "format": want 2`); run.judged {
+				t.Errorf("row %d, %s: it must not be judged", number, name)
+			}
+		}
 	}
 }

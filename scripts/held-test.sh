@@ -38,10 +38,11 @@ row 7 twin, run a: nothing held
 row 7 twin, run b: nothing held'
 [ "$got" = "$want" ] || { fail 'not the expected times (< expected, > printed):' && diff <(echo "$want") <(echo "$got") >&2 || true; }
 
-# The committed twins of row 1, which were held for 2 seconds, three of them with two runs each.
-got=$(scripts/held.sh docs/evidence/row1/*-*)
-[ "$(grep -cE '^row 1 twin, run [ab]: [0-9]+ held, from 2\.00[0-9] to 2\.[0-9]{3} s$' <<<"$got")" -eq 6 ] &&
-  [ "$(wc -l <<<"$got")" -eq 6 ] || fail "the committed twins of row 1: $got"
+# The committed made runs of row 1, so that the script also reads logs that the real writer made. In
+# each log of a twin one message was held, for 2.1 seconds. Three twins with two runs each.
+got=$(scripts/held.sh internal/table/testdata/row1/*-*)
+[ "$(grep -cxE 'row 1 twin, run [ab]: 1 held, from 2\.100 to 2\.100 s' <<<"$got")" -eq 6 ] &&
+  [ "$(wc -l <<<"$got")" -eq 6 ] || fail "the made twins of row 1: $got"
 
 # Nothing to look at, or a file that is not there, is no pass.
 ! scripts/held.sh >/dev/null 2>&1 || fail 'passed with no folder'

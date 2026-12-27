@@ -45,7 +45,7 @@ func good(t testing.TB) string {
 	}
 	setting := &record.Setting{Flag: record.FlagSkipChange, Target: "DELETE:/registry/configmaps/default/ghost"}
 	run := func(part, commit string, s *record.Setting) record.Run {
-		return record.Run{ID: "id1", Part: part, Commit: commit, Setting: s}
+		return record.Run{ID: "id1", Part: part, Commit: commit, Format: record.Format2, Setting: s}
 	}
 	lines(t, filepath.Join(dir, "a", "minus.jsonl"), record.MinusFile, run("A", "c1", setting))
 	lines(t, filepath.Join(dir, "b", "minus.jsonl"), record.MinusFile, run("B", "c2", setting))
@@ -223,7 +223,7 @@ func TestProblems(t *testing.T) {
 		"no first log":     {remove("b/apiserver-1.log"), []string{"b/apiserver-1.log: the file is missing"}},
 		"part B is part A": {func(t *testing.T, dir string) {
 			lines(t, filepath.Join(dir, "b/metrics.jsonl"), record.MetricsFile,
-				record.Run{ID: "id1", Part: "A", Commit: "c4"})
+				record.Run{ID: "id1", Part: "A", Commit: "c4", Format: record.Format2})
 		}, []string{"b/metrics.jsonl: it is of part A, not of part B"}},
 		"both logs are looked at": {func(t *testing.T, dir string) {
 			remove("b/apiserver-1.log")(t, dir)
@@ -233,7 +233,7 @@ func TestProblems(t *testing.T) {
 			[]string{`run IDs differ: want.json has "id1", b/apiserver-2.log has "id2"`}},
 		"another ID in a file of package record": {func(t *testing.T, dir string) {
 			lines(t, filepath.Join(dir, "b/metrics.jsonl"), record.MetricsFile,
-				record.Run{ID: "id2", Part: "B", Commit: "c4"})
+				record.Run{ID: "id2", Part: "B", Commit: "c4", Format: record.Format2})
 		}, []string{`run IDs differ: want.json has "id1", b/metrics.jsonl has "id2"`}},
 		"another ID in the saved run": {func(t *testing.T, dir string) {
 			remove("a/saved")(t, dir)
@@ -314,7 +314,7 @@ func TestSavedIsNotJudgedWithoutTheObservation(t *testing.T) {
 	dir := good(t)
 	put(t, filepath.Join(dir, "want.json"), `{"row":1,"variant":"clean","run":"id1"}`)
 	lines(t, filepath.Join(dir, "a", "minus.jsonl"), record.MinusFile,
-		record.Run{ID: "id1", Part: "A", Commit: "c1", Setting: &record.Setting{}})
+		record.Run{ID: "id1", Part: "A", Commit: "c1", Format: record.Format2, Setting: &record.Setting{}})
 	if f := Read(dir, []int{1}); f.Saved.Name == "" {
 		t.Fatalf("the whole folder is not judged: %q", f.Problems)
 	}
@@ -332,7 +332,7 @@ func TestSavedOfTwoRunsIsNotJudged(t *testing.T) {
 	t.Parallel()
 	for name, mix := range map[string]func(t *testing.T, dir string){
 		"the metrics are of another run": func(t *testing.T, dir string) {
-			lines(t, filepath.Join(dir, "b", "metrics.jsonl"), record.MetricsFile, record.Run{ID: "id2", Part: "B", Commit: "c1"})
+			lines(t, filepath.Join(dir, "b", "metrics.jsonl"), record.MetricsFile, record.Run{ID: "id2", Part: "B", Commit: "c1", Format: record.Format2})
 		},
 		"what run A saved is of another run": func(t *testing.T, dir string) {
 			if err := os.RemoveAll(filepath.Join(dir, "a", "saved")); err != nil {

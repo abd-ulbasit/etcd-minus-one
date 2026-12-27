@@ -77,7 +77,8 @@ for ((i = 0; i < ${#names[@]}; i++)); do
   if [ -e "$cache/$file" ]; then
     sum_is "$cache/$file" "${sums[i]}" "$cache/$file"
   else
-    curl -fsSL --retry 3 -o "$tmp/$file" "$url/$file" || fail "cannot fetch $file from $url"
+    # The limits are for a server that answers and then sends nothing: without them this waits for ever.
+    curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 30 -o "$tmp/$file" "$url/$file" || fail "cannot fetch $file from $url"
     sum_is "$tmp/$file" "${sums[i]}" "$file of the release"
     mv "$tmp/$file" "$cache/$file" # only a file with the right sum is kept
   fi

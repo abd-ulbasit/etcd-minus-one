@@ -56,7 +56,7 @@ func (f *filling) Write(p []byte) (int, error) {
 // minus must not end as if all were well when the end line is not in the log.
 func TestSaysWhenTheEndLineCannotBeWritten(t *testing.T) {
 	file := &filling{}
-	run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Setting: &record.Setting{}}
+	run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Format: record.Format2, Setting: &record.Setting{}}
 	messages, err := record.NewWriter(file, record.MinusFile, run)
 	if err != nil {
 		t.Fatal(err)

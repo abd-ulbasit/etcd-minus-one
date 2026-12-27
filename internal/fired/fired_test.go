@@ -136,7 +136,7 @@ func TestOnTheLimitIsAccepted(t *testing.T) {
 // The change need not be the first event of its message.
 func TestTheTargetBehindAnotherEventIsFound(t *testing.T) {
 	l := goodClean()
-	other := record.Event{Type: record.EventPut, Key: keep, Revision: 4}
+	other := change2(record.EventPut, keep, 4, 2)
 	replace(1, 3, answer(1, 3, 5, 5, other, ghostDelete))(&l)
 	if report, err := Check(l, wants[Clean]); err != nil || report.Revision != 5 {
 		t.Errorf("%+v, %v", report, err)

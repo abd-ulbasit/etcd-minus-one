@@ -8,8 +8,7 @@
 // times that go back, are for the judges. Values stored in etcd have no field here, so they are
 // never written.
 //
-// There are two formats. A run line without "format" is format 1, which the committed runs have: it
-// has no field that format 2 added. In format 2 those fields must be there, and which ones a message
+// The run line names the format, 2, and a file that does not is refused. Which fields a message
 // has depends on the method on the open line of its stream.
 package record
 
@@ -36,7 +35,7 @@ const (
 // Line is any line of the body of a file.
 type Line interface {
 	kind() string
-	check(v2 bool) error // v2: the file is of format 2
+	check() error
 }
 
 // Run is the first line of every file.
@@ -44,7 +43,7 @@ type Run struct {
 	ID     string `json:"run"`
 	Part   string `json:"part"`
 	Commit string `json:"commit"`
-	Format int    `json:"format,omitempty"` // Format2, or 0 for format 1
+	Format int    `json:"format"` // Format2
 	// Setting is there in minus.jsonl and only there.
 	*Setting
 }
@@ -56,7 +55,7 @@ type Setting struct {
 	LateUS int64  `json:"late_us"`
 }
 
-// The flags of minus. All but the first are in format 2 only.
+// The flags of minus.
 const (
 	FlagSkipChange      = "skip-change"
 	FlagSwapChange      = "swap-change"
@@ -83,8 +82,11 @@ func (r *Run) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	if format, ok := found["format"]; ok && r.Format != Format2 {
-		return fmt.Errorf("format %s: a file says %d, or nothing for format 1", format, Format2)
+	switch format, ok := found["format"]; {
+	case !ok:
+		return fmt.Errorf(`no "format": want %d`, Format2)
+	case r.Format != Format2:
+		return fmt.Errorf("format %s: want %d", format, Format2)
 	}
 	return allOrNone(found, setting, "a minus run line needs flag, target and late_us")
 }
@@ -103,12 +105,12 @@ func checkRun(f File, r Run) error {
 	case (r.Setting != nil) != (f == MinusFile):
 		return fmt.Errorf("flag, target and late_us belong in minus.jsonl, and only there")
 	}
-	return r.check(false)
+	return r.check()
 }
 
-func (r Run) check(bool) error { // its own format says which rules it follows
+func (r Run) check() error {
 	if r.Setting != nil {
-		if err := oneOfIn(r.Format == Format2, "flag", r.Flag, []string{"", FlagSkipChange},
+		if err := oneOf("flag", r.Flag, "", FlagSkipChange,
 			FlagSwapChange, FlagDoubleChange, FlagEarlyProgress, FlagDropCondition,
 			FlagLoseWrite, FlagAnswerCompacted, FlagStaleRead); err != nil {
 			return err
@@ -120,8 +122,8 @@ func (r Run) check(bool) error { // its own format says which rules it follows
 			return err
 		}
 	}
-	if r.Format != 0 && r.Format != Format2 {
-		return fmt.Errorf("format %d: it is %d, or 0 for format 1", r.Format, Format2)
+	if r.Format != Format2 {
+		return fmt.Errorf("format %d: want %d", r.Format, Format2)
 	}
 	return first(
 		notEmpty("run", r.ID),

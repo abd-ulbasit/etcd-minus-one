@@ -24,7 +24,7 @@ func NewWriter(out io.Writer, f File, run Run) (*Writer, error) {
 	if err := checkRun(f, run); err != nil {
 		return nil, fmt.Errorf("writing the run line of run %q: %w", run.ID, err)
 	}
-	w := &Writer{out: out, file: f, check: newLineChecker(run)}
+	w := &Writer{out: out, file: f, check: newLineChecker()}
 	w.put(run)
 	return w, w.err
 }

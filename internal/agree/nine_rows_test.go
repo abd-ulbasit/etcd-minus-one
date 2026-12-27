@@ -85,9 +85,10 @@ func TestAgreeRowRefuses(t *testing.T) {
 	})), ""), "after the last write that row 2 has")
 }
 
-// The runs of a set are in one format, in row 1 too.
-func TestAgreeWantsOneFormat(t *testing.T) {
+// One file without the format stops the whole set, in row 1 too.
+func TestAgreeRefusesAFileWithoutFormat(t *testing.T) {
 	t.Parallel()
-	dirs := nine(t, only(8, func(f *folder) { f.metrics.Run.Format = record.Format2 }))
-	wantReason(t, Agree(dirs, ""), "want one format in every file of every run")
+	dirs := nine(t, nil)
+	withoutFormat(t, dirs[8], "b/metrics.jsonl")
+	wantReason(t, Agree(dirs, ""), `b/metrics.jsonl:1: no "format"`)
 }

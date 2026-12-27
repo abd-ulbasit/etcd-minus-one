@@ -6,13 +6,13 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// The limits of format 2 to the microsecond. Most cannot be reached with a whole run, so the parts
+// The limits of the second client to the microsecond. Most cannot be reached with a whole run, so the parts
 // are asked directly.
 
 // A round that begins as watch 3 opens has its copy, and one that also ends as the restart starts
 // is a round in which it was seen.
 func TestSecondClientOnTheLimit(t *testing.T) {
-	r := &run{v2: true, restart: record.Restart{Start: at(100), Ready: at(110)}, later: record.Write{Start: at(99)},
+	r := &run{restart: record.Restart{Start: at(100), Ready: at(110)}, later: record.Write{Start: at(99)},
 		writes: []record.Write{write(record.OpCreate, "keep", "10", 1, 2)}}
 	r.opens[2], r.opens[3] = open(2, "1", 120, state{}), open(3, "1", 50, state{keep: "10"})
 	r.watches[1] = []record.Watch{open(1, "1", 3, state{keep: "10"})}

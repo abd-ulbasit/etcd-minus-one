@@ -28,7 +28,8 @@ func openLast(l *record.Log) {
 
 // closedAt is the close line of a stream that ended at second t.
 func closedAt(stream int, t float64) record.Close {
-	return record.Close{Stream: stream, Status: "Canceled", T: at(t)}
+	return record.Close{Stream: stream, Status: "Canceled", T: at(t),
+		Ending: &record.Ending{TIn: at(t), StatusIn: "Canceled"}}
 }
 
 func TestSettingMustFitTheVariant(t *testing.T) {

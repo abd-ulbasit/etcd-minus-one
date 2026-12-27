@@ -146,10 +146,11 @@ func TestAlertsAreLookedUpOnlyInARulesFolder(t *testing.T) {
 	}
 }
 
-// The committed runs of row 1 are real ones. They are of one row, so the table stops at row 2.
-func TestTheCommittedRunsOfRow1(t *testing.T) {
+// The folders in testdata/row1 are judged from end to end. They are made up by test code, and of one
+// row, so the table stops at row 2.
+func TestTheMadeRunsOfRow1(t *testing.T) {
 	t.Parallel()
-	dirs, err := filepath.Glob("../../docs/evidence/row1/*-*")
+	dirs, err := filepath.Glob("testdata/row1/*-*")
 	if err != nil || len(dirs) != 9 {
 		t.Fatalf("%q %v", dirs, err)
 	}
@@ -157,7 +158,7 @@ func TestTheCommittedRunsOfRow1(t *testing.T) {
 		t.Error(err)
 	}
 	alerts := t.TempDir()
-	rule := "    - alert: Mismatch\n      expr: increase(apiserver_storage_consistency_checks_total[5m]) > 0\n"
+	rule := "    - alert: Mismatch\n      expr: increase(mismatch_total[5m]) > 0\n"
 	if err := os.WriteFile(filepath.Join(alerts, "a.yaml"), []byte(rule), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -165,12 +166,12 @@ func TestTheCommittedRunsOfRow1(t *testing.T) {
 	if len(set.Blocking) != 0 || len(set.Runs) != 9 || len(set.Signals) != 2 {
 		t.Fatalf("%q %d runs %v", set.Blocking, len(set.Runs), set.Signals)
 	}
-	if got := set.Alerts["apiserver_storage_consistency_checks_total"]; !slices.Equal(got, []string{"Mismatch"}) ||
+	if got := set.Alerts["mismatch_total"]; !slices.Equal(got, []string{"Mismatch"}) ||
 		len(set.Alerts) != 1 {
 		t.Errorf("alerts %v", set.Alerts)
 	}
 	first := set.Runs[0]
-	if first.Variant != fired.Break || first.ID != "0c8762e8073b" || first.Kubernetes != "v1.37.0" {
+	if first.Variant != fired.Break || first.ID != "row1-0" || first.Kubernetes != "v1.37.0" {
 		t.Errorf("%+v", first)
 	}
 	// Judging takes the time here, once for each mutant too, and an empty folder is refused as well.

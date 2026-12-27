@@ -47,8 +47,7 @@ func (a *Agreement) refuse(format string, args ...any) {
 	a.Refusals = append(a.Refusals, fmt.Sprintf(format, args...))
 }
 
-// Agree is AgreeRow for row 1. The script that runs row 1 and the check of its committed runs name
-// no row.
+// Agree is AgreeRow for row 1. Tests use it.
 func Agree(dirs []string, rulesDir string) Agreement { return AgreeRow(rows.All()[0], dirs, rulesDir) }
 
 // AgreeRow judges every folder again from its raw files and says whether the runs of the row agree.
@@ -77,7 +76,6 @@ func AgreeRow(row rows.Row, dirs []string, rulesDir string) Agreement {
 	a.checkVariants()
 	a.checkIDs()
 	a.checkCommits()
-	a.checkFormats()
 	a.checkSame()
 	a.whoNoticed(rulesDir)
 	return a
@@ -89,22 +87,6 @@ func (a *Agreement) checkRow(run Run, row rows.Row) {
 	// A folder without a row is refused already.
 	if got := run.files.RowNumber; got != 0 && got != row.Number {
 		a.refuse("%s: want.json says row %d, and row %d was asked for", run.Dir, got, row.Number)
-	}
-}
-
-// checkFormats wants one format in every file of the set.
-func (a *Agreement) checkFormats() {
-	first := map[int]string{} // the format to the first file that has it
-	for _, run := range a.Runs {
-		for _, f := range run.files.formats {
-			if first[f.format] == "" {
-				first[f.format] = run.Dir + "/" + f.file
-			}
-		}
-	}
-	if len(first) > 1 {
-		a.refuse("want one format in every file of every run: %s is of format 1, %s of format %d",
-			first[0], first[record.Format2], record.Format2)
 	}
 }
 

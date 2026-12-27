@@ -97,12 +97,14 @@ func bare(t *testing.T) (*proxy, func() record.Log) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { file.Close() })
-	run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Setting: &record.Setting{}}
+	run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Format: record.Format2, Setting: &record.Setting{}}
 	writer, err := record.NewWriter(file, record.MinusFile, run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &proxy{messages: messageLog{out: writer, clock: record.NewClock()}}, func() record.Log {
+	p := &proxy{messages: messageLog{out: writer, clock: record.NewClock()}}
+	p.messages.open(watchMethod, 0) // the log refuses a message of a stream that was never opened
+	return p, func() record.Log {
 		if err := writer.End(); err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +172,7 @@ func TestSendsAndLogsNoRequestOnceTheStreamIsOver(t *testing.T) {
 	if s.sendRequest(p.messages.received(1, requestSide, 1, time.Now(), []byte("a"))) {
 		t.Error("the request was sent")
 	}
-	if lines := finished().Lines; len(lines) != 0 {
+	if lines := finished().Lines[1:]; len(lines) != 0 { // the first is the open line of bare
 		t.Errorf("lines after the close line: %+v", lines)
 	}
 }

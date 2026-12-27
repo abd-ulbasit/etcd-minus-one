@@ -15,9 +15,10 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/table"
 )
 
+// row1 is nine good folders of row 1, made up by test code: see the README.md beside them.
 func row1(t *testing.T) []string {
 	t.Helper()
-	dirs, err := filepath.Glob("../../docs/evidence/row1/*-*")
+	dirs, err := filepath.Glob("../../internal/table/testdata/row1/*-*")
 	if err != nil || len(dirs) != 9 {
 		t.Fatalf("%q %v", dirs, err)
 	}

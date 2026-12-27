@@ -26,7 +26,12 @@ var arrivesAs = map[string]string{
 // before it shows ghost.
 func (f *folder) changed(op string) {
 	version := map[string]string{record.OpCreate: "12", record.OpUpdate: "12"}[op]
-	f.editWrite(record.OpDelete, func(w *record.Write) { w.Op, w.Version = op, version })
+	f.editWrite(record.OpDelete, func(w *record.Write) {
+		w.Op, w.Version = op, version
+		if version != "" {
+			w.Mark = "w" + version
+		}
+	})
 	for i, line := range f.observation.Lines {
 		switch l := line.(type) {
 		case record.Watch:

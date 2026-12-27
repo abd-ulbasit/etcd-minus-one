@@ -1,6 +1,7 @@
 package record
 
 import (
+	"errors"
 	"fmt"
 
 	"google.golang.org/grpc/codes"
@@ -14,7 +15,7 @@ type Close struct {
 	Stream int    `json:"stream"`
 	Status string `json:"status"` // the name of a gRPC code, such as "OK", as it was sent on
 	T      int64  `json:"t"`
-	// Ending is there in format 2 and only there, so check the format before reading its fields.
+	// Ending is never nil in a line that was read or written.
 	*Ending
 }
 
@@ -38,17 +39,17 @@ func (c *Close) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	return allOrNone(found, ending, "a close line needs all of t_in, status_in, did and compacted, or none")
+	return allOrNone(found, ending, needsEnding)
 }
 
-func (c Close) check(v2 bool) error {
-	if err := inFormat2(v2, "t_in, status_in, did and compacted", c.Ending != nil); err != nil {
-		return err
+const needsEnding = "a close line needs all of t_in, status_in, did and compacted"
+
+func (c Close) check() error {
+	if c.Ending == nil {
+		return errors.New(needsEnding)
 	}
-	if c.Ending != nil {
-		if err := c.Ending.check(); err != nil {
-			return err
-		}
+	if err := c.Ending.check(); err != nil {
+		return err
 	}
 	return first(atLeast1("stream", int64(c.Stream)), grpcCode(c.Status), timeSet("t", c.T))
 }

@@ -99,10 +99,6 @@ func CheckRow(log record.Log, row rows.Row, variant Variant) (Report, error) {
 		return Report{}, fmt.Errorf("reading what is wanted of row %d, %q: want break, twin or clean",
 			row.Number, variant)
 	}
-	// Only format 2 says when a key was created, which tells a create from an update.
-	if row.Flag != record.FlagSkipChange && log.Run.Format != record.Format2 {
-		return Report{}, fmt.Errorf("rule: a log of row %d is in format 2", row.Number)
-	}
 	want := Want{Variant: variant, Target: row.Target, hold: row.Late}
 	if variant == Twin {
 		want.Late = row.Late
@@ -115,6 +111,11 @@ func CheckRow(log record.Log, row rows.Row, variant Variant) (Report, error) {
 }
 
 func check(log record.Log, flag string, target sightings, want Want) (Report, error) {
+	// The reader refuses such a file. A log that was made by hand is refused here: without the format
+	// it need not say when a key was created, which tells a create from an update.
+	if log.Run.Format != record.Format2 {
+		return Report{}, fmt.Errorf("rule: the log is of format %d, not %d", log.Run.Format, record.Format2)
+	}
 	rules, _ := rulesOf(flag)
 	if err := checkSetting(log.Run.Setting, flag, want); err != nil {
 		return Report{}, err

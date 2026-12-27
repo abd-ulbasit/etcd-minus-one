@@ -106,24 +106,21 @@ func TestPastTheLimit(t *testing.T) {
 }
 
 func TestTheRestartHealsOnItsOwnWatch(t *testing.T) {
-	o := good()
-	edits(drop(eventAt(41.5)), readyAsTheRoundBegins())(&o)
+	o := edited(edits(drop(eventAt(41.5)), readyAsTheRoundBegins()))
 	if got, want := Judge(o).Healed, (Healed{How: ByRestart, Round: roundNumber(250)}); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 
 func TestOnlyTheFirstRoundWrong(t *testing.T) {
-	o := good()
-	shows(8, record.HowList, "", state{keep: "10"}.list())(&o)
+	o := edited(shows(8, record.HowList, "", state{keep: "10"}.list()))
 	if got, want := Judge(o).Healed, (Healed{How: Alone, Round: roundNumber(9)}); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 
 func TestTheReasonCountsFromOne(t *testing.T) {
-	o := good()
-	drop(eventAt(41.5))(&o)
+	o := edited(drop(eventAt(41.5)))
 	if reason := Judge(o).InOrder.Reason; !strings.HasPrefix(reason, "change 1 of the watch is MODIFIED keep") {
 		t.Error(reason)
 	}

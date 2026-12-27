@@ -9,7 +9,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
-// play makes a good run of format 2 of one row. The row's steps are around second 41. In every row
+// play makes a good run of one row. The row's steps are around second 41. In every row
 // the second client asks two gets and a list from 50.2, opens at 50.5, and keep is updated at 51. A
 // write takes effect when it ends.
 // Row 7 is the twin: etcd is stopped from 10 to 14 and from 45 to 50. Row 8 asks page one, of ghost
@@ -170,9 +170,10 @@ func playPaged(number int, oneAt float64, extra ...record.Write) record.Observat
 	}
 }
 
-// inFormat2 turns a run of format 1 of row 1 into one of format 2: a mark for each write, the marks
-// each shown version has, and a second client that opens after the delete at 42.
-func inFormat2(o record.Observation) record.Observation {
+// finish adds to a draft what follows from its writes: a mark for each write, the marks each shown
+// version has, and a second client that opens at the second opened, after the delete of ghost, and
+// closes at the second closed.
+func finish(o record.Observation, opened, closed float64) record.Observation {
 	marks := map[string][]string{} // name and version
 	so := map[string][]string{}    // name, as the writes go
 	var writes []record.Write
@@ -212,16 +213,26 @@ func inFormat2(o record.Observation) record.Observation {
 			}
 		}
 	}
-	lines = append(lines, open(3, "12", 42.35, state{keep: "10"}))
+	held := state{}
+	for _, w := range writes {
+		switch {
+		case w.End > at(opened):
+		case w.Name == "keep":
+			held.keep = w.Version
+		case w.Name == "ghost":
+			held.ghost = w.Version // "" for a delete
+		}
+	}
+	lines = append(lines, open(3, "12", opened, held))
 	third := lines[len(lines)-1].(record.Watch)
 	third.Objects = marked(third.Objects)
 	lines[len(lines)-1] = third
 	for _, w := range writes {
-		if w.Start > at(42.35) && w.End < at(211) {
+		if w.Start > at(opened) && w.End < at(closed) {
 			lines = append(lines, record.Watch{T: w.End, Watch: 3, Type: eventType[w.Op], Name: w.Name, Version: w.Version})
 		}
 	}
-	lines = append(lines, event(3, record.TypeClosed, "", "", 211))
+	lines = append(lines, event(3, record.TypeClosed, "", "", closed))
 	o.Run.Format, o.Lines = record.Format2, lines
 	return o
 }
