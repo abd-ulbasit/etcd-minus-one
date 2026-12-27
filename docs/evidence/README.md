@@ -8,7 +8,7 @@ them all on 2026-12-26, from commit `f9803e1`. It was the first attempt, and non
 | File | What it is |
 |---|---|
 | [TABLE.md](../TABLE.md) | What the judge says about all 81, written by `make table`. Nobody edits it |
-| [rows.sha256](rows.sha256) | One line for each run: the sha256 of its packed folder, and its name. The packed folders take 80 MB, too much for git. Until they are in a release, the same folders are in the files of the workflow run, which GitHub keeps for 90 days |
+| [rows.sha256](rows.sha256) | One line for each run: the sha256 of its packed folder, and its name. The packed folders take 80 MB, too much for git. They are in a [release](https://github.com/abd-ulbasit/etcd-minus-one/releases/tag/rows) |
 | [Which rows count](../milestones/2-runs.md#which-rows-count) | What a user would notice in each row, in plain words, and the stop rule |
 
 In each folder: `want.json` says what the run was meant to be. `a/` is run A, with the log of `minus`, what etcd's client sent and saw, and what its checker said.
@@ -27,32 +27,11 @@ twice in the twins of that row too, for about 8 seconds each time, and there the
 
 **Two cells under "Healing" that need a word.** Row 4: "healed by the restart" is about the copy of the second client. Every `get` and `list` was right again about 2 seconds after the create. Row 9: "cannot say" means that an answer was wrong, but in none of the rounds that the judge counts. The one wrong `get` came before them, and every later `get` and `list` was right.
 
-**The new row 1 against the old one** (next section): the same answers to questions 1 to 3, healed by the restart, and three failed self-checks in each break, the first 4 to 7 minutes after the delete. The new runs were asked more: each answer also had to carry the marks of the confirmed writes, and the copy of a second client had to agree.
+**Judged again.** `make evidence`, a part of `make check`, downloads the 81 packed folders from the [release](https://github.com/abd-ulbasit/etcd-minus-one/releases/tag/rows), compares each with its sum, judges them all, and fails
+if one character of the table differs ([lab/evidence.sh](../../lab/evidence.sh)). To see one run in full, unpack its file from `.lab/evidence-release/` and give the folder to `verdict run`. For a break,
+etcd's checker also prints the events that are missing, on standard error. That is expected.
 
-## Row 1: no change is skipped
-
-Nine runs of a workflow that ran [row 1 alone](https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/51540401843), on 2026-12-24, all from commit
-`bbb417a9`, first attempt. Three hide the delete of `ghost` (break), three deliver it 2 seconds late (twin), three touch nothing (clean).
-Each waits 20 minutes before it restarts the API server. Old history was cleaned up every 5 minutes, the default.
-
-| In `row1/` | What it is |
-|---|---|
-| `table.txt` | What `verdict agree` says about all nine, and who noticed |
-| `verdicts.txt` | What `verdict run` says about each: the checker's name, the three answers, the timeline |
-| `VARIANT-ID/want.json` | What the run was meant to be, written before it started |
-| `VARIANT-ID/a/` | Run A: the log of `minus`, what etcd's client sent and saw, what etcd stored, and the name the checker gave |
-| `VARIANT-ID/b/` | Run B: the log of `minus`, every answer the client got, the metrics, the two logs of the API server |
-
-To judge them again, from the root of the repository:
-
-```bash
-lab/fetch.sh rules && go build -o .lab/bin/ ./cmd/verdict
-.lab/bin/verdict agree -rules .lab/kube-prometheus-stack-* docs/evidence/row1/*-* 2>/dev/null | diff - docs/evidence/row1/table.txt
-```
-
-No output means that the answer is the same. `verdict run FOLDER` tells one run in full. For a break, etcd's checker also prints the events that
-are missing, as a diff on standard error. That is expected. `verdict agree` wants nine runs of one commit, so it refuses the three of `make rows ROWS=1`.
-`make check` does both again for all nine and fails on any difference ([scripts/evidence.sh](../../scripts/evidence.sh)).
+## Row 1 against the model and earlier runs
 
 **Against the model.** In the [model](../../specs/README.md), once a progress message ("you are up to date") has moved the client past the
 dropped change, its copy is wrong until that same object changes again. A reconnect does not help, because it starts from where the
@@ -62,20 +41,14 @@ One difference: in our runs the later message was the update of `keep`, another 
 one object, so that case is not in it. The restart healed the copy, because a new API server reads everything again. The model has no
 restart, no time and no self-check, so it says nothing about those.
 
+**Against the nine runs of milestone 1.** They were made on 2026-12-24 from commit `bbb417a9`, and were in this folder until the 81 runs took their place. They are still in the
+[history of this repository](https://github.com/abd-ulbasit/etcd-minus-one/tree/b299e7f/docs/evidence/row1). Both say the same: the same answers to questions 1 to 3, healed by the restart, and three failed self-checks in each break, the first 4 to 7 minutes after the delete.
+The new runs were asked more: each answer also had to carry the marks of the confirmed writes, and the copy of a second client had to agree.
+
 **Against the first measurement** (`drop-delete.txt` below): the same three things. `list` showed the object until the restart, `get` did
 not, and the self-check failed three times. Two things differ. The first failed check came about 7 minutes after the delete then, and 4 to
 7 minutes now: the check [waits 5 to 7.5 minutes, chosen at random](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/consistency/checker.go).
 And `keep` was not updated after the delete then.
-
-**When the self-check failed**, counted from the confirmed delete, from `b/apiserver-1.log`:
-
-| Run | 1st | 2nd | 3rd |
-|---|---|---|---|
-| `break-0c8762e8073b` | 4m23s | 11m49s | 19m13s |
-| `break-e81e62dc5100` | 6m23s | 11m32s | 16m46s |
-| `break-ebc1ab40cd74` | 5m21s | 10m39s | 15m39s |
-
-It never failed in the six other runs.
 
 ## Early measurements, 2026-12-23
 
