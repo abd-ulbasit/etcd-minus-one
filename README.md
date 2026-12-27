@@ -4,8 +4,9 @@ Kubernetes keeps what it knows in etcd and relies on a set of promises etcd make
 what happens to a cluster when exactly one of those promises is broken? What do people see, does it heal,
 and who notices? [The plan](docs/PRD.md) has the details.
 
-**Status: being built.** All nine promises were broken, three times each, in front of one API server. The results are in [one table](docs/TABLE.md), and [in plain words](docs/milestones/2-runs.md#which-rows-count).
-If you want to predict them first, start with [the nine promises](docs/PRD.md#the-nine-promises). Row 1 is told below.
+**Status: milestone 2 is finished.** All nine promises were broken, three times each, in front of one API server. The results are in [one table](docs/TABLE.md), and [in plain words](docs/milestones/2-runs.md#which-rows-count).
+If you want to predict them first, start with [the nine promises](docs/PRD.md#the-nine-promises). Row 1 is told below. A whole cluster, other stores and a write-up are [milestones 3 to 5](docs/PRD.md#milestones). They are
+saved for later, and nothing of them is built.
 
 ## Row 1: a change that never arrives
 
@@ -39,9 +40,11 @@ You need Go 1.26.12 or newer (Go 1.22 or newer fetches it by itself, unless GOTO
 compiler, for the race detector.
 
 ```bash
+git clone https://github.com/abd-ulbasit/etcd-minus-one && cd etcd-minus-one
 make rows-quick ROWS=1 # row 1 in about 5 minutes: break and twin, 2 minutes before the restart. Too short to count.
 make rows ROWS=1       # row 1 in about 25 minutes: break, twin and clean, 20 minutes before the restart
-make check      # formatting, vet, tests, shellcheck, text rules, and the published runs judged again. No cluster.
+make check      # formatting, vet, tests, shellcheck, text rules, and make evidence. About 6 minutes, no cluster.
+make evidence   # download the 81 published runs (80 MB, once), judge them again, and compare the table
 make baseline   # real kube-apiserver and etcd on localhost, through a proxy that changes nothing
 make specs      # check the model. Also needs Java 21 and Node 22, or newer.
 make mutants    # change the judge one line at a time: a test must notice. Takes long, CI runs it in parts.
@@ -56,13 +59,14 @@ was what it should be, not that Kubernetes did well. The files of each run are i
 refused, so that you can guess the answers first. The verdict of each run, with the same lines as for row 1, is in
 `.lab/rows-verdicts/rowROW-VARIANT-ID.txt`.
 
-**Is it the same as in [the table](docs/TABLE.md)?** Compare these lines of a verdict with the row of the table:
+**Is it the same as in [the table](docs/TABLE.md)?** Further down that page each row has a section with its breaks, twins and clean runs. Compare
+these lines of a verdict with it:
 
 | In the verdict | In the table |
 |---|---|
-| `etcd's checker says name:` | etcd's checker. For a twin and a clean run it is `pass` |
-| `question 1:` and so on, only yes or no | columns 1 to 4 |
-| the line about healing, without its times | Healing |
+| `etcd's checker says name:` and `checks not run after` | etcd's checker, and `(not run: ...)` |
+| `question 1:` and so on, only yes or no | columns 1 to 4. Only row 8 has question 4 |
+| the line about healing, without its times | Healing. `no round was wrong` is `no get or list was wrong` there |
 
 The times differ from run to run. "Who noticed" is not in the verdict of one run. `make rows-quick` restarts the API server after 2 minutes and
 cleans up history every 20 seconds instead of every 5 minutes (not for row 9), so compare the answers and how it healed, never the times.
