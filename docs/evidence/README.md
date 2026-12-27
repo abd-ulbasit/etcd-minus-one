@@ -28,8 +28,8 @@ twice in the twins of that row too, for about 8 seconds each time, and there the
 **Two cells under "Healing" that need a word.** Row 4: "healed by the restart" is about the copy of the second client. Every `get` and `list` was right again about 2 seconds after the create. Row 9: "cannot say" means that an answer was wrong, but in none of the rounds that the judge counts. The one wrong `get` came before them, and every later `get` and `list` was right.
 
 **Judged again.** `make evidence`, a part of `make check`, downloads the 81 packed folders from the [release](https://github.com/abd-ulbasit/etcd-minus-one/releases/tag/rows), compares each with its sum, judges them all, and fails
-if one character of the table differs ([lab/evidence.sh](../../lab/evidence.sh)). To see one run in full, unpack its file from `.lab/evidence-release/` and give the folder to `verdict run`. For a break,
-etcd's checker also prints the events that are missing, on standard error. That is expected.
+if one character of the table differs ([lab/evidence.sh](../../lab/evidence.sh)). To see one run in full, unpack its file from `.lab/evidence-release/` and use `go run ./cmd/verdict run -o FILE FOLDER`. FILE must be new.
+For a break, etcd's checker also prints the events that are missing, on standard error. That is expected.
 
 ## Row 1 against the model and earlier runs
 

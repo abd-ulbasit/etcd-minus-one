@@ -38,8 +38,12 @@ func TestGoodRunsAreAccepted(t *testing.T) {
 func TestWhatRunPrints(t *testing.T) {
 	t.Parallel()
 	text := Judge(good(fired.Break, "id1").write(t)).String()
+	// The reasons in full: the table does not have them, so no other check compares them.
 	for _, want := range []string{"row 1, break", "run id1, commit " + commit, "name: Reliable",
-		"question 1: no: ", "question 2: no: ", "question 3: no: ", "healed by the restart", "accepted",
+		"question 1: no: a list at 1798030845020000 shows ghost at version 11\n",
+		"question 2: no: in round 6 get shows map[keep:13] and list map[ghost:11 keep:13]\n",
+		"question 3: no: change 1 of the watch is MODIFIED keep at version 13, at 1798030841000000: not the next write\n",
+		"healed by the restart", "accepted",
 		"0s  delete confirmed", "0s  first seen by minus", "0s  hidden by minus",
 		"first wrong answer: a list shows ghost", "last wrong answer", "4m30.1s  history clean-up",
 		"20m1s  restart of the API server", "first right list after the restart"} {

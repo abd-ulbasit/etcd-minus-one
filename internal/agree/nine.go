@@ -47,8 +47,7 @@ func (a *Agreement) refuse(format string, args ...any) {
 	a.Refusals = append(a.Refusals, fmt.Sprintf(format, args...))
 }
 
-// Agree is AgreeRow for row 1. The script that runs row 1 and the check of its committed runs name
-// no row.
+// Agree is AgreeRow for row 1. Tests use it.
 func Agree(dirs []string, rulesDir string) Agreement { return AgreeRow(rows.All()[0], dirs, rulesDir) }
 
 // AgreeRow judges every folder again from its raw files and says whether the runs of the row agree.
