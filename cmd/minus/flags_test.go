@@ -100,7 +100,7 @@ func TestKeepsWhatTheFlagsSay(t *testing.T) {
 func TestEveryFlagNamesItselfInTheRunLine(t *testing.T) {
 	for _, row := range rows.All() {
 		if !slices.ContainsFunc(promises, func(p promise) bool { return p.name == row.Flag }) {
-			continue // a row whose flag is not built yet, or has none
+			continue // row 7 has no flag
 		}
 		o, err := parse([]string{"-" + row.Flag, row.Target})
 		if line := o.runLine("c"); err != nil || line.Flag != row.Flag || line.Target != row.Target {

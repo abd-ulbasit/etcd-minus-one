@@ -4,8 +4,9 @@ Kubernetes keeps what it knows in etcd and relies on a set of promises etcd make
 what happens to a cluster when exactly one of those promises is broken? What do people see, does it heal,
 and who notices? [The plan](docs/PRD.md) has the details.
 
-**Status: being built.** All nine promises were broken, three times each, in front of one API server. The results are in [one table](docs/TABLE.md), and [in plain words](docs/milestones/2-runs.md#which-rows-count).
-If you want to predict them first, start with [the nine promises](docs/PRD.md#the-nine-promises). Row 1 is told below.
+**Status: milestone 2 is finished.** All nine promises were broken, three times each, in front of one API server. The results are in [one table](docs/TABLE.md), and [in plain words](docs/milestones/2-runs.md#which-rows-count).
+If you want to predict them first, start with [the nine promises](docs/PRD.md#the-nine-promises). Row 1 is told below. A whole cluster, other stores and a write-up are [milestones 3 to 5](docs/PRD.md#milestones). They are
+saved for later, and nothing of them is built.
 
 ## Row 1: a change that never arrives
 
@@ -39,9 +40,11 @@ You need Go 1.26.12 or newer (Go 1.22 or newer fetches it by itself, unless GOTO
 compiler, for the race detector.
 
 ```bash
+git clone https://github.com/abd-ulbasit/etcd-minus-one && cd etcd-minus-one
 make rows-quick ROWS=1 # row 1 in about 5 minutes: break and twin, 2 minutes before the restart. Too short to count.
 make rows ROWS=1       # row 1 in about 25 minutes: break, twin and clean, 20 minutes before the restart
-make check      # formatting, vet, tests, shellcheck, text rules, and the published runs judged again. No cluster.
+make check      # formatting, vet, tests, shellcheck, text rules, and make evidence. About 6 minutes, no cluster.
+make evidence   # download the 81 published runs (80 MB, once), judge them again, and compare the table
 make baseline   # real kube-apiserver and etcd on localhost, through a proxy that changes nothing
 make specs      # check the model. Also needs Java 21 and Node 22, or newer.
 make mutants    # change the judge one line at a time: a test must notice. Takes long, CI runs it in parts.
@@ -50,10 +53,33 @@ make help       # every target
 
 `make rows ROWS=1` makes its three runs side by side. For each it prints what etcd's checker says (run A), the answers to the three questions in
 the order of the table (run B), when it healed, and a timeline that counts from the delete. `accepted` in the last lines means that the run
-was what it should be, not that Kubernetes did well. If a run is refused, the command fails. The files of each run are in
-`.lab/rows/rowROW-VARIANT-ID/`, and `.lab/` takes about 0.8 GB. `ROWS` takes any rows, as in `ROWS="2 5"`. For rows 2 to 9 the command prints
-only accepted or refused, so that you can guess the answers first: the verdicts are in `.lab/rows-verdicts/`. In a break of 20 minutes of row 1,
-this shows when the API server's self-check failed (the times are UTC):
+was what it should be, not that Kubernetes did well. The files of each run are in `.lab/rows/rowROW-VARIANT-ID/`, and `.lab/` takes about 0.8 GB.
+
+`ROWS` takes any rows, as in `ROWS="2 5"`. They run side by side too, so more rows take little longer. For rows 2 to 9 the command prints only accepted or
+refused, so that you can guess the answers first. The verdict of each run, with the same lines as for row 1, is in
+`.lab/rows-verdicts/rowROW-VARIANT-ID.txt`.
+
+**Is it the same as in [the table](docs/TABLE.md)?** Further down that page each row has a section with its breaks, twins and clean runs. Compare
+these lines of a verdict with it:
+
+| In the verdict | In the table |
+|---|---|
+| `etcd's checker says name:` and `checks not run after` | etcd's checker, and `(not run: ...)` |
+| `question 1:` and so on, only yes or no | columns 1 to 4. Only row 8 has question 4 |
+| the line about healing, without its times | Healing. `no round was wrong` is `no get or list was wrong` there, or `cannot say` if question 1, 2 or 4 is no |
+
+The times differ from run to run. "Who noticed" is not in the verdict of one run. `make rows-quick` restarts the API server after 2 minutes and
+cleans up history every 20 seconds instead of every 5 minutes (not for row 9), so compare the answers and how it healed, never the times.
+
+**If a run is refused or fails,** the command ends with an error. This is also what you see when a flag did not do its work.
+
+- **Refused:** the files and the verdict are in the usual places. The reasons are the lines of the verdict that start with `refused:`.
+- **Failed:** there is no verdict. The command says which step failed and where its log is. It also shows the end of the log, but not for run B of rows 2 to 9,
+  because that could give answers away.
+
+`make check` tests the Go code, and `make baseline` tests the scripts in `lab/`.
+
+In a break of 20 minutes of row 1, this shows when the API server's self-check failed (the times are UTC):
 
 ```bash
 gzip -dc .lab/rows/row1-break-*/b/apiserver-1.log.gz | grep 'consistency check failed'
