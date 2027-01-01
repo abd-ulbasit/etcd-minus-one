@@ -142,3 +142,26 @@ func TestHidingAnUpdateNeedsAfter(t *testing.T) {
 		}
 	}
 }
+
+// The API server writes many things while -after is on. Only an accepted create of KEY arms the
+// flag, and only that one is waited for.
+func TestAfterIsNotArmedByAnyOtherWrite(t *testing.T) {
+	for name, request := range map[string][]byte{
+		"a create of another key": createOf(t, keep),
+		"an update of KEY":        write(t, mark, onMod(mark, 5)),
+		"an update of another":    write(t, keep, onMod(keep, 5)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := marked(record.FlagSkipChange, "UPDATE", 0)
+			b.lost.limit = time.Millisecond // a wait would end in an error
+			s := b.NewStream()
+			call := b.Call(methodTxn)
+			asks(t, call, t0, request)
+			passes(t, s, updated(ghost, 12)) // while it is on its way
+			answers(t, call, t0, acceptedAt(t, markAt), nil)
+			passes(t, s, updated(ghost, 13))
+			arm(t, b)
+			hides(t, s, updated(ghost, 14))
+		})
+	}
+}

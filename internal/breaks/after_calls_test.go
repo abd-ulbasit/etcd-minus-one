@@ -124,3 +124,18 @@ func TestAfterTakesNoCallThatWasAtMinusBeforeTheAnswer(t *testing.T) {
 		t.Errorf("the first call after the answer: %+v", v)
 	}
 }
+
+// Of two creates of the mark that were both on their way, the one answered first counts: its
+// revision for the watches, and the time of its answer for the calls.
+func TestAfterTakesTheFirstOfTwoAcceptedAnswers(t *testing.T) {
+	watches, calls := marked(record.FlagSkipChange, "UPDATE", 0), marked(record.FlagDropCondition, "UPDATE", 0)
+	for _, b := range []*Break{watches, calls} {
+		first, second := sendMark(t, b), sendMark(t, b)
+		answers(t, first, ms(1), acceptedAt(t, markAt), nil)
+		answers(t, second, ms(3), acceptedAt(t, 20), nil)
+	}
+	hides(t, watches.NewStream(), updated(ghost, 12))
+	if v := asks(t, calls.Call(methodTxn), ms(2), update(t, 11)); v.Bytes == nil {
+		t.Errorf("a call between the two answers: %+v", v)
+	}
+}
