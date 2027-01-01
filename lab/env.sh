@@ -52,3 +52,20 @@ take_lock() { (set -C; : >"$1") 2>/dev/null; }
 
 # port_in_use PORT: does something on localhost answer there?
 port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+# command_of PID: the command line of a process, or nothing if there is no such process. It fails if ps
+# says nothing for 30 seconds about a process that is there.
+# A signal ends the ps of Linux even where its caller ignores the signal, because ps sets handlers of
+# its own: https://gitlab.com/procps-ng/procps/-/blob/v4.0.6/src/ps/display.c#L661-L682
+# lab/rows.sh sends SIGTERM every second until a run is gone. One of them hit the ps that asked about
+# etcd, its silence was taken for a dead etcd, and the living one was left behind:
+# https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/53136868397
+command_of() {
+  local said end=$((SECONDS + 30))
+  until said=$(ps -ww -p "$1" -o command= 2>/dev/null); do
+    kill -0 "$1" 2>/dev/null || return 0
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 0.1 || true # a signal to the whole group ends sleep too
+  done
+  echo "$said"
+}

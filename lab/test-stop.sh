@@ -55,6 +55,13 @@ stop_stale || { cat "$T/out" >&2; ends "stop failed without a group"; }
 ! alive || ends "stop left a kube-apiserver without a process group"
 [ -e "$T/asked" ] || fail "stop did not end a kube-apiserver without a process group with SIGTERM"
 
+# A "ps" that a signal ended says nothing. That must not read as "another program": see command_of.
+stand_in "exit 0"
+echo 2 >"$T/ps-silent"
+PATH="$T/ps:$PATH" stop_stale || { cat "$T/out" >&2; ends "stop failed because ps was ended by a signal"; }
+[ "$(cat "$T/ps-silent")" = 0 ] || ends "stop did not ask ps three times"
+! alive || ends "stop left a kube-apiserver because ps was ended by a signal"
+
 # A server that ignores SIGTERM. stop waits 70 seconds for it. So that the test does not, stop gets a
 # "sleep" that also moves its clock on, until it has sent SIGKILL.
 hurried() ( # [deaf]: with "deaf", SIGKILL does not arrive either

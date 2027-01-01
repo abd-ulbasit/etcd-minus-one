@@ -18,7 +18,9 @@ fail() { echo "$1" >&2; exit 1; }
 # ours PID: is it this run's kube-apiserver? A number in an old pid file may belong to anything by
 # now, also to the server of another run, so both of this run's ports must be on its command line.
 ours() {
-  [[ "$(ps -ww -p "$1" -o command= 2>/dev/null) " == \
+  local line
+  line=$(command_of "$1") || fail "ps says nothing about process $1 of .lab/$RUN_NAME/apiserver.pid, which is there"
+  [[ "$line " == \
     */kube-apiserver\ --etcd-servers=http://127.0.0.1:"$MINUS_PORT"\ *\ --secure-port="$API_PORT"\ * ]]
 }
 

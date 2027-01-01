@@ -119,6 +119,17 @@ T=$(mktemp -d)
 export T
 trap ': >"$T/release"; [ ! -f "$T/squatter.pid" ] || kill "$(cat "$T/squatter.pid")" 2>/dev/null; rm -rf "$T"' EXIT
 
+# A "ps" that says nothing for as many calls as $T/ps-silent has, as if a signal had ended it.
+mkdir "$T/ps"
+cat >"$T/ps/ps" <<EOF
+#!/usr/bin/env bash
+left=\$(cat "$T/ps-silent")
+[ "\$left" -gt 0 ] || exec "$(command -v ps)" "\$@"
+echo \$((left - 1)) >"$T/ps-silent"
+exit 143
+EOF
+chmod +x "$T/ps/ps"
+
 free() { # PORT_BASE: nothing may be left on its four ports
   for port in "$1" $(($1 + 1)) $(($1 + 2)) $(($1 + 3)); do
     ! port_in_use "$port" || fail "a server is left on port $port"

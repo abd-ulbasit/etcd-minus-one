@@ -18,7 +18,9 @@ fail() { echo "$1" >&2; exit 1; }
 
 # ours PID: is it this run's etcd? As in apiserver.sh, both of its ports must be on the command line.
 ours() {
-  [[ "$(ps -ww -p "$1" -o command= 2>/dev/null) " == */etcd\ --data-dir=etcd-data\ \
+  local line
+  line=$(command_of "$1") || fail "ps says nothing about process $1 of .lab/$RUN_NAME/etcd.pid, which is there"
+  [[ "$line " == */etcd\ --data-dir=etcd-data\ \
 --listen-client-urls=http://127.0.0.1:"$ETCD_PORT"\ *\ --listen-peer-urls=http://127.0.0.1:"$ETCD_PEER_PORT"\ * ]]
 }
 
