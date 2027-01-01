@@ -70,6 +70,12 @@ func Read(dir string, known []int) *Folder {
 	if f.RowNumber != 0 && f.isOneRun() && f.ranTheFlagOfTheRow() {
 		f.readSaved(filepath.Join(dir, "a", "saved"))
 	}
+	f.readRest(dir)
+	return f
+}
+
+// readRest reads the logs of the API server and holds the run ID of every file against want.json.
+func (f *Folder) readRest(dir string) {
 	for _, name := range []string{"b/apiserver-1.log", "b/apiserver-2.log"} {
 		id, err := readServerLog(filepath.Join(dir, name))
 		if err != nil {
@@ -83,7 +89,6 @@ func Read(dir string, known []int) *Folder {
 			f.Fail("run IDs differ: want.json has %q, %s has %q", f.ID, id.File, id.Value)
 		}
 	}
-	return f
 }
 
 // isOneRun says that every file read so far has the run ID of want.json. Read refuses the others.
@@ -113,7 +118,8 @@ func RowOf(dir string, rows []int) int {
 	return f.RowNumber
 }
 
-func (f *Folder) readWant(path string, known []int) {
+// readWant reads want.json. A field that is not one of row, variant, run and extra is refused.
+func (f *Folder) readWant(path string, known []int, extra ...string) {
 	var want struct {
 		Row     int           `json:"row"`
 		Variant fired.Variant `json:"variant"`
@@ -137,7 +143,7 @@ func (f *Folder) readWant(path string, known []int) {
 		if slices.Contains(names[:i], name) {
 			f.Fail("want.json: field %q twice", name)
 		}
-		if name != "row" && name != "variant" && name != "run" {
+		if name != "row" && name != "variant" && name != "run" && !slices.Contains(extra, name) {
 			f.Fail("want.json: unknown field %q", name)
 		}
 		// encoding/json also takes "Row" for "row".

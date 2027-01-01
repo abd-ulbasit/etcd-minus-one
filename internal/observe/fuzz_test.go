@@ -14,7 +14,7 @@ func FuzzParseMetrics(f *testing.F) {
 	f.Add([]byte(scrapeOne))
 	f.Add([]byte(`a{x="\\",y="}"} 1`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		series, err := parseMetrics(data)
+		series, err := ParseMetrics(data)
 		if err != nil {
 			return
 		}
@@ -22,7 +22,7 @@ func FuzzParseMetrics(f *testing.F) {
 		for _, m := range series {
 			again.WriteString(m.Name + "{" + m.Labels + "} " + m.Value + "\n")
 		}
-		got, err := parseMetrics([]byte(again.String()))
+		got, err := ParseMetrics([]byte(again.String()))
 		if err != nil || !reflect.DeepEqual(got, series) {
 			t.Fatalf("%q read as %+v, then as %+v, %v", data, series, got, err)
 		}
