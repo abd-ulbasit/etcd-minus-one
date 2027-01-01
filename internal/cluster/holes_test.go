@@ -21,7 +21,7 @@ func wantHoles(t *testing.T, name string, m *made, reasons ...string) {
 			want = reasons[i]
 		}
 		// A hole is a reason for every question of the step.
-		for _, got := range []questions.Result{step.Confirmed, step.Runs} {
+		for _, got := range []questions.Result{step.Confirmed, step.Runs, step.Agrees} {
 			switch {
 			case want == "" && got.Verdict != Y:
 				t.Errorf("%s: step %d: %+v, want yes", name, i+1, got)

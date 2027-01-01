@@ -66,12 +66,18 @@ func TestGoodRuns(t *testing.T) {
 	for name, s := range all() {
 		t.Run(name, func(t *testing.T) {
 			report := build(t, s()).judge()
-			if verdicts(report) != only(0, Y) || runsVerdicts(report) != only(0, Y) {
+			all := only(0, Y)
+			if verdicts(report) != all || runsVerdicts(report) != all || agreesVerdicts(report) != all {
 				t.Fatalf("got %+v", report.Steps)
 			}
-			want := []int64{at(2), at(462), at(802)}
+			// In step 1 the node runs what was asked for once the row has made its last Pod.
+			first := map[string]float64{"row 1": 7, "row 4": 7, "row 5": 12}[name]
+			if first == 0 {
+				first = 27 // row 7 makes ghost late
+			}
+			want := []int64{at(first), at(462), at(802)}
 			for i, step := range report.Steps {
-				if step.RightFrom != want[i] || step.Confirmed.Reason != "" || step.Runs.Reason != "" || len(step.Restarts) != 0 {
+				if step.RightFrom != want[i] || step.Confirmed.Reason != "" || step.Runs.Reason != "" || step.Agrees.Reason != "" || len(step.Restarts) != 0 {
 					t.Errorf("step %d: %+v, want right from %d and no reason", i+1, step, want[i])
 				}
 			}

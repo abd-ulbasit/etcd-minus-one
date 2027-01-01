@@ -26,6 +26,9 @@ const (
 type story struct {
 	ctx      context.Context
 	row      rows.Row
+	part     func(*story) // what the row does in the middle of the frame
+	key      string       // of a cluster row: what its part writes
+	marker   string       // of a cluster row that waits for one: GO
 	writer   *client.RecordingClient
 	second   *client.RecordingClient // writes in row 5 only
 	watch    *follower
@@ -53,7 +56,7 @@ func (s *story) traffic(watcher *client.RecordingClient) error {
 	// into one message, and a swap of minus would then move others too.
 	s.err = s.watch.until(watchCtx, 0, 1)
 	s.begin()
-	parts[s.row.Number](s)
+	s.part(s)
 	s.put(keep, lastValue)
 	s.seen()
 	// A twin that never stops etcd would look like any good run.
