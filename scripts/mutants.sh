@@ -15,8 +15,9 @@ set -euo pipefail
 
 # How many inputs each fuzz test of a package gets. A count and not a time: when a time is up, Go can
 # call that a failure ("context deadline exceeded", https://github.com/golang/go/issues/75804). Each is
-# more than 30 seconds gave on any machine of GitHub in the four runs that were looked at.
-fuzzed=("record 2000000x" "breaks 500000x")
+# more than 30 seconds gave on any machine of GitHub in the four runs that were looked at. The one of
+# kinds is not such a number: it has not run there yet, and its three readers are tiny.
+fuzzed=("record 2000000x" "breaks 500000x" "kinds 1000000x")
 
 gremlins_version=v0.6.0
 # The test run of a mutant may take this many times the test run of the unchanged package.
