@@ -128,7 +128,6 @@ func TestEveryOtherChangePassed(t *testing.T) {
 		{"an update from before the marker was late", 1, Break, slow(4, 2.2, 4.2), atOnce},
 		{"a later update was late", 1, Break, slow(7, 6, 8), atOnce},
 		{"a later update was late in a clean run", 1, Clean, slow(7, 6, 8), atOnce},
-		// The held one came at 5 and left at 7.001.
 		// The held one came at 5 and left at 7.001. The delay of the row is 2 seconds.
 		{"it left the delay or more after the held one", 1, Twin, both(slow(6, 7, 9.001), slow(7, 7, 9.001)), atOnce},
 		{"it came as the held one left", 1, Twin, slow(7, 7.001, 9.001), atOnce},

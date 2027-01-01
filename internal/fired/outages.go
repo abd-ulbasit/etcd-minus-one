@@ -14,8 +14,8 @@ import (
 // such call between them are one stop. A call that only failed had no open stream.
 //
 // minus has one connection to etcd, so one stop ends all streams within milliseconds, and a call
-// that begins in that time is not answered: so it was in the published runs of row 7. One that
-// was would make two stops of one.
+// that begins in that time is not answered: so it was in the published runs of row 7. If
+// one were answered, one stop would count as two.
 func (x index) outages() []int64 {
 	var ends []int64
 	for stream, c := range x.closes {

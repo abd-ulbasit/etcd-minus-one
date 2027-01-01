@@ -139,9 +139,11 @@ func TestTheMarkerWasCreatedOnce(t *testing.T) {
 			}...)
 		}
 	}
-	// A watch shows a second create, whose call is not in the log.
-	shown := add(open(21, methodWatch), answer(21, 1, 4, 15, change2(record.EventPut, goKey, 12, 12)))
-	cases = append(cases, planted{"created again, seen on a watch", 1, Break, shown, once})
+	// A watch shows a second create, whose call is not in the log. The one in the log has revision 10.
+	for name, created := range map[string]int64{"created again": 12, "created before": 8} {
+		shown := add(open(21, methodWatch), answer(21, 1, 4, 15, change2(record.EventPut, goKey, 12, created)))
+		cases = append(cases, planted{name + ", seen on a watch", 1, Break, shown, once})
+	}
 	refusesAfter(t, cases)
 	acceptsAfter(t, []planted{
 		{"a refused create too", 1, Break, create(refused(20)), ""},
