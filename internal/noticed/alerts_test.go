@@ -376,3 +376,13 @@ func TestNoReadingBeforeTheRestart(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+// A gap in the window does not hide one after the restart: each side has its own reason.
+func TestAGapOnEachSide(t *testing.T) {
+	file := changed(heardAll(), func(s int, _ *record.Reading) bool { return s != 600 && s != 1350 })
+	got := hear(window(), at(1500), file.Lines)
+	if got.Answered || !strings.Contains(got.Why, "from 9m30s after the delete") || !got.LaterGap ||
+		!strings.Contains(got.LaterWhy, "from 2m0s after the restart") {
+		t.Errorf("%q and %q", got.Why, got.LaterWhy)
+	}
+}
