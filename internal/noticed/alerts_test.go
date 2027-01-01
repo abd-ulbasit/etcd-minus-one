@@ -377,6 +377,18 @@ func TestNoReadingBeforeTheRestart(t *testing.T) {
 	}
 }
 
+// A reading at the first request is one of the window. In a window this short it can be the only one.
+func TestAHoleFromTheFirstRequest(t *testing.T) {
+	short := window()
+	short.To = at(30)
+	file := changed(heardAll(), func(s int, _ *record.Reading) bool { return s == 0 || s >= 60 })
+	got := hear(short, at(1500), file.Lines)
+	const why = "around the restart of the API server: from 30s before it to 30s after it"
+	if got.Answered || !strings.Contains(got.Why, why) || !strings.Contains(got.LaterWhy, why) {
+		t.Errorf("%q and %q", got.Why, got.LaterWhy)
+	}
+}
+
 // A gap in the window does not hide one after the restart: each side has its own reason.
 func TestAGapOnEachSide(t *testing.T) {
 	file := changed(heardAll(), func(s int, _ *record.Reading) bool { return s != 600 && s != 1350 })

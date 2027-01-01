@@ -143,11 +143,12 @@ func gap(w Window, readings []record.Reading) string {
 func holeAtRestart(w Window, readings []record.Reading) string {
 	var before, after int64
 	for _, r := range readings {
-		switch {
-		case r.T >= w.From && r.T <= w.To:
-			before = r.T
-		case r.T > w.To && after == 0:
+		if r.T > w.To {
 			after = r.T
+			break
+		}
+		if r.T >= w.From {
+			before = r.T
 		}
 	}
 	if before == 0 || after-before <= maxReadingGap.Microseconds() {
