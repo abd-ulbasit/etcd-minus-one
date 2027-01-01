@@ -41,7 +41,7 @@ func nodePod(name, uid, mark string) record.NodePod {
 
 func (c *client) node(start, end float64) record.NodeReading {
 	reading := record.NodeReading{Asked: record.Asked{Start: at(start), End: at(end), OK: true}}
-	state := stateAt(c.changes, start)
+	state := c.at(start)
 	for _, name := range c.pods {
 		if _, there := state[id{pods, name}]; there {
 			reading.Items = append(reading.Items, nodePod(name, uid(c.changes, name, start), markOf(c.m.row, name)))
