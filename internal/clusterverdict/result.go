@@ -1,0 +1,110 @@
+package clusterverdict
+
+import (
+	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
+)
+
+// Run is the verdict on one folder. "verdict run -o FILE DIR" writes it into FILE as JSON.
+// A field that could not be read is left empty, and Refusals says why.
+type Run struct {
+	Dir     string        `json:"dir"` // the last part of the path of the folder
+	Row     int           `json:"row"`
+	Variant fired.Variant `json:"variant"`
+	ID      string        `json:"id"`
+	// Accepted is true only when Refusals is empty.
+	Accepted bool     `json:"accepted"`
+	Refusals []string `json:"refusals"` // each names the folder, the rule, what was found and what was wanted
+
+	Commits []Commit `json:"commits"` // the commit that each file names
+	// want.json names both versions. The metrics of the API server must name the same Kubernetes.
+	Kubernetes string `json:"kubernetes"`
+	Etcd       string `json:"etcd"`
+	// Checker is what etcd's checker said about run A, the zero Result when it was not asked.
+	Checker storejudge.Result `json:"checker"`
+
+	FirstRequest int64 `json:"first_request"` // our first request of run B
+	// LastStart is when the last request was answered or the last outage ended, whichever is later.
+	LastStart int64     `json:"last_start"`
+	Restarts  []Restart `json:"restarts"` // those that we asked for, in the order of their times
+	End       int64     `json:"end"`      // when the last round ended
+	Cleanups  []int64   `json:"cleanups"` // the Compact calls of run B that succeeded
+
+	// Steps are the three steps of healing, in order. There are none when the run was not judged.
+	Steps []Step `json:"steps"`
+
+	// The rest decides nothing.
+	Watches []Watch `json:"watches"` // opened after a restart of ours, from the audit log
+}
+
+// Commit is the commit that one file of a run names.
+type Commit struct {
+	File   string `json:"file"`
+	Commit string `json:"commit"`
+}
+
+// Restart is one restart that we asked for: of "apiserver" or of "kubelet".
+type Restart struct {
+	What  string `json:"what"`
+	Start int64  `json:"start"`
+	Ready int64  `json:"ready"`
+}
+
+// The words of an Answer.
+const (
+	Yes         = "yes"
+	No          = "no"
+	CannotJudge = "cannot judge"
+)
+
+// Answer is the answer to one question in one step. A yes has no reason.
+type Answer struct {
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+}
+
+// Step is one step of healing: 20 minutes, then a restart of the API server, then one of the kubelet.
+type Step struct {
+	Number int   `json:"step"` // 1, 2 or 3
+	From   int64 `json:"from"` // the first request, or the start of the restart that opens the step
+	To     int64 `json:"to"`   // the start of the next restart, or the end of the run
+	// The questions, by their numbers in the PRD.
+	Confirmed Answer `json:"question_1"`
+	Runs      Answer `json:"question_5"`
+	Agrees    Answer `json:"question_6"`
+	// RightFrom is when the round began from which on every answer of the step was right, 0 for none.
+	RightFrom int64 `json:"right_from"`
+	// Unasked are the restarts of the controller manager and the scheduler that are not judged.
+	Unasked []Unasked `json:"restarts_not_judged"`
+	// Numbers are those of the StatefulSet or Deployment at the end of the step, nil for none.
+	Numbers *record.Rollout `json:"numbers"`
+	// Pods are those of default in the last round of the step, with what the node ran.
+	Pods Pods `json:"pods"`
+}
+
+// Unasked is a restart that our own stop of etcd or of the API server may have caused.
+type Unasked struct {
+	Program string `json:"program"`
+	What    string `json:"what"`
+	At      int64  `json:"at"`
+}
+
+// Watch is one line of the audit log about a watch, with every field that the reader takes. A watch
+// has a line when its answer starts and another when it ends, which Stage tells apart.
+type Watch struct {
+	After       string              `json:"after"` // the restart it was opened after
+	Stage       string              `json:"stage"`
+	Verb        string              `json:"verb"`
+	User        string              `json:"user"`
+	Resource    string              `json:"resource"`
+	Namespace   string              `json:"namespace"`
+	Name        string              `json:"name"`
+	Subresource string              `json:"subresource"`
+	URI         string              `json:"uri"`
+	Start       int64               `json:"start"`
+	End         int64               `json:"end"`
+	Code        int64               `json:"code"`
+	Message     string              `json:"message"`
+	Answer      *record.AuditAnswer `json:"answer"`
+}
