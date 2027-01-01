@@ -24,7 +24,7 @@ stamped +Inf 1700000000000
 `
 
 func TestParseMetrics(t *testing.T) {
-	got, err := parseMetrics([]byte(scrapeOne))
+	got, err := ParseMetrics([]byte(scrapeOne))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestParseMetrics(t *testing.T) {
 		"a{x=\"1\"y=\"2\"} 1", "a{x=\"1\"}1", "a 1 2 3", "a 1 soon", "a{=\"1\"} 1",
 		"", "# TYPE a counter\n", "a 1\na 2", `a{x="1",y="2"} 1` + "\n" + `a{y="2",x="1"} 2`,
 	} {
-		if got, err := parseMetrics([]byte(bad)); err == nil {
+		if got, err := ParseMetrics([]byte(bad)); err == nil {
 			t.Errorf("%q was read as %+v", bad, got)
 		}
 	}
@@ -158,7 +158,7 @@ func TestSameSignalsWithAndWithoutBuckets(t *testing.T) {
 
 	var all []record.Metric
 	for i, read := range histogramReads {
-		series, err := parseMetrics([]byte(read))
+		series, err := ParseMetrics([]byte(read))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +234,7 @@ func TestAReadOfMetricsThatFailsIsReturned(t *testing.T) {
 
 // Addresses stay out of our files. The real API server puts its own in a label.
 func TestParseMetricsHidesAddresses(t *testing.T) {
-	got, err := parseMetrics([]byte(`r{host="127.0.0.1:6443"} 1` + "\n" + `s{cidr="10.0.0.0/24",to="[::1]:80",h="localhost:1"} 1`))
+	got, err := ParseMetrics([]byte(`r{host="127.0.0.1:6443"} 1` + "\n" + `s{cidr="10.0.0.0/24",to="[::1]:80",h="localhost:1"} 1`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestParseMetricsHidesAddresses(t *testing.T) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
 	// Two series that become one would overwrite each other. That must be loud.
-	if _, err := parseMetrics([]byte(`r{host="127.0.0.1:1"} 1` + "\n" + `r{host="127.0.0.1:2"} 2`)); err == nil {
+	if _, err := ParseMetrics([]byte(`r{host="127.0.0.1:1"} 1` + "\n" + `r{host="127.0.0.1:2"} 2`)); err == nil {
 		t.Error("two series became one without an error")
 	}
 }

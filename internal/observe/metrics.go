@@ -39,7 +39,7 @@ func (c *Client) scrape(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	series, err := parseMetrics(r.body)
+	series, err := ParseMetrics(r.body)
 	if err != nil {
 		// As in spoil: a read that is silently missing would look like a counter that did not grow.
 		return errors.Join(err, c.config.Metrics.Add(record.Metric{}))
@@ -64,8 +64,8 @@ func (c *Client) scrape(ctx context.Context) error {
 	return nil
 }
 
-// parseMetrics reads the Prometheus text format. The results have no time.
-func parseMetrics(data []byte) ([]record.Metric, error) {
+// ParseMetrics reads the Prometheus text format. The results have no time.
+func ParseMetrics(data []byte) ([]record.Metric, error) {
 	var series []record.Metric
 	seen := map[string]bool{}
 	for number, line := range strings.Split(string(data), "\n") {

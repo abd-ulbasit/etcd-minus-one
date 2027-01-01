@@ -10,7 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 export GOTOOLCHAIN=local GOWORK=off MUTANTS_GOCACHE=${MUTANTS_GOCACHE:-$tmp/cache} MUTANTS_COEFFICIENT=200
 
 judge=(agree breaks cluster fired follow noticed questions record rows runfolder runshape situation storejudge table)
-others=(fakeetcd minus observe replay shape)
+others=(clusterrun fakeetcd minus observe replay shape)
 failed=0
 fail() { echo "mutants-scope-test.sh: $*" >&2 && failed=1; }
 

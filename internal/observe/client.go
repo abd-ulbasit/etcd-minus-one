@@ -164,8 +164,8 @@ func (c *Client) ask(ctx context.Context, method, path string, body []byte) (r r
 // An address with its port, as in an error of the net package or a label of a metric.
 var address = regexp.MustCompile(`(localhost|\[[0-9a-fA-F:]+\]|(\d{1,3}\.){3}\d{1,3}):\d+`)
 
-// errorText is what the file says about an error. Addresses stay out of our files.
-func errorText(err error) string {
+// ErrorText is what the file says about an error. Addresses stay out of our files.
+func ErrorText(err error) string {
 	if err == nil {
 		return ""
 	}
