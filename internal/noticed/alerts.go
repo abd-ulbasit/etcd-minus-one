@@ -1,0 +1,103 @@
+package noticed
+
+// The alerts of one run. An alert that was not seen because nothing was measured must never look
+// like an alert that did not fire.
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+)
+
+// AlertSignal is the kind of a signal that is an alert. Its name is that of the alert.
+const AlertSignal = "alert"
+
+// OwnAlert is our rule that is true all the time. It shows that the rules were loaded: a reading
+// without it firing is no data, whatever it says. No table counts it as an alert.
+const OwnAlert = "EtcdMinusOneKeepExists"
+
+// Alerts are asked for every 30 seconds. A longer silence than this is a lost reading.
+const maxReadingGap = 45 * time.Second
+
+// Heard is what Prometheus said about one run.
+type Heard struct {
+	// Answered says that there was data all through the window. Without it the run says nothing
+	// about which alerts fired in the window, also not that none did.
+	Answered bool
+	Why      string // why there is no answer
+	Fired    Set    // in the window. Empty without an answer.
+	// Unanswered is what fired in the window of a run without an answer. It did fire, and that is
+	// all it says: it is listed and never counted.
+	Unanswered Set
+	Later      Set // after the restart of the API server: listed, never counted
+	// HeardLater says that a reading after that restart had data, and LaterGap that one had none.
+	// Only with the first and without the second may a reader take an alert that Later lacks as one
+	// that did not fire.
+	HeardLater, LaterGap bool
+}
+
+func hear(w Window, readings []record.Reading) Heard {
+	sorted := slices.Clone(readings)
+	slices.SortStableFunc(sorted, func(a, b record.Reading) int { return cmp.Compare(a.T, b.T) })
+	heard := Heard{Fired: Set{}, Unanswered: Set{}, Later: Set{}}
+	heard.Why = gap(w, sorted)
+	heard.Answered = heard.Why == ""
+	for _, r := range sorted {
+		if r.T < w.From {
+			continue
+		}
+		into := heard.Later
+		switch {
+		case r.T > w.To:
+			data := r.Data && ownRule(r)
+			heard.HeardLater, heard.LaterGap = heard.HeardLater || data, heard.LaterGap || !data
+		case heard.Answered:
+			into = heard.Fired
+		default:
+			into = heard.Unanswered
+		}
+		for _, a := range r.Alerts {
+			if a.State == record.AlertFiring && a.Name != OwnAlert {
+				into[Signal{Kind: AlertSignal, Name: a.Name}] = true
+			}
+		}
+	}
+	return heard
+}
+
+func ownRule(r record.Reading) bool {
+	return slices.ContainsFunc(r.Alerts, func(a record.Alert) bool {
+		return a.Name == OwnAlert && a.State == record.AlertFiring
+	})
+}
+
+// gap says why the readings, sorted by time, do not cover the window, or "" when they do.
+func gap(w Window, readings []record.Reading) string {
+	previous := w.From
+	silent := func(t int64) bool { return t-previous > maxReadingGap.Microseconds() }
+	for _, r := range readings {
+		if r.T < w.From || r.T > w.To {
+			continue
+		}
+		if !r.Data {
+			return fmt.Sprintf("data is false %s after the %s", since(w, r.T), w.Change)
+		}
+		if !ownRule(r) {
+			return fmt.Sprintf("our own rule is not firing %s after the %s", since(w, r.T), w.Change)
+		}
+		if silent(r.T) {
+			break
+		}
+		previous = r.T
+	}
+	if silent(w.To) {
+		return fmt.Sprintf("no reading for more than %s, from %s after the %s", maxReadingGap,
+			since(w, previous), w.Change)
+	}
+	return ""
+}
+
+func since(w Window, t int64) time.Duration { return time.Duration(t-w.From) * time.Microsecond }
