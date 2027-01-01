@@ -22,10 +22,13 @@ func (p PerVariant) each(of PerVariant, said string) string {
 		p[0], of[0], said, p[1], of[1], said, p[2], of[2], said)
 }
 
-// AlertRow is an alert that fired in any run: in the window, or after the restart of the API server.
+// AlertRow is an alert that some run saw: fired in the window or after the restart of the API
+// server, or pending just before that restart.
 type AlertRow struct {
 	Name  string
-	Later bool // it is of after the restart, where nothing is made of it
+	Later bool // it fired after the restart, where nothing is made of it
+	// Pending says that it was pending at the restart, and that Fired counts the runs where it was.
+	Pending bool
 	// Fired counts among the runs that could tell, which Answered counts: those with an answer, or
 	// after the restart those that had data there.
 	Fired, Answered PerVariant
@@ -35,13 +38,16 @@ type AlertRow struct {
 // Noticed says that every break raised the alert in the window and no other run did. That takes an
 // answer from every run.
 func (r AlertRow) Noticed() bool {
-	return !r.Later && r.Answered == everyRun && r.Fired == PerVariant{runsPerVariant}
+	return !r.Later && !r.Pending && r.Answered == everyRun && r.Fired == PerVariant{runsPerVariant}
 }
 
 func (r AlertRow) String() string {
 	text, said, others := "alert "+r.Name, "", "in a run without an answer"
 	if r.Later {
 		text, said, others = text+", after a restart, not counted", " with data", "in runs without data"
+	}
+	if r.Pending {
+		text += ", pending before the restart, not counted"
 	}
 	text += ": "
 	if r.Noticed() {
@@ -64,6 +70,7 @@ type AlertReport struct {
 	LaterGap   bool       // a reading after the restart had no data
 	Rows       []AlertRow // every alert that fired in the window of any run
 	After      []AlertRow // and after the restart
+	Pending    []AlertRow // what was pending at the restart in any run
 }
 
 // Who is the answer to "which alert told somebody?". With a run that gave no answer it is never
@@ -78,9 +85,10 @@ func (a AlertReport) Who() string {
 			names = append(names, row.Name)
 		}
 	}
-	text := "no alert that every break and no other run raised"
+	// An alert that waits longer is not in this answer. The list Pending shows which were waiting.
+	text := "no alert that every break and no other run raised within 20 minutes"
 	if len(names) > 0 {
-		text = "alerts: " + strings.Join(names, ", ")
+		text = "alerts within 20 minutes: " + strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("%s (%d of %d runs gave an answer)", text, a.Answered.total(), runsPerVariant+otherRuns)
 }
@@ -127,7 +135,7 @@ func CompareCluster(breaks, twins, clean []Raised) (Compared, error) {
 
 func alertReport(groups [3][]Raised) AlertReport {
 	var report AlertReport
-	window, after := map[string]*AlertRow{}, map[string]*AlertRow{}
+	window, after, pending := map[string]*AlertRow{}, map[string]*AlertRow{}, map[string]*AlertRow{}
 	// count notes that a run of variant v saw these alerts, and whether it could tell.
 	count := func(rows map[string]*AlertRow, seen Set, v int, couldTell bool) {
 		for s := range seen {
@@ -154,6 +162,7 @@ func alertReport(groups [3][]Raised) AlertReport {
 			count(window, heard.Fired, v, true)
 			count(window, heard.Unanswered, v, false)
 			count(after, heard.Later, v, heard.HeardLater)
+			count(pending, heard.Pending, v, heard.Answered)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(window)) {
@@ -163,6 +172,10 @@ func alertReport(groups [3][]Raised) AlertReport {
 	for _, name := range slices.Sorted(maps.Keys(after)) {
 		after[name].Answered, after[name].Later = report.HeardAfter, true
 		report.After = append(report.After, *after[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(pending)) {
+		pending[name].Answered, pending[name].Pending = report.Answered, true
+		report.Pending = append(report.Pending, *pending[name])
 	}
 	return report
 }

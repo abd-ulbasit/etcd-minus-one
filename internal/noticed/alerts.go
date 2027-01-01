@@ -33,6 +33,10 @@ type Heard struct {
 	// all it says: it is listed and never counted.
 	Unanswered Set
 	Later      Set // after the restart of the API server: listed, never counted
+	// Pending is what was pending in the last reading before that restart: an alert that waits longer
+	// than the window may still have fired. Listed, never counted. Without an answer it is all that
+	// was seen, as Unanswered is.
+	Pending Set
 	// HeardLater says that a reading after that restart had data, and LaterGap that one had none.
 	// Only with the first and without the second may a reader take an alert that Later lacks as one
 	// that did not fire.
@@ -45,6 +49,7 @@ func hear(w Window, readings []record.Reading) Heard {
 	heard := Heard{Fired: Set{}, Unanswered: Set{}, Later: Set{}}
 	heard.Why = gap(w, sorted)
 	heard.Answered = heard.Why == ""
+	heard.Pending = pendingBefore(w.To, sorted)
 	for _, r := range sorted {
 		if r.T < w.From {
 			continue
@@ -66,6 +71,28 @@ func hear(w Window, readings []record.Reading) Heard {
 		}
 	}
 	return heard
+}
+
+// pendingBefore gives what was pending in the last reading up to end. The readings are sorted.
+func pendingBefore(end int64, readings []record.Reading) Set {
+	var last int64
+	for _, r := range readings {
+		if r.T <= end {
+			last = r.T
+		}
+	}
+	pending := Set{}
+	for _, r := range readings {
+		if r.T != last {
+			continue
+		}
+		for _, a := range r.Alerts {
+			if a.State == record.AlertPending && a.Name != OwnAlert {
+				pending[Signal{Kind: AlertSignal, Name: a.Name}] = true
+			}
+		}
+	}
+	return pending
 }
 
 func ownRule(r record.Reading) bool {

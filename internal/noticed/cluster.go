@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
@@ -18,8 +19,9 @@ const keepPod = "keep"
 func ClusterNote() string {
 	return "Signals are counters of the API server that grew, warning or error lines of its log, and " +
 		"alerts that fired, between the first request of the row and the restart of the API server. " +
-		"Pending is not fired. Every alert that fired is listed, and those that fired after a restart apart, " +
-		"not counted. A run with a gap in the data of Prometheus, or without our own rule firing, gives " +
+		"Pending is not fired. Every alert that fired is listed. Apart and not counted are those that fired " +
+		"after a restart, and those pending at the restart: some wait longer than the time looked at, so an " +
+		"answer is one within 20 minutes. A run with a gap in the data of Prometheus, or without our own rule firing, gives " +
 		"no answer about alerts. Gauges are not looked " +
 		"at, and only counters named _total or _count are. An alert that reads a metric of the API " +
 		"server only through a recording rule is not listed as naming it."
@@ -55,13 +57,14 @@ func ClusterSignals(run string, c record.Cluster, m record.Metrics, log io.Reade
 // clusterWindow goes from the first request of the row to the restart of the API server.
 func clusterWindow(c record.Cluster) (Window, error) {
 	w := Window{Change: "first request"}
+	var starts []int64 // of the requests of the row
 	restarts := 0
 	for _, line := range c.Lines {
 		switch l := line.(type) {
 		case record.Request:
 			setUp := l.Op == record.OpCreate && l.Resource == record.ResourcePods && l.Name == keepPod
-			if !setUp && (w.From == 0 || l.Start < w.From) {
-				w.From = l.Start
+			if !setUp {
+				starts = append(starts, l.Start)
 			}
 		case record.Step:
 			if l.What == record.StepAPIServer {
@@ -71,10 +74,11 @@ func clusterWindow(c record.Cluster) (Window, error) {
 		}
 	}
 	switch {
-	case w.From == 0:
+	case len(starts) == 0:
 		return w, errors.New("cluster.jsonl has no request of the row")
 	case restarts != 1:
 		return w, fmt.Errorf("cluster.jsonl has %d restarts of the API server, want 1", restarts)
 	}
+	w.From = slices.Min(starts)
 	return w, nil
 }

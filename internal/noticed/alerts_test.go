@@ -204,6 +204,54 @@ func TestHeardLater(t *testing.T) {
 	}
 }
 
+// Readings from before the first request say nothing and hide nothing that comes after them.
+func TestReadingsBeforeTheWindow(t *testing.T) {
+	a := with(heardAll(), 60, firing("A"))
+	a.Lines = append(a.Lines, record.Reading{T: at(-30), Alerts: record.AlertList{firing("Early")}})
+	if got := hear(window(), a.Lines); !got.Answered || !reflect.DeepEqual(got.Fired, alertNamed("A")) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// The reason says when, from the first request on.
+func TestWhySaysWhen(t *testing.T) {
+	a := changed(heardAll(), func(s int, r *record.Reading) bool { r.Data = s != 630; return true })
+	if got := hear(window(), a.Lines).Why; got != "data is false 10m30s after the delete" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// An alert that needs longer than the window is only pending when the API server is restarted.
+func TestPendingAtTheRestart(t *testing.T) {
+	pending := func(name string) record.Alert {
+		return record.Alert{Name: name, State: record.AlertPending, Object: "x"}
+	}
+	cases := []struct {
+		name    string
+		alerts  record.Alerts
+		pending Set
+	}{
+		{"in the last reading, at the restart", with(heardAll(), 1200, pending("A")), alertNamed("A")},
+		{"in an earlier reading only", with(heardAll(), 1170, pending("A")), Set{}},
+		{"after the restart only", with(heardAll(), 1230, pending("A")), Set{}},
+		{"fired, not pending", with(heardAll(), 1200, firing("A")), Set{}},
+		{"our own rule", with(heardAll(), 1200, pending(OwnAlert)), Set{}},
+		{"the last reading is 30s before the restart", changed(with(heardAll(), 1170, pending("A")),
+			func(s int, _ *record.Reading) bool { return s != 1200 }), alertNamed("A")},
+		{"in a run without an answer", changed(with(heardAll(), 1200, pending("A")),
+			func(s int, r *record.Reading) bool { r.Data = s != 600; return true }), alertNamed("A")},
+	}
+	for _, c := range cases {
+		got := hear(window(), c.alerts.Lines)
+		if !reflect.DeepEqual(got.Pending, c.pending) {
+			t.Errorf("%s: pending: got %v, want %v", c.name, got.Pending, c.pending)
+		}
+		if c.name != "fired, not pending" && len(got.Fired) != 0 {
+			t.Errorf("%s: pending was counted as fired: %v", c.name, got.Fired)
+		}
+	}
+}
+
 // The order of the readings in the file says nothing.
 func TestReadingOrder(t *testing.T) {
 	a := with(with(heardAll(), 60, firing("A")), 1260, firing("B"))

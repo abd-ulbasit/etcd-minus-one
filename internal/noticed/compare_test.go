@@ -66,7 +66,7 @@ func TestFourAlerts(t *testing.T) {
 	if !reflect.DeepEqual(lines(got.Rows), want) || len(got.After) != 0 {
 		t.Fatalf("got %q", lines(got.Rows))
 	}
-	if who := got.Who(); who != "alerts: Break (9 of 9 runs gave an answer)" {
+	if who := got.Who(); who != "alerts within 20 minutes: Break (9 of 9 runs gave an answer)" {
 		t.Fatalf("got %q", who)
 	}
 }
@@ -93,7 +93,7 @@ func TestNoAnswerInOneRun(t *testing.T) {
 		{"nothing measured", runs(0, 0, "A"), runs(0, 0, "A"), runs(0, 0, "A"),
 			"no answer about alerts: 0 of 9 runs gave one (breaks 0 of 3, twins 0 of 3, clean runs 0 of 3)", nil},
 		{"nothing fired", runs(3, 0, "A"), runs(3, 0, "A"), runs(3, 0, "A"),
-			"no alert that every break and no other run raised (9 of 9 runs gave an answer)", nil},
+			"no alert that every break and no other run raised within 20 minutes (9 of 9 runs gave an answer)", nil},
 	}
 	for _, c := range cases {
 		got := compare(t, c.breaks, c.twins, c.clean).Alerts
@@ -145,6 +145,31 @@ func TestAfterTheRestartIsListedAndNotCounted(t *testing.T) {
 	}
 	if after := compare(t, breaks, twins, clean).Alerts.After; len(after) != 1 || after[0].Noticed() {
 		t.Errorf("an alert after a restart was noticed: %q", lines(after))
+	}
+}
+
+func TestPendingIsListedAndNeverNoticed(t *testing.T) {
+	breaks, twins, clean := runs(3, 0, ""), runs(3, 0, ""), runs(2, 0, "")
+	slow := Signal{Kind: AlertSignal, Name: "Slow"}
+	for i := range breaks {
+		breaks[i].Alerts.Pending = Set{slow: true}
+	}
+	clean[2].Alerts.Pending = Set{slow: true}
+	got := compare(t, breaks, twins, clean).Alerts
+	want := []string{"alert Slow, pending before the restart, not counted: 3 of 3 breaks, 0 of 3 twins, " +
+		"0 of 2 clean runs, of those with an answer, and in a run without an answer: breaks 0, twins 0, clean runs 1"}
+	if !reflect.DeepEqual(lines(got.Pending), want) || len(got.Rows) != 0 || len(got.After) != 0 {
+		t.Fatalf("got %q, rows %q, after %q", lines(got.Pending), lines(got.Rows), lines(got.After))
+	}
+	// With an answer from every run, where a row of what fired would be noticed.
+	clean = runs(3, 0, "")
+	got = compare(t, breaks, twins, clean).Alerts
+	if len(got.Pending) != 1 || got.Pending[0].Noticed() {
+		t.Errorf("a pending alert was noticed: %q", lines(got.Pending))
+	}
+	if who := got.Who(); who != "no alert that every break and no other run raised within 20 minutes "+
+		"(9 of 9 runs gave an answer)" {
+		t.Errorf("got %q", who)
 	}
 }
 
@@ -242,7 +267,7 @@ func TestCompareClusterWantsThreeOfEach(t *testing.T) {
 
 func TestClusterNote(t *testing.T) {
 	for _, said := range []string{"first request", "restart of the API server", "Pending", "no answer", "Gauges",
-		"recording rule", "after a restart"} {
+		"recording rule", "after a restart", "pending at the restart", "within 20 minutes"} {
 		if !strings.Contains(ClusterNote(), said) {
 			t.Errorf("the note does not speak of %q: %s", said, ClusterNote())
 		}
