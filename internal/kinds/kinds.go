@@ -84,17 +84,20 @@ const (
 // The least that must have happened before a promise counts as tried, from docs/milestones/4.md
 // ("The log comes from the database", "Which promise?" and "The kinds of run A"). WritesCutOff and
 // ReadsEachSide are 1 in issue 153.
+//
+// A try counts only if it was answered (issue 153). The refusal that a promise asks for is an answer,
+// any other error is none, and a watch is a try only if it got a change.
 const (
 	Changes          = 100 // that one watch got while others wrote
-	Watches          = 20  // that began where a list ended, and as many that began under writes
+	Watches          = 20  // that got a change: this many from where a list ended, and as many under writes
 	Messages         = 20  // "up to date", between two changes and not late
-	Refused          = 100 // writes, because the object had changed
+	Refused          = 100 // writes answered with the refusal: the object had changed
 	Raced            = 50  // of those, under way while the write that won was
 	WritesBeforeKill = 10  // confirmed in the KillWindow before the kill
 	WritesAfterKill  = 10  // confirmed after it
 	WritesCutOff     = 1   // under way when the store was killed, and so cut off
 	ReadsEachSide    = 1   // of the kill
-	Reads            = 100 // begun within ReadWindow after a confirmed write
+	Reads            = 100 // answered, and begun within ReadWindow after a confirmed write
 	UnknownOutcomes  = 20  // writes, in the kind Busy
 	GapAnswers       = 10  // answers on etcd that name the number of a gap-N row of the helper
 	// LongWatches stay open throughout a run. Around a kill they are closed, and as many new ones are
@@ -102,11 +105,13 @@ const (
 	LongWatches = 4
 )
 
-// The windows of time in which two of those numbers count, from docs/milestones/4.md ("Which
-// promise?").
+// The times. The windows in which two of those numbers count are from docs/milestones/4.md ("Which
+// promise?"), and BackWithin is from issue 153.
 const (
 	KillWindow = time.Second            // before the kill, for WritesBeforeKill
 	ReadWindow = 100 * time.Millisecond // after a confirmed write, for Reads
+	// BackWithin is from our kill until the store answers again. Later counts as "did not come back".
+	BackWithin = 60 * time.Second
 )
 
 // Kind is one kind of run.

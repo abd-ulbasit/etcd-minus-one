@@ -236,6 +236,9 @@ func TestTheNumbers(t *testing.T) {
 	if KillWindow != time.Second || ReadWindow != 100*time.Millisecond {
 		t.Errorf("the windows are %v and %v, want 1s and 100ms", KillWindow, ReadWindow)
 	}
+	if BackWithin != time.Minute {
+		t.Errorf("BackWithin is %v, want 60s", BackWithin)
+	}
 }
 
 func TestOnGivesEveryRowOnItsStoresOnly(t *testing.T) {
