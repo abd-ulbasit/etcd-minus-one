@@ -85,12 +85,12 @@ func (r *run) judgeVersion(history []written, shown record.Object, start, end in
 	if !ok {
 		return cannot(at + ", which is no number")
 	}
-	lacks, known, begun, fine := r.lacksAWrite(history), 0, 0, 0
+	lacks, known, begun, fine := r.lacksAWrite(history), false, 0, 0
 	for _, w := range history {
 		if w.Gone || w.number.Cmp(number) != 0 {
 			continue
 		}
-		known++
+		known = true
 		if w.Asked >= end {
 			continue
 		}
@@ -100,7 +100,7 @@ func (r *run) judgeVersion(history []written, shown record.Object, start, end in
 		}
 	}
 	switch {
-	case known == 0:
+	case !known:
 		return cannot(at + ", which no write left it at")
 	case begun == 0:
 		return no(at + ", of a write that began after the answer came back")
