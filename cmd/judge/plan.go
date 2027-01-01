@@ -18,31 +18,54 @@ type plan struct {
 	variant     fired.Variant // empty without -row, as the lab scripts from before the table call us
 	expect      string
 	etcdCommand string
+	cluster     *rows.ClusterRow // nil but for a row of a cluster
+	key         string           // what the part of a cluster row writes, empty for the other rows
 }
 
 // plan reads the flags that say what is run. Two ways are kept apart: without -row it is row 1, as
 // lab/baseline.sh calls it, and lab/rows.sh uses -row with -variant, which takes the name from internal/rows.
+// -cluster-row is -row for the four rows of a whole cluster.
 func (o options) plan() (plan, error) {
-	if o.row == "" {
+	if o.row == "" && o.clusterRow == "" {
 		return o.planWithoutRow()
 	}
-	number, err := strconv.Atoi(o.row)
-	if err != nil {
-		return plan{}, fmt.Errorf("reading -row %q: %w", o.row, err)
-	}
-	row, err := rows.ByNumber(number)
+	p, err := o.tableRow()
 	if err != nil {
 		return plan{}, err
 	}
-	p := plan{row: row, variant: fired.Variant(o.variant), expect: pass, etcdCommand: o.etcdCommand}
+	p.variant, p.expect, p.etcdCommand = fired.Variant(o.variant), pass, o.etcdCommand
 	switch p.variant {
 	case fired.Break:
-		p.expect = row.Name
+		p.expect = p.row.Name
 	case fired.Twin, fired.Clean:
 	default:
-		return plan{}, fmt.Errorf("-row %d needs -variant break, twin or clean, got %q", number, o.variant)
+		return plan{}, fmt.Errorf("%s needs -variant break, twin or clean, got %q", o.rowFlag(), o.variant)
 	}
 	return p, p.check(o)
+}
+
+// tableRow looks the row up in the table that its flag names.
+func (o options) tableRow() (plan, error) {
+	if o.row != "" && o.clusterRow != "" {
+		return plan{}, errors.New("-row and -cluster-row name rows of two tables, so they cannot go together")
+	}
+	number, err := strconv.Atoi(o.row + o.clusterRow)
+	if err != nil {
+		return plan{}, fmt.Errorf("reading %s: %w", o.rowFlag(), err)
+	}
+	if o.clusterRow != "" {
+		return clusterPlan(number)
+	}
+	row, err := rows.ByNumber(number)
+	return plan{row: row}, err
+}
+
+// rowFlag is the flag that named the row, as it was given.
+func (o options) rowFlag() string {
+	if o.clusterRow != "" {
+		return fmt.Sprintf("-cluster-row %s", o.clusterRow)
+	}
+	return fmt.Sprintf("-row %s", o.row)
 }
 
 // check refuses the flags that contradict a row, before anything is sent.

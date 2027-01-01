@@ -15,7 +15,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
-	"github.com/abd-ulbasit/etcd-minus-one/internal/runshape"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
 
@@ -42,8 +41,9 @@ func record(endpoint, dataDir string, p plan) ([]report.ClientReport, []model.Et
 		defer c.Close()
 		clients[i] = c
 	}
-	s := &story{ctx: ctx, row: p.row, writer: clients[0], second: clients[count-1], mod: map[string]int64{},
+	s := &story{ctx: ctx, writer: clients[0], second: clients[count-1], mod: map[string]int64{},
 		outages: p.outages(), stopEtcd: etcdSteps(p.etcdCommand, endpoint)}
+	s.use(p)
 	if err := s.traffic(clients[1]); err != nil {
 		return nil, nil, fmt.Errorf("making the traffic of row %d: %w", p.row.Number, err)
 	}
@@ -64,7 +64,7 @@ func judge(o options, p plan, record recorder) (storejudge.Result, error) {
 	if err != nil {
 		return storejudge.Result{}, err
 	}
-	if err := runshape.Check(p.row.Number, p.variant, reports, stored); err != nil {
+	if err := p.shape(reports, stored); err != nil {
 		return storejudge.Result{}, fmt.Errorf("the traffic did not come out as needed: %w", err)
 	}
 	result, err := storejudge.Judge(reports, stored)
