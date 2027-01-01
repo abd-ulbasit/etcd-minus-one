@@ -263,6 +263,8 @@ func TestStopsRatherThanLeaveAHole(t *testing.T) {
 		// A key that is not UTF-8 would be changed by JSON, so the writer refuses the line.
 		"a line that cannot be written": {-1,
 			[][]byte{response(t, change(mvccpb.Event_PUT, "\xff", 1))}, "writing the message log"},
+		"a put that names no create": {-1, [][]byte{response(t, &mvccpb.Event{Type: mvccpb.Event_PUT,
+			Kv: &mvccpb.KeyValue{Key: []byte(keep), ModRevision: 8}})}, "created 0 on a put at revision 8"},
 		// Reading would stop, and later answers would get a t_in from after the release.
 		"more waiting behind a held change than fit": {time.Hour, crowd, "no room"},
 	}
