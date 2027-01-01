@@ -8,15 +8,19 @@ import (
 
 // The holes of what was read on the node: crictl and systemd.
 
-// unread finds a reading of the node that failed where it counts, or one of the programs that
-// failed at all: nothing says from when on their restarts would not matter.
+// unread finds a reading of the node or of the programs that failed in a round that counts. A
+// failed one of the programs before that loses nothing: a later reading shows every restart by its
+// attempt and start.
 func (r *run) unread(step int) string {
 	for _, rd := range r.rounds {
 		node, programs := rd.Node.Asked, rd.Programs.Asked
-		if !node.OK && r.stepOf(node.Start) == step && r.nodeCounts(node.Start) {
+		if !r.counts(rd, step) {
+			continue
+		}
+		if !node.OK {
 			return fmt.Sprintf("the reading of the node failed at %d: %s", node.Start, node.Error)
 		}
-		if !programs.OK && r.stepOf(programs.Start) == step {
+		if !programs.OK {
 			return fmt.Sprintf("the reading of the programs failed at %d: %s", programs.Start, programs.Error)
 		}
 	}

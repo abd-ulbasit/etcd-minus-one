@@ -12,8 +12,8 @@ import (
 
 // Question 5: the node runs what was asked for.
 
-// runs is question 5 for one step. One wrong round that counts is a "no".
-func (r *run) runs(step int) questions.Result {
+// nodeRuns is question 5 for one step. One wrong round that counts is a "no".
+func (r *run) nodeRuns(step int) questions.Result {
 	for _, rd := range r.rounds {
 		if !r.counts(rd, step) {
 			continue

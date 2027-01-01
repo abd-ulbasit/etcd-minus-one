@@ -76,7 +76,7 @@ func (r *run) judge(step int) StepReport {
 		return report
 	}
 	confirmed, rightFrom := r.confirmed(step)
-	return StepReport{Confirmed: confirmed, Runs: r.runs(step), RightFrom: rightFrom, Restarts: r.restarted[step]}
+	return StepReport{Confirmed: confirmed, Runs: r.nodeRuns(step), RightFrom: rightFrom, Restarts: r.restarted[step]}
 }
 
 // unjudged is a step of which no question can be answered, and why.

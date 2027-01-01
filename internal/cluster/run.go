@@ -193,6 +193,10 @@ func (r *run) checkRounds() error {
 			return fmt.Errorf("times go back: the round at %d", rd.Start)
 		}
 		ended = rd.End
+		if s, ok := r.partlyIn(rd); ok {
+			return fmt.Errorf("the round at %d lies partly inside a stop or restart of ours at %d and partly outside",
+				rd.Start, s.start)
+		}
 		if rd.Before.Objects.Resource != object.Resource {
 			return fmt.Errorf("the round at %d lists %s, not %s", rd.Start, rd.Before.Objects.Resource, object.Resource)
 		}
@@ -203,6 +207,20 @@ func (r *run) checkRounds() error {
 		}
 	}
 	return nil
+}
+
+// partlyIn gives a stop of ours that a round lies neither wholly inside nor wholly outside of. Such
+// a round has lists that failed or that come after the stop. What it saw before the stop could then
+// not be held against them, and a wrong answer would go unseen.
+func (r *run) partlyIn(rd record.Round) (stop, bool) {
+	for _, s := range r.stops() {
+		inside := rd.Start >= s.start && rd.End <= s.ready
+		outside := rd.End <= s.start || rd.Start >= s.ready
+		if !inside && !outside {
+			return s, true
+		}
+	}
+	return stop{}, false
 }
 
 // checkAnswers wants every get, list and reading inside its round, and none that ends before it

@@ -150,22 +150,27 @@ func TestFailedRequests(t *testing.T) {
 		name       string
 		start, end int64
 		reasons    []string
+		moved      float64 // a round that is moved to begin at start, so that none is partly in a stop
 	}{
-		{"29 seconds after", at(34.2), at(34.3), nil},
-		{"one microsecond early", at(35.2) - 1, at(35.3), nil},
-		{"after 30 seconds", at(35.2), at(35.3), []string{failed}},
-		{"31 seconds after", at(36.2), at(36.3), []string{failed}},
-		{"before we stopped anything", at(399), at(400) - 1, []string{failed}},
-		{"as the restart began", at(399), at(400), nil},
-		{"as it was ready again", at(459), at(460), nil},
-		{"after it was ready again", at(460), at(460) + 1, []string{"", failed}},
-		{"in step 3", at(830), at(831), []string{"", "", failed}},
+		{"29 seconds after", at(34.2), at(34.3), nil, 0},
+		{"one microsecond early", at(35.2) - 1, at(35.3), nil, 0},
+		{"after 30 seconds", at(35.2), at(35.3), []string{failed}, 0},
+		{"31 seconds after", at(36.2), at(36.3), []string{failed}, 0},
+		{"before we stopped anything", at(399), at(400) - 1, []string{failed}, 0},
+		{"as the restart began", at(399), at(400), nil, 0},
+		{"as it was ready again", at(459), at(460), nil, 0},
+		{"after it was ready again", at(460), at(460) + 1, []string{"", failed}, 462},
+		{"in step 3", at(830), at(831), []string{"", "", failed}, 0},
 	}
 	for part, asked := range parts {
 		for _, c := range cases {
 			m := build(t, row1())
 			// The round that is on at that time, or the last one before.
 			i := slices.IndexFunc(m.rounds, func(rd record.Round) bool { return c.start < rd.Start+at(5) })
+			if c.moved > 0 {
+				m.moveRound(c.moved, c.start)
+				i = slices.IndexFunc(m.rounds, func(rd record.Round) bool { return rd.Start == c.start })
+			}
 			failIn(&m.rounds[i], asked(&m.rounds[i]), c.start, c.end)
 			wantHoles(t, part+", "+c.name, m, c.reasons...)
 		}
@@ -270,6 +275,10 @@ func TestLongRestarts(t *testing.T) {
 		// The rounds of the model fail during the restart and outages that it knows. These are of a
 		// run with no outage.
 		m.rounds = build(t, script{number: 7, changes: s.changes}).rounds
+		// So they show no new start of etcd either.
+		for _, second := range []float64{12, 202} {
+			m.programsFrom(at(second), restarted["etcd"](at(second-1)))
+		}
 		wantHoles(t, "a long outage", m, reasons...)
 	}
 }

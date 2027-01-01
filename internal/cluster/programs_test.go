@@ -89,7 +89,7 @@ func TestRestartNobodyAskedFor(t *testing.T) {
 		for name, anew := range restarted {
 			m := build(t, row1())
 			m.programsFrom(at(second), anew(at(second)))
-			wantHoles(t, name, m, fromThenOn(step, "the "+name+" has a new attempt")...)
+			wantHoles(t, name, m, fromThenOn(step, name+" has a new attempt")...)
 		}
 		m := build(t, row1())
 		for _, anew := range restarted {
@@ -106,7 +106,7 @@ func TestStoppedProgram(t *testing.T) {
 			for _, state := range states {
 				m := build(t, row1())
 				state(m.roundAt(second).Programs.Programs)
-				wantHoles(t, name, m, fromThenOn(step, "the "+name+" did not run")...)
+				wantHoles(t, name, m, fromThenOn(step, name+" did not run")...)
 			}
 		}
 	}
@@ -137,10 +137,11 @@ func TestOurOwnRestarts(t *testing.T) {
 				if name != o.program {
 					want = unasked
 				}
-				// Only our stop changes the program in this made up run.
 				m := build(t, o.row())
-				first := m.rounds[0].Programs.Programs
-				m.programsFrom(0, func(p *record.Programs) { *p = *first })
+				// Only the start that is tried here is there for the stop of this program.
+				if name == o.program {
+					withoutNewStart(m, o.program, at(o.start))
+				}
 				m.programsFrom(at(o.ready)+at(1), anew(start))
 				step := o.step
 				if start < at(o.start) && step > 0 {
@@ -151,6 +152,26 @@ func TestOurOwnRestarts(t *testing.T) {
 			}
 		}
 	}
+}
+
+// withoutNewStart leaves a program, from a moment on, as it was read before that.
+func withoutNewStart(m *made, name string, from int64) {
+	var before record.Programs
+	for _, rd := range m.rounds {
+		if rd.Start < from {
+			before = *rd.Programs.Programs
+		}
+	}
+	m.programsFrom(from, func(p *record.Programs) {
+		switch name {
+		case "etcd":
+			p.Etcd = before.Etcd
+		case "apiserver":
+			p.APIServer = before.APIServer
+		case "kubelet":
+			p.Kubelet = before.Kubelet
+		}
+	})
 }
 
 // A stopped program is excused while we have it stopped: a reading that reaches into that time.
@@ -229,14 +250,16 @@ func TestFirstReading(t *testing.T) {
 	wantHoles(t, "old attempts", m)
 }
 
-// A reading that failed is a hole in its step, and the ones after it are still read.
+// A restart behind a failed early reading is still found in a later one.
 func TestRestartAfterAFailedReading(t *testing.T) {
 	m := build(t, row1())
-	rd := m.roundAt(7)
-	rd.Programs = record.ProgramReading{Asked: record.Asked{Start: rd.Programs.Start, End: rd.Programs.End,
-		Error: "no answer"}}
+	failPrograms(m.roundAt(7))
+	m.programsFrom(at(7), restarted["minus"](at(7)))
+	wantHoles(t, "behind it", m, fromThenOn(0, "minus has a new attempt")...)
+	m = build(t, row1())
+	failPrograms(m.roundAt(7))
 	m.programsFrom(at(702), restarted["minus"](at(702)))
-	wantHoles(t, "later", m, "the reading of the programs failed", "the minus has a new attempt", "the minus")
+	wantHoles(t, "later", m, "", "minus has a new attempt", "minus has")
 }
 
 // Stopped from within our restart until after it: the later readings are not excused by the first.
