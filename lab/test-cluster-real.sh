@@ -72,6 +72,16 @@ if [ "$(git -C "$ROOT" rev-parse --absolute-git-dir)" = "$(git -C "$ROOT" rev-pa
   [[ $first == *'"commit":"'"$(git -C "$ROOT" rev-parse HEAD)"* ]] || bad "the run line has not the commit: $first"
 fi
 echo "run line: $first"
+# log_limit NAME: the running kubelet itself says that it begins a new file of a container's log only at
+# 1000Mi. With its default of 10Mi, "crictl logs" would lose the beginning of a long log without a word.
+log_limit() {
+  local got
+  got=$(kube "$1" get --raw "/api/v1/nodes/em1-$1-control-plane/proxy/configz" |
+    jq -r .kubeletconfig.containerLogMaxSize) || bad "cannot get the configz of the kubelet of $1"
+  [ "$got" = 1000Mi ] || bad "the kubelet of $1 cuts a container's log at $got, not at 1000Mi"
+  echo "the kubelet of $1 cuts a container's log at $got"
+}
+log_limit tc-a
 image_is() { [ "$(docker inspect -f '{{.Config.Image}}' em1-tc-a-control-plane)" = "$1" ] || bad "the node has another image"; }
 image_is "$NODE_IMAGE"
 caught "another image" image_is kindest/node:v1.37.0
@@ -238,10 +248,15 @@ said "flag provided but not defined: -no-such-flag"
 planted part-a 's/-part B/-part A/' minus.service
 no_up tc-part "the run line of minus.jsonl does not say" "$T/part-a"
 
-# plant_policy NAME SED: a cluster with that audit policy, and the workload in it.
+# plant_policy NAME SED [SED2 [SED3]]: a cluster with that audit policy, and the workload in it. SED2
+# changes 20-minus.conf and SED3 kind.yaml, for a second plant in the same cluster.
 plant_policy() {
   planted "$1" "$2" audit-policy.yaml
   [ -z "${3:-}" ] || sed "$3" "$ROOT/lab/cluster/20-minus.conf" >"$T/$1/20-minus.conf"
+  if [ -n "${4:-}" ]; then
+    sed "$4" "$ROOT/lab/cluster/kind.yaml" >"$T/$1/kind.yaml"
+    ! cmp -s "$ROOT/lab/cluster/kind.yaml" "$T/$1/kind.yaml" || bad "the plant of kind.yaml for $1 changed nothing"
+  fi
   before=$(volumes)
   CLUSTER_FILES="$T/$1" "$up" "$1" >"$T/out" 2>&1 || { cat "$T/out" >&2; bad "up of $1 failed"; }
   workload "$1"
@@ -259,13 +274,16 @@ node tc-noanswer sh -c 'mkdir -p /etc/systemd/system/minus.service.d &&
 exits 1 "minus did not end well" "$down" tc-noanswer
 echo "plant caught by down.sh: $(head -n 1 "$T/out")"
 nothing_left tc-noanswer "$before"
-# Without "update", the writes of the controllers are in the log of minus alone.
-plant_policy tc-noupdate 's/create, update, patch/create, patch/'
+# Without "update", the writes of the controllers are in the log of minus alone. The limit of the logs
+# stands here under a wrong name, and in tc-nosub not at all.
+plant_policy tc-noupdate 's/create, update, patch/create, patch/' '' 's/containerLogMaxSize:/containerLogMaxsize:/'
+caught "cuts a container's log at 10Mi" log_limit tc-noupdate
 snapshot tc-noupdate
 caught "a call without an audit line" audit_matches "$T/audit.log" "$T/minus.jsonl" "$until"
 "$down" tc-noupdate >/dev/null
 nothing_left tc-noupdate "$before"
-plant_policy tc-nosub 's#, (pods|statefulsets|deployments)/[a-z]+##g'
+plant_policy tc-nosub 's#, (pods|statefulsets|deployments)/[a-z]+##g' '' '/containerLogMaxSize:/d'
+caught "cuts a container's log at 10Mi" log_limit tc-nosub
 subresources "$log" caught "is not in the audit log"
 "$down" tc-nosub >/dev/null
 nothing_left tc-nosub "$before"
