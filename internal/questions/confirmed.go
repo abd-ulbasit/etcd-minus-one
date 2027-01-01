@@ -68,7 +68,7 @@ func wrongShown(writes []record.Write, objects record.Objects, name string, star
 	if object.Version == "" {
 		return ""
 	}
-	return wrongMarks(writes, object, start, end)
+	return WrongMarks(writes, object, start, end)
 }
 
 // objectNamed is what these objects show of name. One that is not there has no version.
@@ -109,11 +109,15 @@ func followed(writes []record.Write, w record.Write, ends func(record.Write) boo
 	})
 }
 
-// wrongMarks is the rule of the marks for an object that is shown. It has the mark of its last
-// confirmed create and of every update confirmed since. It may have the mark of any write that had
-// begun, but none from before a confirmed delete. An answer may also overlap a delete and the create
-// after it: then the version tells which of the two objects is shown.
-func wrongMarks(writes []record.Write, object record.Object, start, end int64) string {
+// WrongMarks is the rule of the marks for an object that is shown, given the writes of the run. It
+// returns what is wrong, or "". It is exported so that package cluster does not state the rule a
+// second time.
+//
+// The object has the mark of its last confirmed create and of every update confirmed since. It may
+// have the mark of any write that had begun, but none from before a confirmed delete. An answer may
+// also overlap a delete and the create after it: then the version tells which of the two objects is
+// shown.
+func WrongMarks(writes []record.Write, object record.Object, start, end int64) string {
 	deleted := func(v record.Write) bool { return v.Op == record.OpDelete && v.End < start }
 	// After a later create had begun, the object shown may be the new one. It is not if its version is
 	// of a write from before that create.

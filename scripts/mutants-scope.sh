@@ -19,7 +19,7 @@ parts=(
   "questions:negation breaks"
   "agree:others runshape"
   "table:negation"
-  "table:rest"
+  "table:rest cluster"
 )
 read -ra packages <<<"${parts[*]}"
 
