@@ -145,38 +145,44 @@ addresses() { # FILE [UNDONE], the second when undoing the escapes changed the f
       }
       ' <<<"$found" || return 1
   done
-  # IPv6. Only the lines that can hold one are picked: "grep -o" on every line is slow.
-  status=0
-  found=$(LC_ALL=C grep -naE -- '::|:([0-9A-Fa-f]{1,4}:){5}' "${2:-$1}") || status=$?
-  [ "$status" -le 1 ] || return 1
-  [ -n "$found" ] || return 0
-  LC_ALL=C awk '
-    {
-      colon = index($0, ":"); line = substr($0, 1, colon - 1)
-      n = split(substr($0, colon + 1), token, /[^0-9A-Za-z_:]+/)
-      for (i = 1; i <= n; i++) {
-        a = token[i]
-        if (index(a, ":") == 0) continue
-        # Letters glued behind the last group, as in "2001:db8::1is", are not part of it.
-        if (a ~ /:[0-9A-Fa-f]*[0-9][0-9A-Fa-f]*[g-zG-Z_][0-9A-Za-z_]*$/) sub(/[g-zG-Z_][0-9A-Za-z_]*$/, "", a)
-        # Words before it, as in "addr:". Of a group with letters glued before it, "isfe80", the group stays.
-        while (match(a, /^[0-9A-Za-z_]*[g-zG-Z_][0-9A-Za-z_]*:/)) {
-          group = substr(a, 1, RLENGTH - 1)
-          sub(/^.*[g-zG-Z_]/, "", group)
-          if (length(group) >= 3 && group ~ /[0-9]/) { a = group substr(a, RLENGTH); break }
-          a = substr(a, RLENGTH + 1)
+  # IPv6 in both too: undone, "2001:db8::beef%73" ends in "beefs" and is no address any more. Only
+  # the lines that can hold one are picked: "grep -o" on every line is slow.
+  for view in "$1" ${2:+"$2"}; do
+    status=0
+    found=$(LC_ALL=C grep -naE -- '::|:([0-9A-Fa-f]{1,4}:){5}' "$view") || status=$?
+    [ "$status" -le 1 ] || return 1
+    [ -n "$found" ] || continue
+    LC_ALL=C awk '
+      {
+        colon = index($0, ":"); line = substr($0, 1, colon - 1)
+        text = substr($0, colon + 1)
+        # An escape ends what stands before it, so that "\u003e::1" is not read as "003e::1".
+        gsub(/%[0-9A-Fa-f][0-9A-Fa-f]|\\+(u[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]|[nrt\/])/, " ", text)
+        n = split(text, token, /[^0-9A-Za-z_:]+/)
+        for (i = 1; i <= n; i++) {
+          a = token[i]
+          if (index(a, ":") == 0) continue
+          # Letters glued behind the last group, as in "2001:db8::1is", are not part of it.
+          if (a ~ /:[0-9A-Fa-f]*[0-9][0-9A-Fa-f]*[g-zG-Z_][0-9A-Za-z_]*$/) sub(/[g-zG-Z_][0-9A-Za-z_]*$/, "", a)
+          # Words before it, as in "addr:". Of a group with letters glued before it, "isfe80", the group stays.
+          while (match(a, /^[0-9A-Za-z_]*[g-zG-Z_][0-9A-Za-z_]*:/)) {
+            group = substr(a, 1, RLENGTH - 1)
+            sub(/^.*[g-zG-Z_]/, "", group)
+            if (length(group) >= 3 && group ~ /[0-9]/) { a = group substr(a, RLENGTH); break }
+            a = substr(a, RLENGTH + 1)
+          }
+          if (a ~ /[^0-9A-Fa-f:]/) continue # a word such as Cache::Add
+          if (a ~ /[^:]:$/) sub(/:$/, "", a)
+          if (a ~ /^:[^:]/) sub(/^:/, "", a)
+          groups = split(a, p, ":") # 8 are an address, 9 an address and a port
+          if (a !~ /::/ && (groups < 8 || groups > 9)) continue
+          if (a == "::" || a == "::1" || a ~ /^[Ff][CcDd][0-9A-Fa-f][0-9A-Fa-f]:/) continue
+          if (a ~ /^::ffff:[0-9][0-9]?[0-9]?$/) continue # the IPv4 address that follows is looked at
+          print line
+          break
         }
-        if (a ~ /[^0-9A-Fa-f:]/) continue # a word such as Cache::Add
-        if (a ~ /[^:]:$/) sub(/:$/, "", a)
-        if (a ~ /^:[^:]/) sub(/^:/, "", a)
-        groups = split(a, p, ":") # 8 are an address, 9 an address and a port
-        if (a !~ /::/ && (groups < 8 || groups > 9)) continue
-        if (a == "::" || a == "::1" || a ~ /^[Ff][CcDd][0-9A-Fa-f][0-9A-Fa-f]:/) continue
-        if (a ~ /^::ffff:[0-9][0-9]?[0-9]?$/) continue # the IPv4 address that follows is looked at
-        print line
-        break
-      }
-    }' <<<"$found"
+      }' <<<"$found" || return 1
+  done
 }
 
 refused=0 again="" # the decoded copy, when it differs from the file

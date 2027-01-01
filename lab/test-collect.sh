@@ -85,7 +85,7 @@ printf '%s\n' "127.0.0.1:2377 127.255.255.254 10.96.0.1 10.244.255.255 172.18.0.
   "v1.37.0 2027-01-01T12:00:00.000000Z 12:00:00 1.3.6.1.5.5.7.3.1 1.2.840.10045 02:42:ac:12:00:02" \
   "Cache::Add(key) k8s.io/apiserver/pkg/storage::" \
   'fd00::5 [fc00:f853:ccd:e793::2]:443 a\nfd12:3456::1 ?a=%2210.244.0.5%22 \u003e::1' \
-  "client-ca::kube-system::requestheader ca::aggregator ipv6::" >>"$raw/b/audit.jsonl"
+  "client-ca::kube-system::requestheader ca::aggregator ipv6:: ?h=%5B::1%5D %3E::1" >>"$raw/b/audit.jsonl"
 collect || { cat "$T/out" >&2; fail "collect refused a clean folder of a cluster run"; }
 for file in "${whole[@]:1}" a/saved/requests.jsonl a/saved/clients/client-1/watch.json; do
   [ -f "$T/got/$file.gz" ] || fail "collect did not keep $file of a cluster run, gzipped"
@@ -146,6 +146,8 @@ done
 planted_in b/apiserver-2.log 2 address "dial tcp 203.0.113.7:443: refused"
 # "%45" is also an escape: the address must be found in the text as it is.
 planted_in b/apiserver-2.log 2 address "loss 100%45.67.89.10"
+# And an IPv6 address: undone, "%73" glues an "s" to it, and "beefs" is no group of an address.
+planted_in b/apiserver-2.log 2 address "to 2001:db8::beef%73"
 
 # The first line of a log of the API server says whose it is.
 for first in "nothing to hide" "run r2" "run r1 " ""; do
