@@ -149,6 +149,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
         done
         kill "$other"
       done ;;
+    silent-ps) # a "ps" that a signal ended says nothing: see command_of in lab/env.sh
+      echo 2 >"$T/ps-silent"
+      PATH="$T/ps:$PATH" "$etcd" copy
+      [ "$(cat "$T/ps-silent")" = 0 ] || fail "etcd.sh did not ask ps three times"
+      # One that never says anything must not hold up the run, and etcd must not be called dead.
+      old=$(server)
+      echo 1000 >"$T/ps-silent"
+      # shellcheck disable=SC2329 # etcd.sh calls it, and its clock moves on
+      sleep() { command sleep "$@"; SECONDS=$((SECONDS + 10)); }
+      export -f sleep
+      refused "no answer from ps about process $old" env PATH="$T/ps:$PATH" "$etcd" stop
+      unchanged "$old" ;;
     frozen) # a stopped process cannot act on SIGTERM. "sleep" moves the clock of etcd.sh on.
       # Not after SIGKILL: a busy machine may take a while to end the process, and must get the time.
       # shellcheck disable=SC2329 # etcd.sh calls them
@@ -163,7 +175,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       stub squat "\"$BIN/etcd\" --data-dir='$T/squatter' --listen-client-urls=http://127.0.0.1:$ETCD_PORT \\
   --advertise-client-urls=http://127.0.0.1:$ETCD_PORT --listen-peer-urls=http://127.0.0.1:$((PORT_BASE + 4)) \\
   >'$T/squatter.log' 2>&1 &
-until curl -fsS --max-time 5 http://127.0.0.1:$ETCD_PORT/health >/dev/null 2>&1; do sleep 0.2; done
+until curl -fsS --max-time 5 http://127.0.0.1:$ETCD_PORT/health >/dev/null 2>&1; do
+  { kill -0 \$! 2>/dev/null && [ \$SECONDS -lt 60 ]; } || { cat '$T/squatter.log' >&2; exit 1; }
+  sleep 0.2
+done
 exec \"\$REAL_CP\" \"\$@\""
       refused "etcd did not become ready" env PATH="$T/squat:$PATH" "$etcd" copy ;;
     signal-self) # to etcd.sh, between its stop and its start
@@ -214,6 +229,7 @@ no_restart() { [ ! -e "$LAB/test-etcd/etcd-2.log" ] || fail "etcd case $1: etcd 
 etcd_case copies 0
 etcd_case refusals 0
 etcd_case half-copy 0
+etcd_case silent-ps 0
 etcd_case stopped 1 "etcd was stopped and not started again"
 etcd_case killed 1 "etcd ended before the run did"
 no_restart killed
