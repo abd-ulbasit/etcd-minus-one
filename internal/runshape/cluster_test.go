@@ -220,6 +220,59 @@ func TestRow5WantsBothWritesSentAfterGOWasAnswered(t *testing.T) {
 	}
 }
 
+// An update sent at the very microsecond in which the client was told of GO may have come first. So
+// it is refused when it names the revision of the race. An older try that etcd refused is no part of
+// the race, and does no harm.
+func TestRow5AtTheMomentGOIsTold(t *testing.T) {
+	row, err := rows.ClusterByNumber(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"newest": "sent before the client was told of GO", "older": ""} {
+		story := newTale(fired.Break, "")
+		story.put(Keep, "v1")
+		story.put(webDeploy, "v1")
+		from := story.mod[webDeploy]
+		story.put(webDeploy, "v2")
+		if name == "newest" {
+			from = story.mod[webDeploy]
+		}
+		story.put(goMarker, "go")
+		told := story.clock + time.Millisecond
+		story.txn(story.second, webDeploy, from, clientv3.OpPut(webDeploy, "early"), false, told, told+1)
+		story.race(webDeploy)
+		story.put(Keep, LastValue)
+		err := CheckCluster(row, fired.Break, story.reports(), story.stored)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("an update from the %s revision: want %q, got %v", name, want, err)
+		}
+	}
+}
+
+// GO may be the request that was sent before all others. It only took long.
+func TestRow5WithGOAsTheFirstRequest(t *testing.T) {
+	row, err := rows.ClusterByNumber(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	story := newTale(fired.Break, "")
+	story.put(Keep, "v1")
+	clusterTales[5](story)
+	story.put(Keep, LastValue)
+	reports := story.reports()
+	for i, op := range reports[0].KeyValue {
+		if _, put := (request{in: op.Input.(model.EtcdRequest)}).putOf(goMarker); put {
+			reports[0].KeyValue[i].Call = 0
+		}
+	}
+	if _, first := requestsOf(reports)[0].putOf(goMarker); !first {
+		t.Fatal("GO is not the first request")
+	}
+	if err := CheckCluster(row, fired.Break, reports, story.stored); err != nil {
+		t.Error(err)
+	}
+}
+
 // The key of row 4 is the one that the table names, as in the other rows of a cluster.
 func TestRow4OfAClusterTakesItsKeyFromTheTable(t *testing.T) {
 	const other = "/registry/configmaps/default/other"
