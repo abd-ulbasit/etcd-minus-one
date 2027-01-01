@@ -130,6 +130,10 @@ func (o *options) readFlags(targets []given, late *time.Duration, after *string)
 		return err
 	}
 	parsed, err := targets[0].read(o.target, delay)
+	// The reader of the value does not know of -after, so its message leaves UPDATE out.
+	if err != nil && after != nil && targets[0].name == record.FlagSkipChange {
+		err = fmt.Errorf("%w; with -after also UPDATE:key", err)
+	}
 	if err == nil {
 		parsed, err = waitingFor(parsed, after)
 	}

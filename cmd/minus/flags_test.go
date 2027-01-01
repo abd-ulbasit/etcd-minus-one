@@ -68,7 +68,7 @@ func TestReadsTheFlags(t *testing.T) {
 		{"-lose-write CREATE:/k -answer-compacted /registry/", "only one promise flag"},
 		{"-skip-change UPDATE:/k -after /go", ""},
 		{"-skip-change UPDATE:/k", "UPDATE only with -after"},
-		{"-skip-change CREATE:/k -after /go", "want PUT:key or DELETE:key"},
+		{"-skip-change CREATE:/k -after /go", "with -after also UPDATE:key"},
 		{"-drop-condition UPDATE:/k -after /go -late 2s", ""},
 		{"-after /go", "-after needs a promise flag"},
 		{"-after /go -late 2s", "needs a promise flag"},
