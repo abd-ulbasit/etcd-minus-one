@@ -1,6 +1,6 @@
 // Package rows is the one table of the nine rows: which flag breaks a row, on what, how late its twin
 // is, the name etcd's checker must give, and what the client does. It is the judge's table, taken from
-// docs/milestones/1.md and 2.md.
+// docs/milestones/1.md and 2.md. Cluster is a second table, of the four rows of a whole cluster.
 //
 // It exists so that the parts of the judge ask one place what a row is. If it were wrong, a run could be
 // judged against the wrong break: the checker's answer for one promise would be accepted for another,
