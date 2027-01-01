@@ -179,12 +179,15 @@ func TestOneRunTwice(t *testing.T) {
 		"r1-3 and copy: rule: nine runs have nine IDs",
 		"r1-3 and copy: rule: no two runs send their first request at the same time")
 
-	set = nine(t, 1)
-	set[firstTwin+1].ID = set[firstTwin].ID
-	only(t, "one ID", combine(1, set), `nine runs have nine IDs: both have "r1-3"`)
-	set = nine(t, 1)
-	set[firstTwin+1].FirstRequest = set[firstTwin].FirstRequest
-	only(t, "one time", combine(1, set), "no two runs send their first request at the same time")
+	// The two may stand anywhere among the nine.
+	for _, other := range []int{firstTwin + 1, firstClean + 2} {
+		set = nine(t, 1)
+		set[other].ID = set[firstTwin].ID
+		only(t, "one ID", combine(1, set), `nine runs have nine IDs: both have "r1-3"`)
+		set = nine(t, 1)
+		set[other].FirstRequest = set[firstTwin].FirstRequest
+		only(t, "one time", combine(1, set), "no two runs send their first request at the same time")
+	}
 }
 
 // editCommits changes the commit of every file of a run.
