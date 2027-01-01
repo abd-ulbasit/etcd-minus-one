@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Check lab/cluster/alerts.sh.
-# Usage: lab/test-alerts.sh quick  with stand-ins for Docker, needs jq: "make baseline" runs it
+# Usage: lab/test-alerts.sh        what counts as measured, on two real clusters, about 20 minutes
+#        lab/test-alerts.sh fire   whether every loaded alert can fire, on one real cluster, about 10
+#        lab/test-alerts.sh quick  with stand-ins for Docker and kind, needs jq: "make baseline" runs it
+# The two with clusters need Docker, Go and jq, and make and remove clusters named em1-ta-*.
 #
 # It exists because the table says who noticed a break, and alerts are part of that. If alerts.sh were
 # wrong without a test noticing, no alert could mean that nothing was measured, or a key or a container
@@ -30,7 +33,11 @@ caught() {
 
 rm -rf "$T"
 mkdir -p "$T"
-[ "$*" = quick ] || bad "usage: lab/test-alerts.sh quick"
+case "$*" in
+  quick | fire) part=$* ;;
+  "") part=real ;;
+  *) bad "usage: lab/test-alerts.sh [quick|fire]" ;;
+esac
 # shellcheck source=lab/test-alerts-quick.sh
-source "$ROOT/lab/test-alerts-quick.sh"
-echo "the quick checks of lab/test-alerts.sh passed"
+source "$ROOT/lab/test-alerts-$part.sh"
+echo "the $part checks of lab/test-alerts.sh passed"
