@@ -49,9 +49,11 @@ func (s *story) checkRevisions() error {
 			putBack = append(putBack, o.Start)
 		}
 	}
-	// life is how often an older copy was put back before minus got the answer.
+	// life is how often an older copy was put back before the call was asked. The start and not the
+	// end: the old etcd's answer can arrive just after the written start of the stop. A call asked in
+	// that very microsecond counts as before. A mistake here refuses and does not accept.
 	life := func(c *call) int {
-		n, _ := slices.BinarySearch(putBack, c.end)
+		n, _ := slices.BinarySearch(putBack, c.start)
 		return n
 	}
 	var before []*call // in the order of their starts
@@ -137,17 +139,18 @@ func (s *story) checkOurs() error {
 	return nil
 }
 
-// checkLast wants the last write of our client to be the ConfigMap end, made after its last round.
+// checkLast wants the last write of our client to be the one create of the ConfigMap end, made
+// after its last round.
 // checkOurs wants it in both logs, so neither of them was cut off before it.
 func (s *story) checkLast() error {
 	var end record.Request
 	var others []record.Request
-	roundsEnded := int64(0)
+	roundsEnded, ends := int64(0), 0
 	for _, line := range s.files.Cluster.Lines {
 		switch l := line.(type) {
 		case record.Request:
 			if l.OK && l.Op == record.OpCreate && l.Resource == record.ResourceConfigMaps && l.Name == "end" {
-				end = l
+				end, ends = l, ends+1
 			} else if l.OK {
 				others = append(others, l)
 			}
@@ -156,8 +159,9 @@ func (s *story) checkLast() error {
 		}
 	}
 	const rule = "rule: the logs cover the run to its end: our last write is the create of the ConfigMap end"
-	if end.Name == "" {
-		return fmt.Errorf("%s, and cluster.jsonl has none", rule)
+	// With two of them, which is the last would hang on the order of the lines.
+	if ends != 1 {
+		return fmt.Errorf("%s, once: cluster.jsonl has %d accepted creates of it", rule, ends)
 	}
 	// One write of ours after the other, so also one at the very time of end is not before it.
 	for _, q := range others {

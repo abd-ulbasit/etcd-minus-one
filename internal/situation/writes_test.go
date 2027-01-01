@@ -221,7 +221,7 @@ var listCases = []struct {
 		w.call(delOp, web0, 41, 20.1, 20.15)
 		w.call(putOp, web0, 42, 20.2, 20.25)
 	}, []string{"one request is one write", "delete of pods web-0"}},
-	{"a failed request before a request that holds two writes", func(w *world) {
+	{"one request is one write, also after a failed request", func(w *world) {
 		w.req(us, verbPatch, "", web0, 0, 1.2, 1.3)
 		w.Audit[len(w.Audit)-1].Code = 409
 		w.call(putOp, cm, 40, 4.03, 4.07)
@@ -256,7 +256,7 @@ var listCases = []struct {
 		w.put(us, verbUpdate, "", y, 45, 30.07)
 		w.message(record.DirRequest, 30.09, func(m *record.Message) { m.TIn = at(30.08) - 10 })
 	}, nil},
-	{"a round first, then our write with another version", func(w *world) {
+	{"our write is in both logs with its version, wherever its line is", func(w *world) {
 		q := w.Cluster.Lines[2].(record.Request)
 		q.Version = "99"
 		w.Cluster.Lines[2] = q
@@ -269,11 +269,32 @@ var listCases = []struct {
 		w.ours(verbCreate, object{record.ResourceConfigMaps, "late"}, 810, 95)
 	}, []string{"our last write is the create of the ConfigMap end", "configmaps late", "sent at 95990000"}},
 	{"our end failed", func(w *world) { lastIs(w, func(q *record.Request) { q.OK = false }) },
-		[]string{"cluster.jsonl has none"}},
+		[]string{"has 0 accepted creates of it"}},
 	{"our write of end was an update", func(w *world) { lastIs(w, func(q *record.Request) { q.Op = record.OpUpdate }) },
-		[]string{"cluster.jsonl has none"}},
+		[]string{"has 0 accepted creates of it"}},
 	{"end is a Pod", func(w *world) { lastIs(w, func(q *record.Request) { q.Resource = record.ResourcePods }) },
-		[]string{"cluster.jsonl has none"}},
+		[]string{"has 0 accepted creates of it"}},
+	{"a second accepted create of end", func(w *world) { w.ours(verbCreate, endMap, 810, 97) },
+		[]string{"has 2 accepted creates of it"}},
+	{"an empty log of minus beside a good audit log", func(w *world) { w.Log.Lines = nil },
+		[]string{"the log of minus stops at 0"}},
+	{"an empty audit log beside a good log of minus", func(w *world) { w.Audit = nil },
+		[]string{"no confirmed create of pods keep"}},
+	{"a round ended after end was sent, and its line is not the last of the rounds", func(w *world) {
+		w.Cluster.Lines = append(w.Cluster.Lines, record.Round{Start: at(94), End: at(97)},
+			record.Round{Start: at(80), End: at(81)})
+	}, []string{"made after the last round"}},
+	{"a call asked just before an older copy is put back is of the life before", func(w *world) {
+		askedAroundThePutBack(w, 60, 55)
+	}, nil},
+	{"a call of the life before has a lower revision than one of its key before", func(w *world) {
+		askedAroundThePutBack(w, 50, 45)
+		w.put(us, verbUpdate, "", object{record.ResourcePods, "y"}, 60, 10)
+	}, []string{"the writes of a key grow", "revision 50", "revision 60"}},
+	{"a call asked after an older copy was put back may have a lower revision", func(w *world) {
+		w.Cluster.Lines = append(w.Cluster.Lines, record.Outage{What: record.WhatPutBackOld, Start: at(25), Ready: at(27)})
+		w.put(us, verbUpdate, "", web0, 8, 30)
+	}, nil},
 	{"minus did not send on a change that no call made", func(w *world) {
 		w.watched(web0, 55, 6.5)
 		m := w.Log.Lines[len(w.Log.Lines)-1].(record.Message)
@@ -418,6 +439,15 @@ func (w *world) lastEvent(typ string) {
 	watch.EventsIn[0].Type = typ
 	m.WatchResponse = &watch
 	w.Log.Lines[len(w.Log.Lines)-1] = m
+}
+
+// askedAroundThePutBack writes y with the revision first, in a call that is asked at 20.02, before
+// an older copy is put back from 20.05, and answered at 20.08. y is written again at 30.
+func askedAroundThePutBack(w *world, first, later int64) {
+	y := object{record.ResourcePods, "y"}
+	w.put(us, verbCreate, "", y, first, 20)
+	w.Cluster.Lines = append(w.Cluster.Lines, record.Outage{What: record.WhatPutBackOld, Start: at(20.05), Ready: at(22)})
+	w.put(us, verbUpdate, "", y, later, 30)
 }
 
 // failedAround is a write of web-0 that fits no confirmed request, beside a failed create of this
