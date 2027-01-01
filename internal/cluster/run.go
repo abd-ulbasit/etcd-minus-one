@@ -53,6 +53,7 @@ func readRun(c record.Cluster, writes []Write, row rows.ClusterRow) (*run, error
 		}
 	}
 	r.followPrograms()
+	r.readBeforeStops()
 	r.followKeep()
 	return r, nil
 }

@@ -163,3 +163,23 @@ func TestNoRoundBeginsAStepBeforeItsNode(t *testing.T) {
 	}
 	wantHoles(t, "between", m, fromThenOn(0, "lies partly inside a stop or restart")...)
 }
+
+// The same holds for the restart of the kubelet and for a stop of etcd.
+func TestRoundPartlyInAStopOfTheKubeletOrEtcd(t *testing.T) {
+	const part = "lies partly inside a stop or restart of ours at "
+	cases := []struct {
+		name         string
+		row          func() script
+		second, stop float64 // the round before the stop, and when that begins
+	}{
+		{"the kubelet", row1, 797, 800},
+		{"etcd", row7Twin, 7, 10},
+	}
+	for _, c := range cases {
+		for extra, reasons := range [][]string{nil, fromThenOn(0, part)} {
+			m := build(t, c.row())
+			m.roundAt(c.second).End = at(c.stop) + int64(extra)
+			wantHoles(t, c.name, m, reasons...)
+		}
+	}
+}

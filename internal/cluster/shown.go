@@ -58,6 +58,8 @@ func runningOn(node record.NodePods) map[podID]bool {
 }
 
 // lastOfItsStep says whether the node of the next round, if there is one, was read in a later step.
+// The starts of the two rounds would say the same, as a round that a stop begins in is refused: only a
+// node read in no time at the very moment a stop begins could tell them apart. So no test does.
 func (r *run) lastOfItsStep(i int) bool {
 	return i+1 == len(r.rounds) || r.stepOf(r.rounds[i+1].Node.Start) != r.stepOf(r.rounds[i].Node.Start)
 }
