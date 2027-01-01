@@ -10,8 +10,8 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// Record does one run and keeps it in Config.Dir: cluster.jsonl, metrics.jsonl and the two logs of
-// the API server. The files get their end line only when the whole run went well, so that a run
+// Record does one run and keeps it in Config.Dir: cluster.jsonl, metrics.jsonl, alerts.jsonl and the
+// two logs of the API server. The files get their end line only when the whole run went well, so that a run
 // that stopped on the way cannot be judged. Files of an earlier run are never overwritten.
 func Record(ctx context.Context, config Config, run record.Run, l Lengths) error {
 	run.Format, config.RunID = record.Format2, run.ID
@@ -36,7 +36,12 @@ func Record(ctx context.Context, config Config, run record.Run, l Lengths) error
 		return err
 	}
 	defer closeMetrics()
-	client.config.Out, client.config.Metrics = out, metrics
+	alerts, closeAlerts, err := create(config.Dir, "alerts.jsonl", record.AlertsFile, run)
+	if err != nil {
+		return err
+	}
+	defer closeAlerts()
+	client.config.Out, client.config.Metrics, client.config.Alerts = out, metrics, alerts
 	if err := client.Run(ctx, l); err != nil {
 		return fmt.Errorf("run %s: %w", run.ID, err)
 	}
@@ -48,9 +53,9 @@ func Record(ctx context.Context, config Config, run record.Run, l Lengths) error
 	}
 	// Without its end line, metrics.jsonl cannot be taken for one with no read missing.
 	if err := errors.Join(client.metricsLost, client.metricsFailed); err != nil {
-		return errors.Join(out.End(), err)
+		return errors.Join(out.End(), alerts.End(), err)
 	}
-	return errors.Join(out.End(), metrics.End())
+	return errors.Join(out.End(), alerts.End(), metrics.End())
 }
 
 func create(dir, name string, file record.File, run record.Run) (*record.Writer, func() error, error) {

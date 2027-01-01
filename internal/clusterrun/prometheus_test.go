@@ -4,6 +4,7 @@ package clusterrun
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,7 +16,7 @@ import (
 func TestAQuestionThatTimesOut(t *testing.T) {
 	p := newProm(t)
 	p.hang = "kube_lease"
-	client := &Client{config: Config{Prometheus: p.server.URL}, prom: promClient(), promTimeout: 100 * time.Millisecond}
+	client := &Client{config: Config{Prometheus: p.server.URL, Say: io.Discard}, prom: promClient(), promTimeout: 100 * time.Millisecond}
 	began := time.Now()
 	a := client.askPrometheus(context.Background(), window{from: t0, to: sec(60)})
 	if len(a.failed) != 1 || !strings.Contains(a.failed[0], "the Lease") || !strings.Contains(a.failed[0], "deadline") {
@@ -50,6 +51,24 @@ func TestWhatIsAsked(t *testing.T) {
 	// Up to the end of the time that is read, to the millisecond.
 	if !slices.Equal(p.times, []string{"1798797690.500", "1798797690.500", "1798797690.500", "1798797690.500"}) {
 		t.Errorf("asked about %q", p.times)
+	}
+}
+
+// Without a Prometheus and the names of its rules there is no client: no run goes on without them.
+func TestNoClientWithoutPrometheus(t *testing.T) {
+	_, good := whole(t)
+	for says, spoil := range map[string]func(*Config){
+		`address of Prometheus is ""`:         func(c *Config) { c.Prometheus = "" },
+		`address of Prometheus is "prom:90"`:  func(c *Config) { c.Prometheus = "prom:90" },
+		`address of Prometheus is "http://"`:  func(c *Config) { c.Prometheus = "http://" },
+		`address of Prometheus is "https://p`: func(c *Config) { c.Prometheus = "https://p:9090" },
+		"no names of the rules":               func(c *Config) { c.Rules = nil },
+	} {
+		config := good
+		spoil(&config)
+		if _, err := New(config); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("error %v, want %q in it", err, says)
+		}
 	}
 }
 

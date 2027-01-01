@@ -76,11 +76,17 @@ func (c *Client) heal(ctx context.Context, last int64, l Lengths) error {
 	if err := c.roundsBeforeStop(ctx, last+l.First.Microseconds()); err != nil {
 		return err
 	}
+	if err := c.readAlerts(ctx); err != nil {
+		return err
+	}
 	old, ready, err := c.restartAPIServer(ctx)
 	if err != nil {
 		return err
 	}
 	if err := c.roundsBeforeStop(ctx, ready+l.AfterAPIServer.Microseconds()); err != nil {
+		return err
+	}
+	if err := c.readAlerts(ctx); err != nil {
 		return err
 	}
 	// Before the kubelet is restarted, while it keeps both containers.
@@ -90,7 +96,10 @@ func (c *Client) heal(ctx context.Context, last int64, l Lengths) error {
 	if ready, err = c.restartKubelet(ctx); err != nil {
 		return err
 	}
-	return c.roundsUntil(ctx, ready+l.AfterKubelet.Microseconds())
+	if err := c.roundsUntil(ctx, ready+l.AfterKubelet.Microseconds()); err != nil {
+		return err
+	}
+	return c.readAlerts(ctx)
 }
 
 // rounds makes a round every 5 seconds until done says so. /metrics is read between two of them.

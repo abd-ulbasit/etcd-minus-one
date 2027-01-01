@@ -163,6 +163,9 @@ func whole(t *testing.T) (*fakeNode, Config) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f, Config{Server: f.server.URL, CA: f.pki[0], Cert: f.pki[1], Key: f.pki[2], Row: row, Image: "pause:1",
+	p := newProm(t)
+	p.now = f.time
+	return f, Config{Prometheus: p.server.URL, Rules: []string{ownAlert, "A"}, Say: io.Discard,
+		Server: f.server.URL, CA: f.pki[0], Cert: f.pki[1], Key: f.pki[2], Row: row, Image: "pause:1",
 		Health: f.server.URL + "/healthz", Dir: filepath.Join(t.TempDir(), "out"), Now: f.time, Sleep: f.sleep, Execute: f.execute}
 }

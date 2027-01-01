@@ -97,7 +97,9 @@ func (f *fakeNode) client(out *record.Writer) *Client {
 	if f.server.TLS == nil {
 		run = f.execute
 	}
-	c, err := New(Config{Execute: run, Server: f.server.URL, CA: f.pki[0], Cert: f.pki[1], Key: f.pki[2], Row: row,
+	p := newProm(f.t)
+	c, err := New(Config{Prometheus: p.server.URL, Rules: []string{ownAlert, "A"}, Say: io.Discard,
+		Execute: run, Server: f.server.URL, CA: f.pki[0], Cert: f.pki[1], Key: f.pki[2], Row: row,
 		Now: record.NewClock().Now, Out: out, Image: "pause:1"})
 	if err != nil {
 		f.t.Fatal(err)
