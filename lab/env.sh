@@ -80,5 +80,5 @@ command_of() {
 
 # say MESSAGE: to stderr, and go on if nobody can read it: set -e must not end a clean-up there. bash
 # 3.2 keeps what it could not write and puts it into the next $(...); the echo to /dev/null takes it.
-# A script that uses it must not be killed by SIGPIPE: it traps it like a stop signal, or ignores it.
+# Use it only where SIGPIPE is ignored: else the message kills the script there.
 say() { echo "$1" >&2 || echo >/dev/null; }
