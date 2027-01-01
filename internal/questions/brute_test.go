@@ -132,7 +132,7 @@ func marksAgree(t *testing.T, writes []record.Write, start, end int64, found []s
 	slices.Sort(may)
 	may = slices.Compact(may)
 	accepts := func(marks []string) bool {
-		return wrongMarks(writes, record.Object{Name: "ghost", Version: "v", Marks: marks}, start, end) == ""
+		return WrongMarks(writes, record.Object{Name: "ghost", Version: "v", Marks: marks}, start, end) == ""
 	}
 	bad := func(what, mark string) {
 		t.Fatalf("read from %d to %d: %s %s; the orders may show %v\n%+v", start, end, what, mark, may, writes)
