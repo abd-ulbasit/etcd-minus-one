@@ -5,6 +5,7 @@ package clusterrun
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -167,6 +168,13 @@ func TestARunWithoutOurRuleOrKeep(t *testing.T) {
 		p.now = f.time
 		c.Prometheus = p.server.URL
 		plant(p)
+		// A wait that never ends has to fail here and not at the time limit of the test.
+		c.Sleep = func(ctx context.Context, d time.Duration) error {
+			if f.time() > epoch+600_000_000 {
+				return errors.New("the wait goes on after 10 minutes")
+			}
+			return f.sleep(ctx, d)
+		}
 		err := play(c)
 		if err == nil || !strings.Contains(err.Error(), "waiting for Prometheus") || !strings.Contains(err.Error(), says) {
 			t.Errorf("error %v, want %q in it", err, says)
@@ -180,6 +188,44 @@ func TestARunWithoutOurRuleOrKeep(t *testing.T) {
 		if _, err := record.ReadAlerts(filepath.Join(c.Dir, "alerts.jsonl")); err == nil {
 			t.Errorf("%s: the file has its end line", says)
 		}
+	}
+}
+
+// With a clock that only a sleep moves, a round begins at the very moment the wait is over. That
+// round is the last one.
+func TestTheWaitIsOverAtItsLimitAndNotAfter(t *testing.T) {
+	f, c := whole(t)
+	p := newProm(t)
+	p.now, p.noRules = f.time, true
+	c.Prometheus = p.server.URL
+	var slept time.Duration
+	now := int64(epoch)
+	c.Now = func() int64 { return now }
+	c.Sleep = func(ctx context.Context, d time.Duration) error {
+		if slept += d; slept > 10*time.Minute {
+			return errors.New("the wait goes on after 10 minutes")
+		}
+		now += d.Microseconds()
+		return f.sleep(ctx, d)
+	}
+	if err := play(c); err == nil || !strings.Contains(err.Error(), "after 3m0s") {
+		t.Errorf("error %v", err)
+	}
+	if slept != ruleLimit {
+		t.Errorf("waited %s, want %s", slept, ruleLimit)
+	}
+}
+
+// Between two questions less than settle apart there is no new time to read.
+func TestNoTimeToReadIsNotAsked(t *testing.T) {
+	p := newProm(t)
+	c := &Client{config: Config{Prometheus: p.server.URL, Now: func() int64 { return t0 + settle.Microseconds() }},
+		prom: promClient(), promTimeout: time.Second, askedTo: t0}
+	if err := c.readAlerts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.asked) != 0 {
+		t.Errorf("asked %q", p.asked)
 	}
 }
 
