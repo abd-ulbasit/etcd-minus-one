@@ -351,3 +351,40 @@ func TestTheSituationOfACleanRun(t *testing.T) {
 		}
 	}
 }
+
+// The clean-ups that the length rule counts are those of run B. Run A is over in seconds.
+func TestTheCleanUpsAreThoseOfRunB(t *testing.T) {
+	t.Parallel()
+	run := judged(t, 1, fired.Twin, "id1", func(f *fixture) {
+		compact := map[int64]bool{}
+		f.logA.Lines = slices.DeleteFunc(f.logA.Lines, func(line record.LogLine) bool {
+			switch l := line.(type) {
+			case record.Open:
+				compact[int64(l.Stream)] = l.Method == methodCompact
+				return compact[int64(l.Stream)]
+			case record.Message:
+				return compact[int64(l.Stream)]
+			case record.Close:
+				return compact[int64(l.Stream)]
+			}
+			return false
+		})
+	})
+	if !run.Accepted || len(run.Cleanups) != 4 {
+		t.Errorf("%q, %d clean-ups, want the 4 of run B", run.Refusals, len(run.Cleanups))
+	}
+}
+
+// Any request of ours after end is a later start, also one that failed.
+func TestARequestAfterEndIsTheLastStart(t *testing.T) {
+	t.Parallel()
+	var late int64
+	run := judged(t, 1, fired.Twin, "id1", func(f *fixture) {
+		late = at(f.times.end + 2)
+		f.cluster = append(f.cluster, record.Request{Start: late - 1000, End: late, Who: "client", Op: record.OpCreate,
+			Resource: record.ResourceConfigMaps, Name: "end", Mark: "w1", Error: "already there"})
+	})
+	if run.Accepted || run.LastStart != late {
+		t.Errorf("accepted %v, last start %d, want %d", run.Accepted, run.LastStart, late)
+	}
+}
