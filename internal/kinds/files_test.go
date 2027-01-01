@@ -1,6 +1,8 @@
 package kinds
 
 import (
+	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -46,9 +48,23 @@ func TestReadsGoodFiles(t *testing.T) {
 	if want := (FillerFile{7, 5, 9}); err != nil || filler != want {
 		t.Errorf("filler.json: got %+v, %v", filler, err)
 	}
+	// 2 to the power 53, and 1: a float64 would name the row before it.
+	big, err := ReadFiller([]byte(`{"n":9007199254740993,"start":5,"end":9}`))
+	if err != nil || big.N != 9007199254740993 {
+		t.Errorf("filler.json with a large n: got %+v, %v", big, err)
+	}
 	if _, err := ReadFiller([]byte(`{"n":1,"start":1,"end":2}`)); err != nil {
 		t.Errorf("filler.json with the smallest values: %v", err)
 	}
+}
+
+// nothingWith fails the test when a reader refused a file and gave values of it all the same.
+func nothingWith[T comparable](t *testing.T, got T, err error) error {
+	var none T
+	if err != nil && got != none {
+		t.Errorf("refused with %v, and gave %+v", err, got)
+	}
+	return err
 }
 
 type refusal struct{ text, words string }
@@ -57,6 +73,10 @@ func refused(t *testing.T, file string, read func([]byte) error, cases []refusal
 	t.Helper()
 	for _, c := range cases {
 		err := read([]byte(c.text))
+		// A caller that reads until the end must not take a broken file for one.
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("%s: the error %v is the end of a file", c.text, err)
+		}
 		if err == nil || !strings.Contains(err.Error(), "reading "+file+": ") || !strings.Contains(err.Error(), c.words) {
 			t.Errorf("%s: got %v, want %q", c.text, err, c.words)
 		}
@@ -65,7 +85,10 @@ func refused(t *testing.T, file string, read func([]byte) error, cases []refusal
 
 func TestRefusesStoreFiles(t *testing.T) {
 	g := goodStore
-	refused(t, "store.json", func(b []byte) error { _, err := ReadStore(b); return err }, []refusal{
+	refused(t, "store.json", func(b []byte) error {
+		got, err := ReadStore(b)
+		return nothingWith(t, got, err)
+	}, []refusal{
 		{with(t, g, `"sha256":"`+sum+`",`, ""), `missing field "sha256"`},
 		{with(t, g, `"version":"kine version v0.18.0",`, ""), `missing field "version"`},
 		{with(t, g, `,"ended":"asked"`, ""), `missing field "ended"`},
@@ -73,7 +96,16 @@ func TestRefusesStoreFiles(t *testing.T) {
 		{with(t, g, `"ended"`, `"Ended"`), `unknown field "Ended"`},
 		{with(t, g, `"asked"`, `"asked","ended":"itself"`), `field "ended" twice`},
 		{with(t, g, `"asked"`, `null`), `field "ended" is null`},
-		{with(t, g, `kine version v0.18.0`, ""), "no version"},
+		{with(t, g, `kine version v0.18.0`, ""), "is not one line"},
+		{with(t, g, `kine version v0.18.0`, " "), "is not one line"},
+		{with(t, g, `kine version v0.18.0`, `\t `), "is not one line"},
+		{with(t, g, `kine version v0.18.0`, `\n`), "is not one line"},
+		{with(t, g, `v0.18.0`, `v0.18.0\n`), "is not one line"},
+		{with(t, g, `v0.18.0`, `v0.18.0\r`), "is not one line"},
+		{with(t, g, `version v0.18.0`, `version\nv0.18.0`), "is not one line"},
+		{with(t, g, `"asked"`, `""`), `ended ""`},
+		// The field that is there twice is first and last.
+		{`{"ended":"itself",` + g[1:], `field "ended" twice`},
 		{with(t, g, sum, sum[1:]), "is not a sha256"},
 		{with(t, g, sum, sum+"0"), "is not a sha256"},
 		{with(t, g, sum, "x"+sum[1:]), "is not a sha256"},
@@ -82,18 +114,25 @@ func TestRefusesStoreFiles(t *testing.T) {
 		{with(t, g, "asked", "killed"), `ended "killed"`},
 		{with(t, g, `"asked"`, `1`), "cannot unmarshal"},
 		{g + "{}", "something after the object"},
-		{g[:len(g)-1], "unexpected end"},
-		{`{"version":`, "unexpected end"},
-		{`{"version"`, "unexpected"},
+		{g[:len(g)-1], "the file ends in the object"},
+		{`{"version":`, "the file ends in the object"},
+		{`{"version"`, "the file ends in the object"},
+		{`{"version":"a",`, "the file ends in the object"},
+		{`{`, "the file ends in the object"},
+		{with(t, g, `"asked"`, `+5`), `bad value in field "ended"`},
+		{with(t, g, `"asked"`, `NaN`), `bad value in field "ended"`},
 		{`[1]`, "not an object"},
 		{``, "not an object"},
-		{`{1:2}`, "invalid character"},
+		{`{1:2}`, "bad field name"},
 	})
 }
 
 func TestRefusesKillFiles(t *testing.T) {
 	g := goodKill
-	refused(t, "kill.json", func(b []byte) error { _, err := ReadKill(b); return err }, []refusal{
+	refused(t, "kill.json", func(b []byte) error {
+		got, err := ReadKill(b)
+		return nothingWith(t, got, err)
+	}, []refusal{
 		{with(t, g, `"started_after":"b"`, `"started_after":"a"`), `the process that started at "a" was not killed`},
 		{with(t, g, `"end":9`, `"end":4`), "the end 4 is not after the start 5"},
 		{with(t, g, `"end":9`, `"end":5`), "the end 5 is not after the start 5"},
@@ -111,10 +150,14 @@ func TestRefusesKillFiles(t *testing.T) {
 
 func TestRefusesFillerFiles(t *testing.T) {
 	g := goodFiller
-	refused(t, "filler.json", func(b []byte) error { _, err := ReadFiller(b); return err }, []refusal{
+	refused(t, "filler.json", func(b []byte) error {
+		got, err := ReadFiller(b)
+		return nothingWith(t, got, err)
+	}, []refusal{
 		{with(t, g, `"n":7`, `"n":0`), "n is 0"},
 		{with(t, g, `"n":7`, `"n":-7`), "n is -7"},
 		{with(t, g, `"n":7`, `"n":"7"`), "cannot unmarshal"},
+		{with(t, g, `"n":7`, `"n":7.5`), "cannot unmarshal"},
 		{with(t, g, `"n":7,`, ""), `missing field "n"`},
 		{with(t, g, `"n":7`, `"n":7,"key":"gap-7"`), `unknown field "key"`},
 		{with(t, g, `"end":9`, `"end":4`), "the end 4 is not after the start 5"},

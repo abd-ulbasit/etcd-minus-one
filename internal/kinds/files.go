@@ -27,7 +27,7 @@ const (
 
 // StoreFile is store.json.
 type StoreFile struct {
-	Version string `json:"version"` // the line of kine --version or etcd --version that holds it
+	Version string `json:"version"` // the line of kine --version or etcd --version with it
 	SHA256  string `json:"sha256"`  // of the program that ran
 	Ended   string `json:"ended"`   // Asked, Itself or Memory
 }
@@ -58,8 +58,10 @@ func ReadStore(data []byte) (StoreFile, error) {
 		return StoreFile{}, fmt.Errorf("reading store.json: %w", err)
 	}
 	switch {
-	case s.Version == "":
-		return StoreFile{}, errors.New("reading store.json: no version")
+	// For etcd this line is all there is to compare. The caller asks NamesVersion about it: this
+	// reader does not know which version was asked for.
+	case strings.TrimSpace(s.Version) == "" || strings.ContainsAny(s.Version, "\r\n"):
+		return StoreFile{}, fmt.Errorf("reading store.json: the version %q is not one line", s.Version)
 	// A sha256 is 32 bytes, printed by sha256sum as 64 small hex digits.
 	case len(s.SHA256) != 64 || strings.Trim(s.SHA256, "0123456789abcdef") != "":
 		return StoreFile{}, fmt.Errorf("reading store.json: %q is not a sha256", s.SHA256)
@@ -130,12 +132,12 @@ func decode(data []byte, into any, names ...string) error {
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
-			return err
+			return broken("field name", err)
 		}
 		name := fmt.Sprint(token)
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
-			return fmt.Errorf("unexpected end in field %q: %w", name, err)
+			return broken(fmt.Sprintf("value in field %q", name), err)
 		}
 		switch {
 		case !slices.Contains(names, name):
@@ -148,7 +150,7 @@ func decode(data []byte, into any, names ...string) error {
 		found = append(found, name)
 	}
 	if _, err := decoder.Token(); err != nil {
-		return fmt.Errorf("unexpected end of the object: %w", err)
+		return broken("end of the object", err)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
 		return errors.New("something after the object")
@@ -159,4 +161,13 @@ func decode(data []byte, into any, names ...string) error {
 		}
 	}
 	return json.Unmarshal(data, into)
+}
+
+// broken says what is wrong with a text that is not JSON. It does not hand on io.EOF: a caller could
+// take that for the good end of a file.
+func broken(where string, err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("the file ends in the object, at the %s", where)
+	}
+	return fmt.Errorf("bad %s: %v", where, err)
 }
