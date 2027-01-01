@@ -172,9 +172,13 @@ func (s *story) checkLast() error {
 	}
 	// Which create of end is after the last round is said by package cluster, which leaves it out of
 	// the requests of the row. One rule, so that the two cannot differ.
-	if i := cluster.EndWrite(s.files.Cluster.Lines); i < 0 || s.files.Cluster.Lines[i] != record.ClusterLine(end) {
+	i := cluster.EndWrite(s.files.Cluster.Lines)
+	if i < 0 {
 		return fmt.Errorf("rule: the logs cover the run to its end: configmaps end is made after the last round: "+
 			"it was sent at %d, the round ended at %d", end.Start, roundsEnded)
+	}
+	if first := s.files.Cluster.Lines[i].(record.Request); first != end {
+		return fmt.Errorf("%s, once: the one sent at %d failed", rule, first.Start)
 	}
 	return nil
 }

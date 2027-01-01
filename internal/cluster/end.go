@@ -1,8 +1,6 @@
 package cluster
 
 import (
-	"slices"
-
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
@@ -13,10 +11,10 @@ const EndName = "end"
 // EndWrite says which of these lines is that request, or -1. It is no request of the row, so the time
 // of the last request must not be taken from it: no round follows it, and nothing could be judged.
 //
-// Only one line is left out: the first create of the ConfigMap end in the file that was sent after
-// the last round had ended. Every answer of a round was in by then, so it can change none. The pairs
-// after an outage are not looked at: a pair shows only Pods, and its time is never held against the
-// last request. Any other late request counts, a second such create too.
+// Only one line is left out: the create of the ConfigMap end that was sent first after the last round
+// had ended, wherever its line is. Every answer of a round was in by then, so it can change none. The
+// pairs after an outage are not looked at: a pair shows only Pods, and its time is never held against
+// the last request. Any other late request counts, a second such create too.
 func EndWrite(lines []record.ClusterLine) int {
 	var over int64
 	for _, line := range lines {
@@ -24,9 +22,13 @@ func EndWrite(lines []record.ClusterLine) int {
 			over = max(over, r.End)
 		}
 	}
-	return slices.IndexFunc(lines, func(line record.ClusterLine) bool {
+	first := -1
+	for i, line := range lines {
 		q, ok := line.(record.Request)
-		return ok && q.Op == record.OpCreate && q.Resource == record.ResourceConfigMaps &&
-			q.Name == EndName && q.Start > over
-	})
+		if ok && q.Op == record.OpCreate && q.Resource == record.ResourceConfigMaps && q.Name == EndName &&
+			q.Start > over && (first < 0 || q.Start < lines[first].(record.Request).Start) {
+			first = i
+		}
+	}
+	return first
 }
