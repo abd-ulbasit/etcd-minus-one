@@ -19,6 +19,9 @@ func FuzzWatchFields(f *testing.F) {
 	f.Add(response(t, change(mvccpb.Event_EventType(7), keep, 4)))
 	f.Add(response(t, change(mvccpb.Event_PUT, "", 0)))
 	f.Add([]byte{0xff})
+	removed := change(mvccpb.Event_DELETE, keep, 8)
+	removed.Kv.CreateRevision = 3 // as kine sends it
+	f.Add(response(t, removed))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fields, err := readWatch(data)
 		if err != nil {
