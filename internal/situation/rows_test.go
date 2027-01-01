@@ -324,7 +324,7 @@ func anyRowCases() []rowCase {
 			}), []string{"from before the create of keep"}},
 			rowCase{"empty logs", number, fired.Break, of(number, fired.Break, func(w *world, _ *fired.Report) {
 				w.Audit, w.Log.Lines = nil, nil
-			}), []string{"is empty"}})
+			}), []string{"no confirmed create of pods keep"}})
 	}
 	return all
 }

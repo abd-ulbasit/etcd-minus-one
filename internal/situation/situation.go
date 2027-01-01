@@ -12,7 +12,6 @@
 package situation
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/cluster"
@@ -47,9 +46,6 @@ type story struct {
 }
 
 func read(f Files) (*story, error) {
-	if len(f.Log.Lines) == 0 || len(f.Audit) == 0 {
-		return nil, errors.New("rule: both logs have lines: the log of minus or the audit log is empty")
-	}
 	if a, b := f.Log.Run, f.Cluster.Run; a.ID != b.ID || a.Part != b.Part {
 		return nil, fmt.Errorf("rule: the files are of one run: minus.jsonl says run %q part %q, "+
 			"cluster.jsonl run %q part %q", a.ID, a.Part, b.ID, b.Part)

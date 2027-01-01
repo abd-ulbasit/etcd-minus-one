@@ -1,6 +1,7 @@
 package situation
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -82,7 +83,7 @@ func (s *story) checkSameAPIServer(before, after, restart int64) error {
 	var first *record.StaticPod
 	early, late := false, false
 	rounds := s.rounds()
-	slices.SortFunc(rounds, func(a, b record.Round) int { return int(a.Start - b.Start) })
+	slices.SortFunc(rounds, func(a, b record.Round) int { return cmp.Compare(a.Start, b.Start) })
 	for _, r := range rounds {
 		p := r.Programs
 		if !p.OK || p.End > restart {

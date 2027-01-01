@@ -1,6 +1,7 @@
 package situation
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -34,7 +35,7 @@ func (s *story) outages() []record.Outage {
 			stops = append(stops, o)
 		}
 	}
-	slices.SortFunc(stops, func(a, b record.Outage) int { return int(a.Start - b.Start) })
+	slices.SortFunc(stops, func(a, b record.Outage) int { return cmp.Compare(a.Start, b.Start) })
 	return stops
 }
 
@@ -125,7 +126,7 @@ func (s *story) checkOurs() error {
 		}
 		ours := func(r *request) bool { return r.start >= q.Start && r.end <= q.End }
 		if !slices.ContainsFunc(s.calls, func(c *call) bool {
-			return c.write() && c.object == (object{q.Resource, q.Name}) &&
+			return c.object == (object{q.Resource, q.Name}) &&
 				(q.Version == "" || c.revision() == q.Version) && slices.ContainsFunc(c.namers, ours)
 		}) {
 			return fmt.Errorf("rule: every accepted write of ours is in both logs, its request inside our time "+
@@ -139,25 +140,35 @@ func (s *story) checkOurs() error {
 // checkLast wants the last write of our client to be the ConfigMap end, made after its last round.
 // checkOurs wants it in both logs, so neither of them was cut off before it.
 func (s *story) checkLast() error {
-	var last record.Request
+	var end record.Request
+	var others []record.Request
 	roundsEnded := int64(0)
 	for _, line := range s.files.Cluster.Lines {
 		switch l := line.(type) {
 		case record.Request:
-			if l.OK && l.Start > last.Start {
-				last = l
+			if l.OK && l.Op == record.OpCreate && l.Resource == record.ResourceConfigMaps && l.Name == "end" {
+				end = l
+			} else if l.OK {
+				others = append(others, l)
 			}
 		case record.Round:
 			roundsEnded = max(roundsEnded, l.End)
 		}
 	}
-	if last.Op != record.OpCreate || last.Resource != record.ResourceConfigMaps || last.Name != "end" {
-		return fmt.Errorf("rule: the logs cover the run to its end: our last write is the create of the ConfigMap "+
-			"end, and cluster.jsonl has as the last the %s of %s %s at %d", last.Op, last.Resource, last.Name, last.Start)
+	const rule = "rule: the logs cover the run to its end: our last write is the create of the ConfigMap end"
+	if end.Name == "" {
+		return fmt.Errorf("%s, and cluster.jsonl has none", rule)
 	}
-	if last.Start < roundsEnded {
+	// One write of ours after the other, so also one at the very time of end is not before it.
+	for _, q := range others {
+		if q.Start >= end.Start {
+			return fmt.Errorf("%s: the %s of %s %s was sent at %d, end at %d", rule, q.Op, q.Resource, q.Name,
+				q.Start, end.Start)
+		}
+	}
+	if end.Start < roundsEnded {
 		return fmt.Errorf("rule: the logs cover the run to its end: configmaps end is made after the last round: "+
-			"it was sent at %d, the round ended at %d", last.Start, roundsEnded)
+			"it was sent at %d, the round ended at %d", end.Start, roundsEnded)
 	}
 	return nil
 }
