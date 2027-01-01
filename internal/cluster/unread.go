@@ -47,7 +47,8 @@ func (r *run) noCountingRound(step int) string {
 	return "the step has no round that counts: the node was never read 3 minutes after the last request or restart"
 }
 
-// counts says whether what the node was read to run in a round is judged in a step.
+// counts says whether what the node was read to run in a round is judged in a step. A reading that
+// failed where it counts is a hole, which goes before every answer.
 func (r *run) counts(rd record.Round, step int) bool {
-	return rd.Node.OK && r.stepOf(rd.Node.Start) == step && r.nodeCounts(rd.Node.Start)
+	return r.stepOf(rd.Node.Start) == step && r.nodeCounts(rd.Node.Start)
 }

@@ -3,6 +3,8 @@ package cluster
 import (
 	"slices"
 	"testing"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
 // The controller manager and the scheduler end themselves when they lose their lease, so from a
@@ -86,4 +88,27 @@ func TestLeaseStopped(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", program, got, want)
 		}
 	}
+}
+
+// A restart that is excused is named also in a step that cannot be judged.
+func TestLeaseNamedBesideAHole(t *testing.T) {
+	m := build(t, row1())
+	m.programsFrom(at(462), restarted["scheduler"](at(462)))
+	failNode(m.roundAt(702))
+	wantHoles(t, "a hole", m, "", "the reading of the node failed")
+	wantNamed(t, m, 1, Restart{"scheduler", "a new attempt", at(462)})
+}
+
+// The first reading of all may fall into a stop of ours and find one of the two ended.
+func TestLeaseStoppedInTheFirstReading(t *testing.T) {
+	m := build(t, row7())
+	for i := range m.rounds {
+		if rd := &m.rounds[i]; rd.Start < at(12) {
+			rd.Programs = record.ProgramReading{Asked: record.Asked{Start: rd.Programs.Start, End: rd.Programs.End,
+				Error: "no answer"}}
+		}
+	}
+	rd := m.roundAt(12)
+	stoppedAs["scheduler"][1](rd.Programs.Programs)
+	wantNamed(t, m, 0, Restart{"scheduler", "stopped", rd.Programs.Start})
 }

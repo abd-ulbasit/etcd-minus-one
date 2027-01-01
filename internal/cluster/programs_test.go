@@ -228,3 +228,22 @@ func TestFirstReading(t *testing.T) {
 	m.programsFrom(0, func(p *record.Programs) { p.Scheduler.Attempt = 4 })
 	wantHoles(t, "old attempts", m)
 }
+
+// A reading that failed is a hole in its step, and the ones after it are still read.
+func TestRestartAfterAFailedReading(t *testing.T) {
+	m := build(t, row1())
+	rd := m.roundAt(7)
+	rd.Programs = record.ProgramReading{Asked: record.Asked{Start: rd.Programs.Start, End: rd.Programs.End,
+		Error: "no answer"}}
+	m.programsFrom(at(702), restarted["minus"](at(702)))
+	wantHoles(t, "later", m, "the reading of the programs failed", "the minus has a new attempt", "the minus")
+}
+
+// Stopped from within our restart until after it: the later readings are not excused by the first.
+func TestStillStoppedAfterOurStop(t *testing.T) {
+	m := build(t, row1())
+	for _, second := range []float64{457, 462} {
+		stoppedAs["apiserver"][1](m.roundAt(second).Programs.Programs)
+	}
+	wantHoles(t, "still", m, fromThenOn(1, "the apiserver did not run")...)
+}

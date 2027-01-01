@@ -175,3 +175,21 @@ func TestPodOfTheNodeWithoutGet(t *testing.T) {
 	m.editNode(397, bare)
 	wantHoles(t, "across two steps", m, "", missing)
 }
+
+// A round whose node reading failed names no Pod, and the rounds after it are still looked at.
+func TestPodOfTheNodeAfterAFailedReading(t *testing.T) {
+	m := build(t, row1())
+	failNode(m.roundAt(7))
+	m.getNothing("old")
+	m.editNode(302, extra("old", "w1"))
+	rd := m.roundAt(307)
+	rd.Gets = slices.DeleteFunc(slices.Clone(rd.Gets), func(g record.Get) bool { return g.Name == "old" })
+	wantHoles(t, "later", m, "which the node named")
+}
+
+// In row 4 the ConfigMap is called ghost. Its get is no get of a Pod of that name.
+func TestAGetOfAnObjectIsNoGetOfAPod(t *testing.T) {
+	m := build(t, row4())
+	m.editNode(302, extra("ghost", "w1"))
+	wantHoles(t, "ghost", m, "which the node named")
+}
