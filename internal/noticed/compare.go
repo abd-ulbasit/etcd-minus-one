@@ -67,7 +67,6 @@ func (r AlertRow) String() string {
 type AlertReport struct {
 	Answered   PerVariant // how many runs gave an answer
 	HeardAfter PerVariant // how many had data after the restart of the API server
-	LaterGap   bool       // the readings of some run had a hole after the restart
 	Rows       []AlertRow // every alert that fired in the window of any run
 	After      []AlertRow // and after the restart
 	Pending    []AlertRow // what was pending at the restart in any run
@@ -160,7 +159,6 @@ func alertReport(groups [3][]Raised) AlertReport {
 			if whole {
 				report.HeardAfter[v]++
 			}
-			report.LaterGap = report.LaterGap || heard.LaterGap
 			count(window, heard.Fired, v, true)
 			count(window, heard.Unanswered, v, false)
 			count(after, heard.Later, v, whole)
