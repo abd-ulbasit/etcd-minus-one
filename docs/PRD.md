@@ -287,6 +287,16 @@ Written down on 2027-01-01. The quoted words are the owner's. What they mean for
 
     Some things still need the owner's own yes, each time: anything sent to another project, the post of milestone 5, and the offer of its alert rule. Releases and tags of this repository do not: the owner said yes to them the same evening. Each one still has to pass its checks first. The rules for when to stop, [above](#risks-and-when-to-stop), stay as they are.
 
+Taken by the owner on 2027-01-01, for milestone 4. It makes the judge milder in one way, on kine only.
+
+12. **On kine, the two kinds of answers of decision 8 are taken out before etcd's checker judges the rest of a run.** They are an old answer that has every write confirmed before it was asked, and a "you are up to date" that is true but late. Decision 8 gave them a line of their own. But etcd's checker stops at the first of them, so nothing behind it is judged. Now they are counted and shown first, then taken out, and the checker looks at the rest. So a run that it refused as a whole can still show that a promise was kept, or that one was broken. Three things always hold:
+
+    - Where something was taken out, the results say "kept, apart from these answers", with their number.
+    - The results also say what the checker said about the whole run, before anything was taken out.
+    - This is for kine only. For etcd nothing changes.
+
+    Only these two kinds are covered, as decision 8 describes them. To take out anything else is a new question for the owner.
+
 ## Evidence
 
 The raw files are in [evidence/](evidence/README.md). Some show results you may want to predict first.
