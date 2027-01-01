@@ -68,19 +68,33 @@ func (o options) rowFlag() string {
 	return fmt.Sprintf("-row %s", o.row)
 }
 
+// names says how a message names the row and the flag that chose it: a row of each table has the
+// same number.
+func (p plan) names() (row, flag string) {
+	if p.cluster != nil {
+		return fmt.Sprintf("cluster row %d", p.row.Number), "-cluster-row"
+	}
+	return fmt.Sprintf("row %d", p.row.Number), "-row"
+}
+
 // check refuses the flags that contradict a row, before anything is sent.
 func (p plan) check(o options) error {
 	restarts := len(p.row.BreakOutages) > 0
+	row, flag := p.names()
 	switch {
 	case o.expect != "":
-		return errors.New("with -row the name comes from internal/rows, so -expect cannot go with it")
+		return fmt.Errorf("with %s the name comes from internal/rows, so -expect cannot go with it", flag)
 	// A saved folder does not say which row it is of, and some rows have the same traffic.
 	case o.load != "":
-		return errors.New("-load cannot go with -row: nothing shows that the saved folder is of that row")
+		return fmt.Errorf("-load cannot go with %s: nothing shows that the saved folder is of that row", flag)
 	case o.etcdCommand != "" && (!restarts || p.variant == fired.Clean):
-		return errors.New("-etcd-command is only run by the break and twin of row 7, so it would be ignored")
+		seven := "row 7" // the one that stops etcd, in both tables
+		if p.cluster != nil {
+			seven = "cluster " + seven
+		}
+		return fmt.Errorf("-etcd-command is only run by the break and twin of %s, so it would be ignored", seven)
 	case o.etcdCommand == "" && restarts && p.variant != fired.Clean:
-		return fmt.Errorf("the %s of row %d stops etcd, so it needs -etcd-command", p.variant, p.row.Number)
+		return fmt.Errorf("the %s of %s stops etcd, so it needs -etcd-command", p.variant, row)
 	}
 	return nil
 }

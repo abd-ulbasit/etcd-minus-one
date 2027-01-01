@@ -22,7 +22,7 @@ func CheckCluster(
 	if err != nil {
 		return err
 	}
-	return check(row.Number, rule, variant, reports, stored)
+	return check(fmt.Sprintf("cluster row %d", row.Number), rule, variant, reports, stored)
 }
 
 func clusterShape(row rows.ClusterRow) (func(view) error, error) {

@@ -105,17 +105,17 @@ func Check(row int, variant fired.Variant, reports []report.ClientReport, stored
 	if !known {
 		return fmt.Errorf("row %d has no rule for its traffic", row)
 	}
-	return check(row, rule, variant, reports, stored)
+	return check(fmt.Sprintf("row %d", row), rule, variant, reports, stored)
 }
 
 // check is what every row shares, around the rule of its own part.
-func check(row int, rule func(view) error, variant fired.Variant, reports []report.ClientReport,
+func check(name string, rule func(view) error, variant fired.Variant, reports []report.ClientReport,
 	stored []model.EtcdRequest,
 ) error {
 	replay := model.NewReplay(stored)
 	h := view{variant: variant, requests: requestsOf(reports), changes: replay.Events, stored: stored}
 	if err := rule(h); err != nil {
-		return fmt.Errorf("row %d: %w", row, err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	if err := checkLastWrite(stored); err != nil {
 		return err

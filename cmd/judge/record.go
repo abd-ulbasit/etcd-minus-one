@@ -45,7 +45,8 @@ func record(endpoint, dataDir string, p plan) ([]report.ClientReport, []model.Et
 		outages: p.outages(), stopEtcd: etcdSteps(p.etcdCommand, endpoint)}
 	s.use(p)
 	if err := s.traffic(clients[1]); err != nil {
-		return nil, nil, fmt.Errorf("making the traffic of row %d: %w", p.row.Number, err)
+		row, _ := p.names()
+		return nil, nil, fmt.Errorf("making the traffic of %s: %w", row, err)
 	}
 	stored, err := report.PersistedRequests(zap.NewNop(), []string{dataDir})
 	if err != nil {

@@ -233,3 +233,16 @@ func TestRow4OfAClusterTakesItsKeyFromTheTable(t *testing.T) {
 		}
 	}
 }
+
+// A message says which of the two tables the row is of. Those of milestone 2 keep their words.
+func TestARefusalSaysWhichTableTheRowIsOf(t *testing.T) {
+	err := tellCluster(t, 1, fired.Break, "no GO")
+	if err == nil || !strings.HasPrefix(err.Error(), "cluster row 1: the changes of ") {
+		t.Errorf("got %v", err)
+	}
+	reports, stored := tell(1, fired.Break, "another key deleted")
+	err = Check(1, fired.Break, reports, stored)
+	if want := "row 1: " + Ghost + " was deleted 0 times, want once"; err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}

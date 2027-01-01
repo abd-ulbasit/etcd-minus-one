@@ -1,9 +1,12 @@
 package main
 
 import (
+	"net"
 	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/grpc"
 
 	logs "github.com/abd-ulbasit/etcd-minus-one/internal/record"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
@@ -47,7 +50,7 @@ func TestPlanRefusesWhatContradictsAClusterRow(t *testing.T) {
 		"-cluster-row 2 -variant twin":                 "no such row",
 		"-cluster-row one -variant twin":               "reading -cluster-row",
 		"-cluster-row 1 -variant twin -expect pass":    "-expect cannot go with it",
-		"-cluster-row 1 -variant twin -load d":         "cannot go with -row",
+		"-cluster-row 1 -variant twin -load d":         "cannot go with -cluster-row",
 		"-cluster-row 1 -variant twin -etcd-command e": "would be ignored",
 		"-cluster-row 7 -variant break":                "needs -etcd-command",
 		"-cluster-row 1 -cluster-row 5 -variant twin":  "given twice",
@@ -118,5 +121,47 @@ func TestTrafficOfRow4OfAClusterCreatesTheKeyOfItsPlan(t *testing.T) {
 	}
 	if s.keys[p.key] == nil || s.keys[ghost] != nil {
 		t.Errorf("etcd has %v", s.keys)
+	}
+}
+
+// The words for a row of milestone 2 are written out too: they stay as they were.
+func TestRefusedFlagsSayWhichTableTheRowIsOf(t *testing.T) {
+	for args, want := range map[string]string{
+		"-cluster-row 1 -variant twin -expect pass":    "with -cluster-row the name comes from",
+		"-cluster-row 1 -variant twin -load d":         "-load cannot go with -cluster-row: ",
+		"-cluster-row 1 -variant twin -etcd-command e": "the break and twin of cluster row 7",
+		"-cluster-row 7 -variant break":                "the break of cluster row 7 stops etcd",
+		"-row 1 -variant twin -expect pass":            "with -row the name comes from",
+		"-row 1 -variant twin -load d":                 "-load cannot go with -row: ",
+		"-row 1 -variant twin -etcd-command e":         "the break and twin of row 7",
+		"-row 7 -variant break":                        "the break of row 7 stops etcd",
+	} {
+		if _, err := planFrom(args); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: want an error with %q, got %v", args, want, err)
+		}
+	}
+}
+
+func TestTrafficThatFailsSaysWhichTableTheRowIsOf(t *testing.T) {
+	for row, want := range map[int]string{
+		-1: "making the traffic of cluster row 1: ",
+		1:  "making the traffic of row 1: ",
+	} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// It serves nothing, so the first read is answered with an error.
+		server := grpc.NewServer()
+		go func() {
+			if err := server.Serve(listener); err != nil {
+				t.Log(err)
+			}
+		}()
+		_, _, err = record(listener.Addr().String(), t.TempDir(), planned(t, row))
+		server.Stop()
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("row %d: want an error with %q, got %v", row, want, err)
+		}
 	}
 }
