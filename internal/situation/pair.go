@@ -10,10 +10,9 @@ import (
 // pair matches the writes of minus with the confirmed requests of the audit log, both ways. First
 // by the version of an answer, then by object and time.
 func (s *story) pair() error {
+	// A request without a version names no write: every write has a revision.
 	for _, r := range s.requests {
-		if r.confirmed && r.version != "" {
-			s.name(r)
-		}
+		s.name(r)
 	}
 	for _, check := range []func() error{s.checkShared, s.checkUnwritten, s.giveUnnamed, s.checkCounts} {
 		if err := check(); err != nil {

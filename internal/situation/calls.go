@@ -3,6 +3,7 @@ package situation
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -77,8 +78,8 @@ func readCalls(log record.Log) (calls, error) {
 		}
 	}
 	var all calls
-	for stream, h := range streams {
-		c, err := join(stream, h)
+	for _, stream := range slices.Sorted(maps.Keys(streams)) {
+		c, err := join(stream, streams[stream])
 		if err != nil {
 			return nil, err
 		}
@@ -86,7 +87,7 @@ func readCalls(log record.Log) (calls, error) {
 			all = append(all, c)
 		}
 	}
-	slices.SortFunc(all, func(a, b *call) int { return cmp.Or(cmp.Compare(a.start, b.start), a.stream-b.stream) })
+	slices.SortStableFunc(all, func(a, b *call) int { return cmp.Compare(a.start, b.start) })
 	return all, nil
 }
 

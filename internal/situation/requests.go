@@ -30,7 +30,6 @@ type request struct {
 	// confirmed says that somebody was told that it succeeded.
 	confirmed bool
 	version   string // of the answer, "" when it has none
-	deletion  bool   // the answer has a deletion time
 
 	calls []*call // its writes
 }
@@ -72,7 +71,7 @@ func readRequests(events []record.AuditEvent) ([]*request, error) {
 		r.confirmed = e.Stage == record.StageResponseComplete && e.Code >= http.StatusOK &&
 			e.Code < http.StatusMultipleChoices && e.Message != closedEarly
 		if a := e.Answer; a != nil && r.confirmed {
-			r.version, r.deletion = a.Version, a.Deleted != 0
+			r.version = a.Version
 			r.object.name = cmp.Or(r.object.name, a.Name)
 		}
 		if r.confirmed && r.object.name == "" {

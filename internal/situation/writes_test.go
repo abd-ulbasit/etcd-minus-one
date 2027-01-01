@@ -14,6 +14,7 @@ import (
 // busy is a run with every kind of write.
 func busy() *world {
 	w := newWorld()
+	w.read(keep, 0, 1.5, 1.6)
 	// A Pod whose name Kubernetes made up: only the answer has it.
 	w.put(controller, verbCreate, "", object{record.ResourcePods, "dep-x7"}, 11, 3)
 	w.event(verbCreate, object{record.ResourcePods, "dep-x7"}, 3).Name = ""
@@ -59,7 +60,7 @@ var listCases = []struct {
 	change func(w *world)
 	want   []string
 }{
-	{"two empty logs", func(w *world) { w.Audit, w.Log.Lines = nil, nil }, []string{"is empty"}},
+	{"two empty logs", func(w *world) { w.Audit, w.Log.Lines = nil, nil }, []string{"no confirmed create of pods keep"}},
 	{"the files of two runs", func(w *world) { w.Cluster.Run.ID = "r2" }, []string{"of one run"}},
 	{"an audit log that begins too late", func(w *world) { w.Audit = w.Audit[3:] },
 		[]string{"from before the create of keep", "no confirmed create of pods keep"}},
@@ -174,6 +175,105 @@ var listCases = []struct {
 	{"end was made after the last round", func(w *world) {
 		w.Cluster.Lines = append(w.Cluster.Lines, record.Round{Start: at(90), End: at(94)})
 	}, nil},
+	{"a version that only a read of that revision answers", func(w *world) {
+		w.req(us, verbUpdate, "", web0, 16, 20, 20.1)
+		w.lines(record.CallRange, web0, record.CallAnswer{Revision: 16, Newest: 15, Accepted: true}, 20.02, 20.05)
+	}, []string{"changed nothing and read the key", "revision 16"}},
+	{"the read that showed the version was of another key", func(w *world) {
+		w.req(us, verbUpdate, "", web0, 16, 20, 20.1)
+		w.read(cm, 16, 20.02, 20.05)
+	}, []string{"changed nothing and read the key", "revision 16"}},
+	{"a request that removes nothing holds the delete its version names", func(w *world) {
+		w.req(us, verbUpdate, "", dep, 41, 20, 20.3)
+		w.call(putOp, dep, 40, 20.02, 20.05)
+		w.call(delOp, dep, 41, 20.1, 20.15)
+	}, []string{"no request in the audit log fits the put of deployments web, revision 40"}},
+	{"a Pod delete whose version names a put holds another put", func(w *world) {
+		w.call(putOp, web0, 9, 6.01, 6.015)
+	}, []string{"no request in the audit log fits the put of pods web-0, revision 9"}},
+	{"the put of a removal ends as its delete begins", func(w *world) {
+		w.message(record.DirResponse, 7.02, func(m *record.Message) { m.TIn = at(7.1) })
+	}, nil},
+	{"a put and a delete in one request for a ConfigMap", func(w *world) {
+		w.req(us, verbPatch, "", cm, 0, 20, 20.3)
+		w.call(putOp, cm, 40, 20.02, 20.05)
+		w.call(delOp, cm, 41, 20.1, 20.15)
+	}, []string{"one request is one write", "patch of configmaps cm", "revisions 40 and 41"}},
+	{"a put and a delete in one delete of a Deployment", func(w *world) {
+		w.req(us, verbDelete, "", dep, 0, 20, 20.3)
+		w.call(putOp, dep, 40, 20.02, 20.05)
+		w.call(delOp, dep, 41, 20.1, 20.15)
+	}, []string{"one request is one write", "delete of deployments web"}},
+	// No version in the answer, so the delete takes whatever lies within it.
+	{"two puts in one Pod delete", func(w *world) {
+		w.req(us, verbDelete, "", web0, 0, 20, 20.3)
+		w.call(putOp, web0, 40, 20.02, 20.05)
+		w.call(putOp, web0, 41, 20.1, 20.15)
+	}, []string{"one request is one write", "revisions 40 and 41"}},
+	{"two deletes in one Pod delete", func(w *world) {
+		w.req(us, verbDelete, "", web0, 0, 20, 20.3)
+		w.call(delOp, web0, 40, 20.02, 20.05)
+		w.call(delOp, web0, 41, 20.1, 20.15)
+	}, []string{"one request is one write", "revisions 40 and 41"}},
+	{"a put, a delete and a put in one Pod delete", func(w *world) {
+		w.req(us, verbDelete, "", web0, 0, 20, 20.3)
+		w.call(putOp, web0, 40, 20.02, 20.05)
+		w.call(delOp, web0, 41, 20.1, 20.15)
+		w.call(putOp, web0, 42, 20.2, 20.25)
+	}, []string{"one request is one write", "delete of pods web-0"}},
+	{"a failed request before a request that holds two writes", func(w *world) {
+		w.req(us, verbPatch, "", web0, 0, 1.2, 1.3)
+		w.Audit[len(w.Audit)-1].Code = 409
+		w.call(putOp, cm, 40, 4.03, 4.07)
+	}, []string{"one request is one write", "create of configmaps cm"}},
+	{"a request answered with code 300", func(w *world) { w.event(verbCreate, web0, 5).Code = 300 },
+		[]string{"fits only a request which ended with an error", "code 300"}},
+	{"a call that begins with its request and ends with it", func(w *world) {
+		w.req(us, verbPatch, "", web0, 40, 20, 20.1)
+		w.call(putOp, web0, 40, 20, 20.1)
+		w.message(record.DirResponse, 20, func(m *record.Message) { m.TIn = at(20.1) })
+	}, nil},
+	{"the failed request began with the call", func(w *world) { failedAround(w, web0.name, 20, 20.1) },
+		[]string{"fits only a request which ended with an error"}},
+	{"the failed request ended as the call began", func(w *world) { failedAround(w, web0.name, 19, 20) },
+		[]string{"fits only a request which ended with an error"}},
+	{"the failed request had no name yet", func(w *world) { failedAround(w, "", 19, 21) },
+		[]string{"fits only a request which ended with an error"}},
+	{"the failed request was for another Pod", func(w *world) { failedAround(w, "other", 19, 21) },
+		[]string{"no request in the audit log fits the put of pods web-0, revision 40"}},
+	{"a get and an ended watch are no writes", func(w *world) {
+		w.req(us, "get", "", cm, 0, 20, 21)
+		w.req(us, verbWatch, "", cm, 0, 20, 21)
+	}, nil},
+	{"an audit line logged as keep was created", func(w *world) { w.Audit[0].End = at(2) },
+		[]string{"no line from before the create of pods keep"}},
+	{"minus stops as the run ends", func(w *world) {
+		w.Cluster.Lines = append(w.Cluster.Lines, record.Step{What: record.StepKubelet, Start: at(99), Ready: at(100) + 10})
+	}, nil},
+	{"a write of a key asked as the other was answered", func(w *world) {
+		y := object{record.ResourcePods, "y"}
+		w.put(us, verbCreate, "", y, 50, 30)
+		w.put(us, verbUpdate, "", y, 45, 30.07)
+		w.message(record.DirRequest, 30.09, func(m *record.Message) { m.TIn = at(30.08) - 10 })
+	}, nil},
+	{"a round first, then our write with another version", func(w *world) {
+		q := w.Cluster.Lines[2].(record.Request)
+		q.Version = "99"
+		w.Cluster.Lines[2] = q
+		w.Cluster.Lines = slices.Insert(w.Cluster.Lines, 0, record.ClusterLine(record.Round{Start: at(0.5), End: at(0.6)}))
+	}, []string{"every accepted write of ours is in both logs", `"99"`}},
+	{"end was sent as the last round ended", func(w *world) {
+		w.Cluster.Lines = append(w.Cluster.Lines, record.Round{Start: at(90), End: endSent(w)})
+	}, nil},
+	{"another write of ours was sent with end", func(w *world) {
+		w.ours(verbCreate, object{record.ResourceConfigMaps, "late"}, 810, 95)
+	}, []string{"our last write is the create of the ConfigMap end", "configmaps late", "sent at 95990000"}},
+	{"our end failed", func(w *world) { lastIs(w, func(q *record.Request) { q.OK = false }) },
+		[]string{"cluster.jsonl has none"}},
+	{"our write of end was an update", func(w *world) { lastIs(w, func(q *record.Request) { q.Op = record.OpUpdate }) },
+		[]string{"cluster.jsonl has none"}},
+	{"end is a Pod", func(w *world) { lastIs(w, func(q *record.Request) { q.Resource = record.ResourcePods }) },
+		[]string{"cluster.jsonl has none"}},
 	{"minus did not send on a change that no call made", func(w *world) {
 		w.watched(web0, 55, 6.5)
 		m := w.Log.Lines[len(w.Log.Lines)-1].(record.Message)
@@ -318,6 +418,47 @@ func (w *world) lastEvent(typ string) {
 	watch.EventsIn[0].Type = typ
 	m.WatchResponse = &watch
 	w.Log.Lines[len(w.Log.Lines)-1] = m
+}
+
+// failedAround is a write of web-0 that fits no confirmed request, beside a failed create of this
+// name.
+func failedAround(w *world, name string, from, to float64) {
+	w.call(putOp, web0, 40, 20, 20.05)
+	w.req(us, verbCreate, "", object{record.ResourcePods, name}, 0, from, to)
+	w.Audit[len(w.Audit)-1].Code = 504
+}
+
+// lastIs changes our line of the ConfigMap end.
+func lastIs(w *world, change func(*record.Request)) {
+	for i, line := range w.Cluster.Lines {
+		if q, ok := line.(record.Request); ok && q.Name == "end" {
+			change(&q)
+			w.Cluster.Lines[i] = q
+		}
+	}
+}
+
+// endSent is when our client says it sent the create of end.
+func endSent(w *world) int64 {
+	var sent int64
+	lastIs(w, func(q *record.Request) { sent = q.Start })
+	return sent
+}
+
+// Only a key of a Pod, ConfigMap, StatefulSet or Deployment in default is one of our objects.
+func TestTheKeysOfOurObjects(t *testing.T) {
+	if o, ok := objectOf("/registry/pods/default/web-0"); !ok || o != web0 {
+		t.Errorf("got %v %v, want %v", o, ok, web0)
+	}
+	for _, key := range []string{
+		"x/registry/pods/default/web-0", "/other/pods/default/web-0", "/registry/secrets/default/web-0",
+		"/registry/pods/kube-system/web-0", "/registry/pods/default/", "/registry/pods/default",
+		"/registry/pods/default/web-0/more",
+	} {
+		if o, ok := objectOf(key); ok {
+			t.Errorf("%q is taken as %v", key, o)
+		}
+	}
 }
 
 // shuffle puts the lines of all three files in a made up order.
