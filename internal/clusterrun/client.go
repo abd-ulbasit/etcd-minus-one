@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/observe"
@@ -34,9 +35,17 @@ type Config struct {
 	Server        string          // https://host:port
 	CA, Cert, Key []byte          // PEM
 	Row           rows.ClusterRow // which object the rounds get and list
+	Image         string          // of every Pod, on the node already
 	Now           func() int64    // record.Clock.Now, or a clock of a test
 	Out           *record.Writer
 
+	// What only a whole run needs. Record sets Out, Metrics and RunID.
+	Metrics *record.Writer
+	RunID   string
+	Dir     string // the folder for the files
+	Health  string // the address of the health check of the kubelet
+	// Sleep waits, or ends early with the error of ctx. nil means the real thing.
+	Sleep func(ctx context.Context, d time.Duration) error
 	// Execute runs a program of the node. nil means the real thing.
 	Execute func(ctx context.Context, out, said io.Writer, name string, args ...string) error
 }
@@ -49,6 +58,13 @@ type Client struct {
 	// showed in the round before. Each gets a get.
 	expected []string
 	onNode   []string
+
+	mu            sync.Mutex        // for marks
+	marks         map[string]int    // how many requests each object got
+	series        map[string]string // the last value written of each series of /metrics
+	scraped       int64             // when /metrics was last read
+	metricsFailed error             // of the last read, nil after a good one
+	metricsLost   error             // the read before the stop of the API server failed
 }
 
 // New takes the certificates. It does not call the server.
@@ -70,10 +86,27 @@ func New(c Config) (*Client, error) {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{admin}}}
 	// A redirect would be a second request that the file does not show.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if c.Sleep == nil {
+		c.Sleep = sleep
+	}
 	if c.Execute == nil {
 		c.Execute = execute
 	}
-	return &Client{config: c, http: &http.Client{Transport: transport, CheckRedirect: noRedirect}}, nil
+	return &Client{config: c, http: &http.Client{Transport: transport, CheckRedirect: noRedirect},
+		marks: map[string]int{}, series: map[string]string{}}, nil
+}
+
+// sleep fails once ctx is done, also when there is nothing left to wait: that ends the run.
+func sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
 }
 
 // requestTimeout is for one request or command and its whole answer. An API server may be slow for
