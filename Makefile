@@ -14,6 +14,7 @@ vet: ## run go vet
 	go vet ./...
 
 test: ## run the Go tests with -race; every package but main needs 85% covered
+	@lab/fetch.sh rules # one test counts the alert names of the chart, and is skipped without it
 	scripts/coverage.sh
 
 coverage-test: ## check that the coverage floor fails when it must
