@@ -55,6 +55,13 @@ stop_stale || { cat "$T/out" >&2; ends "stop failed without a group"; }
 ! alive || ends "stop left a kube-apiserver without a process group"
 [ -e "$T/asked" ] || fail "stop did not end a kube-apiserver without a process group with SIGTERM"
 
+# A "ps" that a signal ended says nothing. That must not read as "another program": see command_of.
+stand_in "exit 0"
+echo 2 >"$T/ps-silent"
+PATH="$T/ps:$PATH" stop_stale || { cat "$T/out" >&2; ends "stop failed because ps was ended by a signal"; }
+[ "$(cat "$T/ps-silent")" = 0 ] || ends "stop did not ask ps three times"
+! alive || ends "stop left a kube-apiserver because ps was ended by a signal"
+
 # A server that ignores SIGTERM. stop waits 70 seconds for it. So that the test does not, stop gets a
 # "sleep" that also moves its clock on, until it has sent SIGKILL.
 hurried() ( # [deaf]: with "deaf", SIGKILL does not arrive either
@@ -78,6 +85,15 @@ stand_in ""
 hurried || { cat "$T/out" >&2; ends "stop failed on a server that ignores SIGTERM"; }
 ! alive || ends "stop left a server that ignores SIGTERM"
 said "did not stop on SIGTERM, killing it"
+
+# A ps that never says anything: stop must fail and keep the pid file, which alone says what is left.
+stand_in "exit 0"
+echo 1000 >"$T/ps-silent"
+! PATH="$T/ps:$PATH" hurried || ends "stop passed although ps said nothing"
+said "no answer from ps about process $other"
+alive || fail "stop ended a process that it knew nothing about"
+[ -f "$LAB/test-stale/apiserver.pid" ] || ends "stop forgot a server that ps said nothing about"
+kill -9 "$other"
 
 stand_in ""
 ! hurried deaf || ends "stop passed although the server is still there"
