@@ -66,6 +66,10 @@ func patchAsGOAnswered(w *world, _ *fired.Report) {
 }
 
 var edgeCases = []rowCase{
+	{"a failed patch of ours is not one of the two", 5, fired.Break, of(5, fired.Break, func(w *world, _ *fired.Report) {
+		w.Cluster.Lines = append(w.Cluster.Lines, record.Request{Start: at(9), End: at(9.1), Who: "one",
+			Op: record.OpUpdate, Resource: dep.resource, Name: dep.name, Mark: "w2", Error: "409"})
+	}), nil},
 	{"the delete began as GO was answered", 1, fired.Break, of(1, fired.Break, func(w *world, _ *fired.Report) {
 		w.event(verbDelete, web0, 12).Start = w.event(verbCreate, marker, 10).End
 	}), []string{"began after GO was created"}},
@@ -77,7 +81,7 @@ var edgeCases = []rowCase{
 	{"our update of a ConfigMap web", 5, fired.Break, of(5, fired.Break, func(w *world, _ *fired.Report) {
 		w.ours(verbUpdate, object{record.ResourceConfigMaps, "web"}, 35, 16)
 	}), nil},
-	{"our patch without a version, beside a delete without one", 5, fired.Break, of(5, fired.Break, func(w *world, _ *fired.Report) {
+	{"only an answer with the version of our patch is that patch", 5, fired.Break, of(5, fired.Break, func(w *world, _ *fired.Report) {
 		w.ourLine("w3", func(q *record.Request) { q.Version = "" })
 		w.req(us, verbDelete, "", cm, 0, 11.5, 11.55)
 		w.call(delOp, cm, 41, 11.51, 11.54)

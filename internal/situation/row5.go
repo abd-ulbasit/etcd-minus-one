@@ -65,6 +65,8 @@ func (s *story) ourPatches(web object) (patches, [2]int64, error) {
 	for i, into := range []**request{&ours.template, &ours.replicas} {
 		q := []record.Request{template[0], replicas[0]}[i]
 		var same []*request
+		// r.start against q.End, not r.end as in checkOurs, on purpose: an answer with our revision
+		// that began while we still waited counts too, though it ended later. Two that fit refuse.
 		for _, r := range s.requests {
 			if r.object == web && r.confirmed && r.version == q.Version && r.start >= q.Start && r.start <= q.End {
 				same = append(same, r)
