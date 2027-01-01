@@ -15,7 +15,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// us is the only client of row 4.
+// us is who asks, as the file says it.
 const us = "client"
 
 // nextMark counts the requests about one object: w1 is its create. Row 5 has two clients.

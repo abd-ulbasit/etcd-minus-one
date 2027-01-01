@@ -28,7 +28,7 @@ func kindOf(resource string) string {
 	case record.ResourceConfigMaps:
 		return "ConfigMap"
 	}
-	return "" // every answer is then refused
+	return "" // an answer of any kind is then refused
 }
 
 func isWorkload(resource string) bool {

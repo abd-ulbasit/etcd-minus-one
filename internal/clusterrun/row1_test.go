@@ -178,8 +178,12 @@ func TestRow1EndsAtARefusal(t *testing.T) {
 		if err := play(config); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%s: error %v", says, err)
 		}
-		if log := f.log(); !strings.Contains(log[len(log)-1], "api P") {
+		log := f.log()
+		if !strings.Contains(log[len(log)-1], "api P") {
 			t.Errorf("%s was refused, and the run went on to %q", says, log[len(log)-1])
+		}
+		if n := strings.Count(strings.Join(log, "\n"), "api PATCH "); n > 1 {
+			t.Errorf("%s was refused, and %d patches were sent", says, n)
 		}
 	}
 }
