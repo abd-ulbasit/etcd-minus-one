@@ -20,10 +20,10 @@ func ClusterNote() string {
 	return "Signals are counters of the API server that grew, warning or error lines of its log, and " +
 		"alerts that fired, between the first request of the row and the restart of the API server. " +
 		"Pending is not fired. Every alert that fired is listed. Apart and not counted are those that fired " +
-		"after a restart, and those pending at the restart: some wait longer than the time looked at, so an " +
-		"answer is one within 20 minutes. A run with a gap in the data of Prometheus, or without our own rule firing, gives " +
-		"no answer about alerts. Gauges are not looked " +
-		"at, and only counters named _total or _count are. An alert that reads a metric of the API " +
+		"after a restart, and those pending at the restart: some wait longer than the time looked at. That " +
+		"restart is at least 20 minutes after the last request. A run with a gap in the data of Prometheus, " +
+		"or without our own rule firing, gives no answer about alerts. Gauges are not looked at, and only " +
+		"counters named _total or _count are. An alert that reads a metric of the API " +
 		"server only through a recording rule is not listed as naming it."
 }
 

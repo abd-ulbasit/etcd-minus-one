@@ -49,7 +49,7 @@ func hear(w Window, readings []record.Reading) Heard {
 	heard := Heard{Fired: Set{}, Unanswered: Set{}, Later: Set{}}
 	heard.Why = gap(w, sorted)
 	heard.Answered = heard.Why == ""
-	heard.Pending = pendingBefore(w.To, sorted)
+	heard.Pending = pendingBefore(w, sorted)
 	for _, r := range sorted {
 		if r.T < w.From {
 			continue
@@ -73,11 +73,12 @@ func hear(w Window, readings []record.Reading) Heard {
 	return heard
 }
 
-// pendingBefore gives what was pending in the last reading up to end. The readings are sorted.
-func pendingBefore(end int64, readings []record.Reading) Set {
+// pendingBefore gives what was pending in the last reading of the window. The readings are sorted.
+// With data false too: what was seen there is listed and not counted.
+func pendingBefore(w Window, readings []record.Reading) Set {
 	var last int64
 	for _, r := range readings {
-		if r.T <= end {
+		if r.T >= w.From && r.T <= w.To {
 			last = r.T
 		}
 	}

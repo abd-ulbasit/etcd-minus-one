@@ -66,7 +66,7 @@ func TestFourAlerts(t *testing.T) {
 	if !reflect.DeepEqual(lines(got.Rows), want) || len(got.After) != 0 {
 		t.Fatalf("got %q", lines(got.Rows))
 	}
-	if who := got.Who(); who != "alerts within 20 minutes: Break (9 of 9 runs gave an answer)" {
+	if who := got.Who(); who != "alerts before the restart of the API server: Break (9 of 9 runs gave an answer)" {
 		t.Fatalf("got %q", who)
 	}
 }
@@ -93,7 +93,7 @@ func TestNoAnswerInOneRun(t *testing.T) {
 		{"nothing measured", runs(0, 0, "A"), runs(0, 0, "A"), runs(0, 0, "A"),
 			"no answer about alerts: 0 of 9 runs gave one (breaks 0 of 3, twins 0 of 3, clean runs 0 of 3)", nil},
 		{"nothing fired", runs(3, 0, "A"), runs(3, 0, "A"), runs(3, 0, "A"),
-			"no alert that every break and no other run raised within 20 minutes (9 of 9 runs gave an answer)", nil},
+			"no alert that every break and no other run raised before the restart of the API server (9 of 9 runs gave an answer)", nil},
 	}
 	for _, c := range cases {
 		got := compare(t, c.breaks, c.twins, c.clean).Alerts
@@ -167,7 +167,7 @@ func TestPendingIsListedAndNeverNoticed(t *testing.T) {
 	if len(got.Pending) != 1 || got.Pending[0].Noticed() {
 		t.Errorf("a pending alert was noticed: %q", lines(got.Pending))
 	}
-	if who := got.Who(); who != "no alert that every break and no other run raised within 20 minutes "+
+	if who := got.Who(); who != "no alert that every break and no other run raised before the restart of the API server "+
 		"(9 of 9 runs gave an answer)" {
 		t.Errorf("got %q", who)
 	}
@@ -267,7 +267,7 @@ func TestCompareClusterWantsThreeOfEach(t *testing.T) {
 
 func TestClusterNote(t *testing.T) {
 	for _, said := range []string{"first request", "restart of the API server", "Pending", "no answer", "Gauges",
-		"recording rule", "after a restart", "pending at the restart", "within 20 minutes"} {
+		"recording rule", "after a restart", "pending at the restart", "at least 20 minutes after the last request"} {
 		if !strings.Contains(ClusterNote(), said) {
 			t.Errorf("the note does not speak of %q: %s", said, ClusterNote())
 		}

@@ -27,18 +27,18 @@ func (p PerVariant) each(of PerVariant, said string) string {
 type AlertRow struct {
 	Name  string
 	Later bool // it fired after the restart, where nothing is made of it
-	// Pending says that it was pending at the restart, and that Fired counts the runs where it was.
+	// Pending says that it was pending at the restart, and that Runs counts the runs where it was.
 	Pending bool
-	// Fired counts among the runs that could tell, which Answered counts: those with an answer, or
-	// after the restart those that had data there.
-	Fired, Answered PerVariant
-	Unanswered      PerVariant // the other runs that saw it fire
+	// Runs counts the runs that saw it, among those that could tell, which Answered counts: those with
+	// an answer, or after the restart those that had data there.
+	Runs, Answered PerVariant
+	Unanswered     PerVariant // the other runs that saw it fire
 }
 
 // Noticed says that every break raised the alert in the window and no other run did. That takes an
 // answer from every run.
 func (r AlertRow) Noticed() bool {
-	return !r.Later && !r.Pending && r.Answered == everyRun && r.Fired == PerVariant{runsPerVariant}
+	return !r.Later && !r.Pending && r.Answered == everyRun && r.Runs == PerVariant{runsPerVariant}
 }
 
 func (r AlertRow) String() string {
@@ -53,7 +53,7 @@ func (r AlertRow) String() string {
 	if r.Noticed() {
 		text += "noticed: "
 	}
-	text += r.Fired.each(r.Answered, said)
+	text += r.Runs.each(r.Answered, said)
 	if !r.Later && r.Answered != everyRun {
 		text += ", of those with an answer"
 	}
@@ -86,9 +86,9 @@ func (a AlertReport) Who() string {
 		}
 	}
 	// An alert that waits longer is not in this answer. The list Pending shows which were waiting.
-	text := "no alert that every break and no other run raised within 20 minutes"
+	text := "no alert that every break and no other run raised before the restart of the API server"
 	if len(names) > 0 {
-		text = "alerts within 20 minutes: " + strings.Join(names, ", ")
+		text = "alerts before the restart of the API server: " + strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("%s (%d of %d runs gave an answer)", text, a.Answered.total(), runsPerVariant+otherRuns)
 }
@@ -143,7 +143,7 @@ func alertReport(groups [3][]Raised) AlertReport {
 				rows[s.Name] = &AlertRow{Name: s.Name}
 			}
 			if couldTell {
-				rows[s.Name].Fired[v]++
+				rows[s.Name].Runs[v]++
 			} else {
 				rows[s.Name].Unanswered[v]++
 			}

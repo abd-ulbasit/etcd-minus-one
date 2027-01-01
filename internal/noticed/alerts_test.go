@@ -240,13 +240,26 @@ func TestPendingAtTheRestart(t *testing.T) {
 			func(s int, _ *record.Reading) bool { return s != 1200 }), alertNamed("A")},
 		{"in a run without an answer", changed(with(heardAll(), 1200, pending("A")),
 			func(s int, r *record.Reading) bool { r.Data = s != 600; return true }), alertNamed("A")},
+		{"of two readings at the same time both count", record.Alerts{Lines: append(
+			with(heardAll(), 1200, pending("A")).Lines,
+			record.Reading{T: at(1200), Data: true, Alerts: record.AlertList{pending("B")}})},
+			Set{{Kind: AlertSignal, Name: "A"}: true, {Kind: AlertSignal, Name: "B"}: true}},
+		{"firing for one Pod, pending for another", with(with(heardAll(), 1200, firing("A")), 1200, pending("A")),
+			alertNamed("A")},
+		{"the last reading has no data", changed(with(heardAll(), 1200, pending("A")),
+			func(s int, r *record.Reading) bool { r.Data = s != 1200; return true }), alertNamed("A")},
+		{"a reading at the first request", record.Alerts{Lines: []record.Reading{
+			{T: at(0), Data: true, Alerts: record.AlertList{pending("A")}}}}, alertNamed("A")},
+		{"the last reading is from before the first request", record.Alerts{Lines: []record.Reading{
+			{T: at(-30), Data: true, Alerts: record.AlertList{pending("A")}}}}, Set{}},
 	}
 	for _, c := range cases {
 		got := hear(window(), c.alerts.Lines)
 		if !reflect.DeepEqual(got.Pending, c.pending) {
 			t.Errorf("%s: pending: got %v, want %v", c.name, got.Pending, c.pending)
 		}
-		if c.name != "fired, not pending" && len(got.Fired) != 0 {
+		fires := c.name == "fired, not pending" || c.name == "firing for one Pod, pending for another"
+		if !fires && len(got.Fired) != 0 {
 			t.Errorf("%s: pending was counted as fired: %v", c.name, got.Fired)
 		}
 	}
