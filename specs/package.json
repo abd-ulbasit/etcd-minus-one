@@ -2,5 +2,5 @@
   "private": true,
   "description": "The Quint model checker, pinned. Run check.sh, not this.",
   "dependencies": { "@informalsystems/quint": "0.35.1" },
-  "overrides": { "tar": "8.1.4" }
+  "overrides": { "tar": "8.2.4" }
 }
