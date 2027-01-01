@@ -239,9 +239,14 @@ planted_unread() {
   rm -f "$CL/nodata"
   "$alerts" stop q >/dev/null
 }
-planted_unread DEFAULT '/cleanup 141/d; s/ PIPE # between/ # between/; s/^  trap .. PIPE$/  :/'
-# Only an old bash, as on a Mac (3.2), hands what it could not write to the next $(...).
-[ "${BASH_VERSINFO[0]}" -ge 4 ] || planted_unread IGNORE '/^  echo >.dev.null # a message/d'
+# A message in the clean-up that does not go through "say".
+for way in DEFAULT IGNORE; do planted_unread "$way" 's/^  stop_child$/&; echo note >\&2/'; done
+# The next two show only with an old bash, as on a Mac (3.2). A newer one cleans up from its EXIT trap
+# after SIGPIPE too, and does not hand what it could not write to the next $(...).
+if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  planted_unread DEFAULT '/cleanup 141/d; s/ PIPE # between/ # between/; s/^  trap .. PIPE$/  :/'
+  planted_unread IGNORE '/^  echo >.dev.null # a message/d'
+fi
 
 # Another folder's containers under our names are refused and left alone.
 for name in em1-q-ksm em1-q-prometheus; do
