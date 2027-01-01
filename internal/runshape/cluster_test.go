@@ -87,6 +87,11 @@ func (t *tale) raceAfterMarker() {
 	case t.is("from the create's revision"):
 		t.put(goMarker, "go")
 		t.raceFrom(webDeploy, created)
+	case t.is("another client before GO was told"):
+		t.put(goMarker, "go") // sent at t.clock, and answered a millisecond later
+		half := t.clock + time.Millisecond/2
+		t.txn(t.second, webDeploy, t.mod[webDeploy], clientv3.OpPut(webDeploy, "early"), false, half, half+time.Microsecond)
+		t.race(webDeploy)
 	default:
 		t.unless("no GO", func() { t.put(goMarker, "go") })
 		t.race(webDeploy)
@@ -131,6 +136,7 @@ func TestClusterTrafficWithAMistakeIsRefused(t *testing.T) {
 		{5, fired.Break, "no GO", "the changes of " + webDeploy},
 		{5, fired.Break, "GO after the race", "the changes of " + webDeploy},
 		{5, fired.Break, "from the create's revision", "want 5, that of the update before GO"},
+		{5, fired.Break, "another client before GO was told", "sent before the client was told of GO"},
 		{4, fired.Break, "updated too", "want"},
 		{7, fired.Break, "four updates", "4 of the 5 updates"},
 		{7, fired.Break, "copy after the create", "did not keep"},

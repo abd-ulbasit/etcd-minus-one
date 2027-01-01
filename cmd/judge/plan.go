@@ -102,9 +102,9 @@ func (p plan) check(o options) error {
 func (o options) planWithoutRow() (plan, error) {
 	switch {
 	case o.variant != "":
-		return plan{}, errors.New("-variant says which run of a row this is, so it needs -row")
+		return plan{}, errors.New("-variant says which run of a row this is, so it needs -row or -cluster-row")
 	case o.etcdCommand != "":
-		return plan{}, errors.New("-etcd-command is only run by row 7, so it needs -row 7")
+		return plan{}, errors.New("-etcd-command is only run by row 7, so it needs -row 7 or -cluster-row 7")
 	}
 	row, err := rows.ByNumber(1)
 	if err != nil {
