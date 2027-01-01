@@ -1,27 +1,27 @@
 package fired
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
-
-	"google.golang.org/grpc/codes"
-
-	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// restoredKey is the key that row 7 creates between the two stops. The row has no flag, so no
-// target says it: docs/milestones/2.md does.
+// restoredKey is the key that row 7 of milestone 2 creates between the two stops. The row has no
+// flag, so no target says it: docs/milestones/2.md does. In a cluster the row names its Pod.
 const restoredKey = "/registry/configmaps/default/ghost"
 
 // checkRestore is for row 7. minus has no flag and alters nothing: lab/etcd.sh stops etcd, copies
 // its folder, and after the create stops it again and puts a copy back. The break puts back the
 // old copy, so etcd goes back to a revision from before the create. The twin puts back a copy
 // made after the second stop, so nothing is lost. A clean run does neither.
-func checkRestore(x index, variant Variant, _ string, _ int64) (Report, error) {
-	create, err := x.confirmedCreate(restoredKey)
+func checkRestore(x index, variant Variant, made string, _ int64) (Report, error) {
+	create, err := x.confirmedCreate(made)
 	if err != nil {
 		return Report{}, err
 	}
+	// A clean run wants no stop. The rule of a cluster for one stop counts fewer, so there it could
+	// only hide one: a stream that was never closed would hide every later stop.
+	x.cluster = x.cluster && variant != Clean
 	stops := x.outages()
 	switch {
 	case variant == Clean && len(stops) != 0:
@@ -41,46 +41,6 @@ func checkRestore(x index, variant Variant, _ string, _ int64) (Report, error) {
 		return Report{}, err
 	}
 	return reportOf(x, create), nil
-}
-
-// outages are the times at which etcd stopped, as the log shows it: a stream that etcd had
-// answered, so it was open there, ended Unavailable, and later a call succeeded. Ends with no
-// such call between them are one stop. A call that only failed had no open stream.
-func (x index) outages() []int64 {
-	var ends []int64
-	for stream, c := range x.closes {
-		if c.Ending != nil && c.Ending.StatusIn == codes.Unavailable.String() &&
-			len(x.flows[flow{stream, record.DirResponse}]) > 0 {
-			ends = append(ends, c.Ending.TIn)
-		}
-	}
-	slices.Sort(ends)
-	var stops []int64
-	var back int64 // when a call had succeeded again after the latest stop
-	for _, end := range ends {
-		if end <= back {
-			continue
-		}
-		if again, found := x.firstSuccessAfter(end); found {
-			stops, back = append(stops, end), again
-		}
-	}
-	return stops
-}
-
-// firstSuccessAfter is when the first call that began after the time was answered. One that was
-// already under way may have been answered by the etcd that was stopping.
-func (x index) firstSuccessAfter(t int64) (int64, bool) {
-	var answers []int64
-	for _, c := range x.clientCalls() {
-		if c.request.TIn > t && c.answered() {
-			answers = append(answers, c.answer.TIn)
-		}
-	}
-	if len(answers) == 0 {
-		return 0, false
-	}
-	return slices.Min(answers), true
 }
 
 // A header may say revision 0, which means that nothing was said. Such a message is passed over.
@@ -111,17 +71,32 @@ func (x index) checkWentBack(create unary) error {
 		create.told().Revision)
 }
 
-// checkNeverBack compares each answer with those that etcd had given before the call began.
+// checkNeverBack compares each answer with those that etcd had given before the call began. A real
+// log has many calls, so it sorts the answers once and keeps the highest revision up to each.
 func (x index) checkNeverBack() error {
 	calls := x.clientCalls()
+	type answered struct {
+		at, revision int64
+		stream       int
+	}
+	earlier := make([]answered, 0, len(calls))
+	for _, c := range calls {
+		earlier = append(earlier, answered{c.answer.TIn, c.told().Revision, c.stream})
+	}
+	slices.SortStableFunc(earlier, func(a, b answered) int { return cmp.Compare(a.at, b.at) })
+	for i := 1; i < len(earlier); i++ {
+		if earlier[i-1].revision > earlier[i].revision {
+			earlier[i].revision, earlier[i].stream = earlier[i-1].revision, earlier[i-1].stream
+		}
+	}
 	for _, later := range calls {
 		revision := later.lowest()
-		for _, earlier := range calls {
-			if revision > 0 && revision < earlier.told().Revision && earlier.answer.TIn < later.request.TIn {
-				return fmt.Errorf("rule: no call is told a lower revision than an answer before it began: "+
-					"stream %d was told %d, stream %d had %d",
-					later.stream, revision, earlier.stream, earlier.told().Revision)
-			}
+		before, _ := slices.BinarySearchFunc(earlier, later.request.TIn,
+			func(a answered, t int64) int { return cmp.Compare(a.at, t) })
+		if revision > 0 && before > 0 && revision < earlier[before-1].revision {
+			return fmt.Errorf("rule: no call is told a lower revision than an answer before it began: "+
+				"stream %d was told %d, stream %d had %d",
+				later.stream, revision, earlier[before-1].stream, earlier[before-1].revision)
 		}
 	}
 	return nil
