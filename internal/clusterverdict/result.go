@@ -108,3 +108,24 @@ type Watch struct {
 	Message     string              `json:"message"`
 	Answer      *record.AuditAnswer `json:"answer"`
 }
+
+// Row is the verdict on the nine folders of a row. "verdict agree -o FILE ROW DIR..." writes it into
+// FILE as JSON. A row that is not Accepted is not done: nothing here can leave a run or a row out.
+type Row struct {
+	Row      int      `json:"row"`
+	Accepted bool     `json:"accepted"`
+	Refusals []string `json:"refusals"`
+	// Runs are the nine, as they were given. Nothing is averaged: every number is that of one run.
+	Runs []Run `json:"runs"`
+	// Disagreements are the answers in which the breaks differ. They do not refuse the row.
+	Disagreements []Disagreement `json:"breaks_disagree"`
+	Commit        string         `json:"commit"`
+	Kubernetes    string         `json:"kubernetes"`
+	Etcd          string         `json:"etcd"`
+}
+
+// Disagreement is a question of a step that the three breaks do not answer alike.
+type Disagreement struct {
+	Step     int `json:"step"`
+	Question int `json:"question"` // 1, 5 or 6
+}
