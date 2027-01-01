@@ -275,7 +275,7 @@ plant 'expected lines' sed "s/ \&\& steps.scrub.outcome == 'success'//"
 plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          ref: main" }'
 plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          repository: somebody/fork" }'
 plant 'expected lines' sed 's/^    types: .*/    types: [labeled]/'
-plant 'expected lines' sed 's/ && 1 || 5 }}$/ \&\& 1 || 9 }}/'
+plant 'expected lines' sed 's/ && 1 || 10 }}$/ \&\& 1 || 20 }}/'
 plant 'expected lines' sed 's/needs: \[changes, specs\]$/needs: changes/'
 # main skips a job only for what tested-tree.sh said, and never the mutation tests.
 plant 'expected lines' sed 's/^      mutants: .*/      mutants: "false"/'
