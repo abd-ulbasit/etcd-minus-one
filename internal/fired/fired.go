@@ -21,6 +21,12 @@
 // Rows 7 and 8 mark no message. Row 7 has no flag: the log shows etcd stopping as streams that
 // end Unavailable. In row 8 the close line says what was done to a refusal: "answered" in the
 // break, "held" in the twin, and it says that etcd refused because the history is compacted.
+//
+// A run in a whole cluster is judged by CheckCluster. There other programs write the same objects.
+// In rows 1 and 5 the target is changed many times, so it also asks which change it was: the first
+// one after a marker object was created. If that were wrong, a run in which another change was
+// hidden or held would be judged as the run of the row. In row 7 the object that the row makes
+// between the two stops is a Pod.
 package fired
 
 import (
@@ -60,6 +66,7 @@ type Want struct {
 	Target  string        // TYPE:KEY, as given to the flag
 	Late    time.Duration // the delay of the twin, 0 for the others
 	hold    time.Duration // the delay of the row, for a break that holds the change
+	after   string        // the key given to -after. Only CheckCluster sets it
 }
 
 // Report is what an accepted log says. Times are those of the log, microseconds since 1970.
@@ -67,6 +74,10 @@ type Want struct {
 // write of the key: in row 5 the update that was confirmed during the hold, or in a clean run the first
 // after the create; in rows 6 and 7 the create; in row 9 the update the read was to show. In row 8
 // they are the revision the first refused read asked for, and when etcd refused it.
+//
+// For rows 1 and 5 of CheckCluster they are those of the target. In row 5 the target is a call,
+// and Revision is what etcd's answer to it says. That is the revision it wrote, except in the
+// twin: etcd refused it there, so it wrote nothing, and this is the revision etcd was at.
 type Report struct {
 	Revision    int64 // of the target: hidden, held, or in a clean run just seen
 	FirstSeen   int64 // when minus first got it
@@ -107,6 +118,9 @@ func CheckRow(log record.Log, row rows.Row, variant Variant) (Report, error) {
 	if !typed {
 		typ, key = "", row.Target // row 8 names a prefix, and row 7 nothing
 	}
+	if row.Flag == "" {
+		key = restoredKey
+	}
 	return check(log, row.Flag, sightings{typ: typ, key: key}, want)
 }
 
@@ -130,10 +144,13 @@ func check(log record.Log, flag string, target sightings, want Want) (Report, er
 	if err := index.checkMessages(rules, want.Variant, target); err != nil {
 		return Report{}, err
 	}
+	if want.after != "" {
+		return index.checkAfter(rules, want, target)
+	}
 	if rules.calls != nil {
 		return rules.calls(index, want.Variant, target.key, want.hold.Microseconds())
 	}
-	seen, err := index.find(target.typ, target.key)
+	seen, err := index.find(target)
 	if err != nil {
 		return Report{}, err
 	}
@@ -162,7 +179,8 @@ func checkWant(want Want) (typ, key string, err error) {
 }
 
 func checkSetting(got *record.Setting, flag string, want Want) error {
-	expected := record.Setting{Flag: flag, Target: want.Target, LateUS: want.Late.Microseconds()}
+	expected := record.Setting{Flag: flag, Target: want.Target, LateUS: want.Late.Microseconds(),
+		After: want.after}
 	if want.Variant == Clean {
 		expected = record.Setting{}
 	}
