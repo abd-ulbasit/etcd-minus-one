@@ -205,3 +205,49 @@ func TestAGetOfAnObjectIsNoGetOfAPod(t *testing.T) {
 	m.editNode(302, extra("ghost", "w1"))
 	wantHoles(t, "ghost", m, "which the node named")
 }
+
+// A restart that nobody asked for just before a stop of ours does not show after it: the new start
+// is taken for ours, and etcd even counts its attempts from 0 again. So the last reading of the
+// programs before each stop must be there.
+func TestLastReadingBeforeAStop(t *testing.T) {
+	const last = "the last reading of the programs before our stop"
+	const failed = "the reading of the programs failed"
+	// etcd restarts by itself at 30, and the two readings until our second outage, at 40, fail.
+	m := build(t, row7Twin())
+	failPrograms(m.roundAt(32))
+	failPrograms(m.roundAt(37))
+	wantHoles(t, "etcd", m, fromThenOn(0, last)...)
+	// The controller manager restarts before the first outage, at 10, and again after it.
+	m = build(t, row7Twin())
+	m.programsFrom(at(20), restarted["controller manager"](at(20)))
+	failPrograms(m.roundAt(7))
+	wantHoles(t, "the controller manager", m, fromThenOn(0, last)...)
+	// Before the restarts of the API server and of the kubelet. These rounds count as well.
+	m = build(t, row1())
+	failPrograms(m.roundAt(397))
+	wantHoles(t, "the API server", m, failed, last, last)
+	m = build(t, row1())
+	failPrograms(m.roundAt(797))
+	wantHoles(t, "the kubelet", m, "", failed, last)
+	// A round that ends as the stop begins is before it.
+	m = build(t, row7Twin())
+	m.roundAt(37).End = at(40)
+	failPrograms(m.roundAt(37))
+	wantHoles(t, "ends as it begins", m, fromThenOn(0, last)...)
+}
+
+// An early failed reading with a good one between it and the next stop costs nothing.
+func TestEarlierReadingBeforeAStop(t *testing.T) {
+	for _, second := range []float64{2, 32} {
+		m := build(t, row7Twin())
+		failPrograms(m.roundAt(second))
+		wantHoles(t, "not the last", m)
+	}
+}
+
+// Without any reading before a stop there is no last one that succeeded.
+func TestNoReadingBeforeAStop(t *testing.T) {
+	m := build(t, row7Twin())
+	m.without(0, 10)
+	wantHoles(t, "none", m, fromThenOn(0, "there is no reading of the programs before our stop")...)
+}

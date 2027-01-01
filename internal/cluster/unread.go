@@ -27,6 +27,26 @@ func (r *run) unread(step int) string {
 	return ""
 }
 
+// readBeforeStops wants the last reading of the programs before each stop of ours. After the stop a
+// new start is taken for ours, so a restart that nobody asked for just before it would not be seen.
+func (r *run) readBeforeStops() {
+	for _, s := range r.stops() {
+		var last *record.Asked
+		for _, rd := range r.rounds {
+			if rd.End <= s.start {
+				last = &rd.Programs.Asked
+			}
+		}
+		switch {
+		case last == nil:
+			r.addTrouble(s.start, "there is no reading of the programs before our stop at %d", s.start)
+		case !last.OK:
+			r.addTrouble(last.Start, "the last reading of the programs before our stop at %d failed: %s",
+				s.start, last.Error)
+		}
+	}
+}
+
 // notBetween finds a round whose node was not read after both lists before and ahead of both
 // lists after. Only then may a Pod about which the lists differ run or not.
 func (r *run) notBetween(step int) string {
