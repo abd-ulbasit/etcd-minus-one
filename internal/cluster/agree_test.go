@@ -237,12 +237,17 @@ func TestNoNumberAfterNothing(t *testing.T) {
 	}
 }
 
-// A restart may begin between the two lists of a round. Each comparison belongs to the step of its
-// own lists.
+// Each comparison belongs to the step of its own lists. A round that a restart begins in the middle
+// of is refused, so the two can differ only in what is asked at the very moment it begins.
 func TestRoundOfTwoStepsIsComparedInBoth(t *testing.T) {
 	m := build(t, row1())
-	m.restarts[0].Start = at(397.05)
-	differing(m.roundAt(397), sets)
+	m.restarts[0].Start = at(397.9)
+	rd := m.roundAt(397)
+	for _, a := range []*record.Asked{&rd.Before.Objects.Asked, &rd.Node.Asked, &rd.Programs.Asked,
+		&rd.After.Pods.Asked, &rd.After.Objects.Asked} {
+		a.Start, a.End = at(397.9), at(397.9)
+	}
+	differing(rd, sets)
 	if got := m.judge(); got.Steps[1].Agrees.Verdict != N {
 		t.Errorf("%+v", got.Steps[1].Agrees)
 	}

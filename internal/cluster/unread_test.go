@@ -35,16 +35,28 @@ func TestNodeReadingFailed(t *testing.T) {
 	}
 }
 
-// The programs are read in every round, and a restart is judged at any time.
+// A failed reading of the programs is a hole where the round counts, as one of the node is. A
+// later reading shows every restart by its attempt and start.
 func TestProgramReadingFailed(t *testing.T) {
 	const failed = "the reading of the programs failed"
-	for second, step := range map[float64]int{2: 0, 302: 0, 402: 1, 702: 1, 802: 2, 1052: 2} {
-		m := build(t, row1())
-		rd := m.roundAt(second)
-		rd.Programs = record.ProgramReading{Asked: record.Asked{Start: rd.Programs.Start, End: rd.Programs.End,
-			Error: "no answer"}}
-		wantHoles(t, "programs", m, fromStep(step, failed)...)
+	for _, w := range waits {
+		for after, reason := range map[int64]string{at(179): "", at(180) - 1: "", at(180): failed, at(181): failed} {
+			m := build(t, w.row())
+			failPrograms(m.placeRound(at(w.from) + after))
+			wantHoles(t, w.name, m, fromStep(w.step, reason)...)
+		}
 	}
+	// While we have a program stopped no round counts, however late that is.
+	for _, second := range []float64{402, 457, 802} {
+		m := build(t, row1())
+		failPrograms(m.roundAt(second))
+		wantHoles(t, "during our restart", m)
+	}
+}
+
+func failPrograms(rd *record.Round) {
+	rd.Programs = record.ProgramReading{Asked: record.Asked{Start: rd.Programs.Start, End: rd.Programs.End,
+		Error: "no answer"}}
 }
 
 func TestNodeBetweenTheLists(t *testing.T) {

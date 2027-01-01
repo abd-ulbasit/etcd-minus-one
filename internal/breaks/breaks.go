@@ -30,12 +30,14 @@ const breakHold = 2 * time.Second
 type Flag struct {
 	Name, Type, Key string // "skip-change", "DELETE", "/registry/configmaps/default/ghost"
 	Late            time.Duration
+	After           string // the flag ignores its target until this key was created, see after.go
 }
 
-// Parse reads the value of the skip-change flag, TYPE:KEY, and the delay of its twin.
+// Parse reads the value of the skip-change flag, TYPE:KEY, and the delay of its twin. The type
+// UPDATE is for -after only, see Alone.
 func Parse(value string, late time.Duration) (Flag, error) {
 	typ, key, _ := strings.Cut(value, ":")
-	if _, known := mvccpb.Event_EventType_value[typ]; !known || key == "" {
+	if _, known := mvccpb.Event_EventType_value[typ]; !known && typ != "UPDATE" || key == "" {
 		return Flag{}, fmt.Errorf("reading the flag value %q: want PUT:key or DELETE:key", value)
 	}
 	return withDelay(Flag{Name: record.FlagSkipChange, Type: typ, Key: key}, late)
@@ -122,6 +124,7 @@ type Break struct {
 	revision int64     // of the picked change, or for -stale-read the one before the update
 	seen     time.Time // when it was first seen
 	lost     lostWrite // for -lose-write
+	marker   marker    // for -after
 }
 
 // New returns a break for one flag.
@@ -142,6 +145,9 @@ func New(f Flag) *Break {
 		}
 	default:
 		b.Watch = watch
+	}
+	if f.After != "" {
+		b.gate()
 	}
 	return b
 }
@@ -180,6 +186,9 @@ func (s *Stream) Step(now time.Time, response []byte) ([]Out, error) {
 	if s.b.flag.Name == record.FlagLoseWrite {
 		return s.hideLost(now, response, decoded.Events)
 	}
+	if err := s.b.awaitMarker(decoded.Events); err != nil {
+		return nil, err
+	}
 	matched, count := s.b.match(now, decoded.Events)
 	// The twin is the same for every flag: the change and what is behind it are late.
 	if s.b.flag.Late > 0 {
@@ -216,7 +225,7 @@ func (b *Break) match(now time.Time, events []*mvccpb.Event) (matched []bool, co
 	matched = make([]bool, len(events))
 	for i, e := range events {
 		sameKey := string(e.GetKv().GetKey()) == b.flag.Key
-		if !b.found && sameKey && is(e, b.flag.Type) {
+		if !b.found && sameKey && is(e, b.flag.Type) && b.past(e.GetKv().GetModRevision()) {
 			b.found, b.revision, b.seen = true, e.GetKv().GetModRevision(), now
 		}
 		if b.found && sameKey && e.GetKv().GetModRevision() == b.revision {

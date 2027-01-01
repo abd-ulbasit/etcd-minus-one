@@ -12,10 +12,10 @@ import (
 
 // Question 5: the node runs what was asked for.
 
-// runs is question 5 for one step, and the rounds in which the node was not as asked. One wrong
+// nodeRuns is question 5 for one step, and the rounds in which the node was not as asked. One wrong
 // round that counts is a "no". One that is too early to count still puts off the time from which
 // all was right.
-func (r *run) runs(step int) (questions.Result, map[int]bool) {
+func (r *run) nodeRuns(step int) (questions.Result, map[int]bool) {
 	result, wrong := yes(), map[int]bool{}
 	for i, rd := range r.rounds {
 		if !rd.Node.OK || r.stepOf(rd.Node.Start) != step {

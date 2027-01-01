@@ -251,7 +251,7 @@ func TestNoDifferenceToSee(t *testing.T) {
 // round that does not count makes no pair with one that does.
 func TestSecondRoundDoesNotCount(t *testing.T) {
 	m := build(t, row7())
-	m.outages[1] = record.Outage{What: record.WhatPutBackOld, Start: at(302.5), Ready: at(310)}
+	m.outages[1] = record.Outage{What: record.WhatPutBackOld, Start: at(302), Ready: at(310)}
 	m.getNothing("stray")
 	for _, second := range []float64{297, 302} {
 		m.editNode(second, extra("stray", "w1"))

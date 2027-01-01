@@ -2,10 +2,10 @@ package cluster
 
 import "github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 
-// agrees is question 6 for one step, and the rounds with an answer that is not right. Get and list
+// getAndList is question 6 for one step, and the rounds with an answer that is not right. Get and list
 // count from 30 seconds after our last request, but every round is looked at for the time from
 // which all were right.
-func (r *run) agrees(step int) (questions.Result, map[int]bool) {
+func (r *run) getAndList(step int) (questions.Result, map[int]bool) {
 	result, wrong := yes(), map[int]bool{}
 	for i, rd := range r.rounds {
 		for _, c := range comparisons(rd) {

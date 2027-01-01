@@ -28,7 +28,8 @@ func (r *run) longRestart(step int) string {
 }
 
 // gap looks for a time without a round, not counting our stops. It counts against the step in
-// which it began and the one in which it ended.
+// which it began and the one in which it ended. A round that takes as long is such a time too: it
+// looked at the cluster at its two ends only.
 func (r *run) gap(step int) string {
 	last := r.firstRequest
 	for _, rd := range r.rounds {
@@ -37,6 +38,9 @@ func (r *run) gap(step int) string {
 		}
 		if r.outside(last, rd.Start) > longestGap && (r.stepOf(last) == step || r.stepOf(rd.Start) == step) {
 			return fmt.Sprintf("more than 30 seconds without a round before %d", rd.Start)
+		}
+		if r.stepOf(rd.Start) == step && r.outside(rd.Start, rd.End) > longestGap {
+			return fmt.Sprintf("the round at %d took more than 30 seconds", rd.Start)
 		}
 		last = rd.End
 	}

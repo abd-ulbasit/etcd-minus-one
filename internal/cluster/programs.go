@@ -90,6 +90,25 @@ func (r *run) follow(p program) {
 		}
 		before = now
 	}
+	r.notStarted(p, used)
+}
+
+// notStarted finds a stop of ours that no reading shows a new start after. Then nothing was
+// restarted, and what comes from there on is not what the step is meant to show.
+func (r *run) notStarted(p program, used map[stop]bool) {
+	for _, s := range p.ours {
+		if !used[s] {
+			r.addTrouble(s.start, "%s has no new start after we stopped it at %d", called(p.name), s.start)
+		}
+	}
+}
+
+// called is a program as a reason names it. etcd and minus are names of their own.
+func called(name string) string {
+	if name == "etcd" || name == "minus" {
+		return name
+	}
+	return "the " + name
 }
 
 // newAttempt wants a new attempt to be of a stop of ours, or of the lease.
@@ -101,7 +120,7 @@ func (r *run) newAttempt(p program, before, now state, used map[stop]bool) {
 	i := within(p.ours, now.start, now.start)
 	// An attempt that rose by two says that one of them was not seen.
 	if i < 0 || used[p.ours[i]] || now.attempt > before.attempt+1 {
-		r.addTrouble(now.start, "the %s has a new attempt or start time at %d, which nobody asked for", p.name, now.start)
+		r.addTrouble(now.start, "%s has a new attempt or start time at %d, which nobody asked for", called(p.name), now.start)
 		return
 	}
 	used[p.ours[i]] = true
@@ -114,7 +133,7 @@ func (r *run) notRunning(p program, asked record.Asked, ranBefore bool) {
 		return
 	}
 	if within(p.lease, asked.Start, asked.End) < 0 {
-		r.addTrouble(asked.Start, "the %s did not run at %d, and we had not stopped it", p.name, asked.Start)
+		r.addTrouble(asked.Start, "%s did not run at %d, and we had not stopped it", called(p.name), asked.Start)
 		return
 	}
 	if ranBefore {

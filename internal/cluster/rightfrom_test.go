@@ -163,7 +163,7 @@ func TestRightFromAfterARoundWithoutAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, wrong := r.runs(0)
+	_, wrong := r.nodeRuns(0)
 	if got := r.rightFrom(0, wrong); got != at(307) {
 		t.Errorf("right from %d", got)
 	}

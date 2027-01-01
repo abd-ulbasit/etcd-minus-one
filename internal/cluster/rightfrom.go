@@ -4,6 +4,7 @@ import "slices"
 
 // rightFrom gives when the first round began from which on every answer in a step was right, or 0.
 // wrong has, for each question, the rounds with an answer that is not, by their place in answers.
+// A get, list or reading that failed early is no answer, so no wrong one: its round counts as right.
 func (r *run) rightFrom(step int, wrong ...map[int]bool) int64 {
 	var began []int64 // when each round of the step was first asked
 	lastWrong := int64(0)

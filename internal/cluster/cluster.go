@@ -40,8 +40,9 @@ type StepReport struct {
 	Agrees    questions.Result // question 6
 	// RightFrom is when the first round began from which on every answer in the step, to all three
 	// questions, was right, also before it counted. The pair after an outage counts as a round. A
-	// difference between the node and the lists that only one round shows is not a wrong answer. It
-	// is 0 when the last round has a wrong answer, and when the step has a hole.
+	// difference between the node and the lists that only one round shows is not a wrong answer, and
+	// neither is a get, list or reading that failed before it counted. It is 0 when the last round
+	// has a wrong answer, and when the step has a hole.
 	RightFrom int64
 	// Restarts are those of the controller manager and the scheduler that are excused.
 	Restarts []Restart
@@ -80,8 +81,8 @@ func (r *run) judge(step int) StepReport {
 	} else {
 		var wrong1, wrong5, wrong6 map[int]bool
 		report.Confirmed, wrong1 = r.confirmed(step)
-		report.Runs, wrong5 = r.runs(step)
-		report.Agrees, wrong6 = r.agrees(step)
+		report.Runs, wrong5 = r.nodeRuns(step)
+		report.Agrees, wrong6 = r.getAndList(step)
 		report.RightFrom = r.rightFrom(step, wrong1, wrong5, wrong6)
 	}
 	report.Restarts, report.Numbers = r.restarted[step], r.numbers(step)

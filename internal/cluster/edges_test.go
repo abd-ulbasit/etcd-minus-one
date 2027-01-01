@@ -122,7 +122,8 @@ func TestHoleAndWrongAnswer(t *testing.T) {
 func TestAnswerAcrossTwoSteps(t *testing.T) {
 	m := build(t, row1())
 	rd := m.roundAt(397)
-	rd.End, rd.Gets[0].End = at(400.5), at(400.5)
+	// The round ends as the restart of the API server begins: that moment is of step 2.
+	rd.End, rd.Gets[0].End = at(400), at(400)
 	editGet(&rd.Gets[0], gone)
 	if got := verdicts(m.judge()); got != only(0, N) {
 		t.Errorf("%+v", m.judge().Steps)
@@ -256,12 +257,14 @@ func TestRightFromWithAPair(t *testing.T) {
 	}
 }
 
-// A round in which the API server is restarted: its answers asked before are of step 1, those
-// asked from then on of step 2, in whatever order the round has them.
+// A get asked at the very moment the restart of the API server begins is of step 2, and the rest of
+// its round, which ends then, is of step 1, in whatever order the round has them.
 func TestRoundAcrossTwoSteps(t *testing.T) {
 	m := build(t, row1())
-	m.restarts[0].Start = at(397.25)
-	editGet(&m.roundAt(397).Gets[1], gone)
+	m.restarts[0].Start = at(397.9)
+	get := &m.roundAt(397).Gets[1]
+	get.Start, get.End = at(397.9), at(397.9)
+	editGet(get, gone)
 	if got := verdicts(m.judge()); got != only(1, N) {
 		t.Errorf("%+v", m.judge().Steps)
 	}
