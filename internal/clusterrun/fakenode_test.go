@@ -60,7 +60,13 @@ func psJSON(all []box) string {
 }
 
 // containers sets what crictl ps says: the four programs and these.
-func (f *fakeNode) containers(more ...box) { f.put("ps.json", psJSON(append(statics(), more...))) }
+func (f *fakeNode) containers(more ...box) {
+	all := statics()
+	if f.born != 0 {
+		all[0].created = f.born
+	}
+	f.put("ps.json", psJSON(append(all, more...)))
+}
 
 type sandbox struct{ id, namespace, name, mark string }
 

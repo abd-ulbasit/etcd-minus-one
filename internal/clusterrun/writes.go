@@ -46,6 +46,14 @@ func (c *Client) create(ctx context.Context, resource, name, mounts string) (rec
 	return q, err
 }
 
+// update adds the mark of the request to an object, with a merge patch: the marks before it stay.
+func (c *Client) update(ctx context.Context, resource, name string) (record.Request, error) {
+	mark := c.nextMark(resource, name)
+	patch := map[string]any{"metadata": map[string]any{"annotations": annotated(mark)}}
+	return c.write(ctx, record.Request{Op: record.OpUpdate, Resource: resource, Name: name, Mark: mark},
+		http.MethodPatch, namespace+resource+"/"+name, patch, nil)
+}
+
 // podSpec is a Pod of the node's pause image. It asks for no token of a service account.
 func (c *Client) podSpec(mounts string) map[string]any {
 	pause := map[string]any{"name": "pause", "image": c.config.Image, "imagePullPolicy": "Never"}

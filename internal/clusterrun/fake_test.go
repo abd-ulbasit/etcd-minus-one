@@ -49,6 +49,7 @@ type fakeNode struct {
 	// bodies are those of the creates and patches, as they came.
 	bodies []string
 	out    string // the cluster.jsonl of a test that makes its own client
+	born   int64  // when the API server was created, if not long ago
 	// connections counts those the server accepted.
 	connections atomic.Int64
 }

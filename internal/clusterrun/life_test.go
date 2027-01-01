@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -71,7 +73,7 @@ func (f *fakeNode) live(what string, w http.ResponseWriter, r *http.Request) boo
 			return true
 		}
 		io.WriteString(w, "# TYPE a counter\na_total{x=\"1\"} 1\nb_bucket{le=\"1\"} 2\n")
-	case f.life.creates && r.Method == http.MethodPost:
+	case f.life.creates && (r.Method == http.MethodPost || r.Method == http.MethodPatch):
 		f.change(w, r)
 	default:
 		return false
@@ -115,7 +117,7 @@ func (f *fakeNode) healthz(w http.ResponseWriter) {
 	io.WriteString(w, "ok")
 }
 
-// change is a create.
+// change is a create, or a merge patch of a ConfigMap.
 func (f *fakeNode) change(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	var asked struct {
@@ -134,6 +136,10 @@ func (f *fakeNode) change(w http.ResponseWriter, r *http.Request) {
 		store, kind = f.pods, "Pod"
 	}
 	name, annotations := asked.Metadata.Name, asked.Metadata.Annotations
+	if r.Method == http.MethodPatch {
+		f.patch(w, path.Base(r.URL.Path), annotations)
+		return
+	}
 	if name == f.life.refused {
 		reply(w, 500, map[string]any{"kind": "Status", "message": "etcdserver: request timed out"})
 		return
@@ -144,6 +150,15 @@ func (f *fakeNode) change(w http.ResponseWriter, r *http.Request) {
 		f.run(name)
 	}
 	reply(w, 201, store[name])
+}
+
+// patch adds the annotations to a ConfigMap.
+func (f *fakeNode) patch(w http.ResponseWriter, name string, annotations map[string]string) {
+	meta := f.maps[name]["metadata"].(map[string]any)
+	all := maps.Clone(meta["annotations"].(map[string]string))
+	maps.Copy(all, annotations)
+	f.maps[name] = f.object("ConfigMap", name, all)
+	reply(w, 200, f.maps[name])
 }
 
 // run lets the node run a Pod that was created.
