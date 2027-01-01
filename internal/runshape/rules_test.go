@@ -57,7 +57,7 @@ func TestRulesFindWhatTheyLookForInTheFirstRequest(t *testing.T) {
 	restore := whole(7, fired.Twin)
 	created := slices.IndexFunc(restore.requests, func(r request) bool { return r.wrote(Ghost) })
 	restore.requests = restore.requests[created:]
-	err := restored(restore)
+	err := restored(restore, Ghost)
 	if want := "0 of the 5 updates of " + Keep + " between the copy and the create of " + Ghost; err == nil ||
 		err.Error() != want {
 		t.Errorf("the create of row 7 first: got %v", err)

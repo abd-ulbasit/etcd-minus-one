@@ -23,7 +23,7 @@ func CheckCluster(log record.Log, row rows.ClusterRow, variant Variant) (Report,
 	case !waits && row.Flag == record.FlagEarlyProgress:
 	case !waits && row.Flag == "":
 		var err error
-		if key, err = podOfTheRow(row); err != nil {
+		if key, err = row.PodKey(); err != nil {
 			return Report{}, err
 		}
 	default:
@@ -35,20 +35,4 @@ func CheckCluster(log record.Log, row rows.ClusterRow, variant Variant) (Report,
 		want.Late = row.Late
 	}
 	return check(log, row.Flag, sightings{typ: typ, key: key}, want)
-}
-
-// podOfTheRow is the key of the Pod that the row without a flag makes between the two stops. keep
-// is there before every row.
-func podOfTheRow(row rows.ClusterRow) (string, error) {
-	var names []string
-	for _, pod := range row.Pods {
-		if pod.Name != "keep" {
-			names = append(names, pod.Name)
-		}
-	}
-	if len(names) != 1 || names[0] == "" {
-		return "", fmt.Errorf("rule: a row without a flag names one Pod beside keep: row %d names %q",
-			row.Number, names)
-	}
-	return "/registry/pods/default/" + names[0], nil
 }

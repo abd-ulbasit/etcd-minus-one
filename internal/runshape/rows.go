@@ -19,7 +19,7 @@ var shapes = map[int]func(view) error{
 	4: createdOnly,
 	5: twoFromOneRevision,
 	6: createdThenRead,
-	7: restored,
+	7: func(h view) error { return restored(h, Ghost) },
 	8: oldListAfterCompaction,
 	9: updatedThenReadTwice,
 }
@@ -59,9 +59,11 @@ func kinds(changes []model.PersistedEvent) []string {
 	return names
 }
 
-func (h view) wantChanges(want ...string) error {
-	if got := kinds(h.changesOf(Ghost)); !slices.Equal(got, want) {
-		return fmt.Errorf("the changes of %s are %q, want %q", Ghost, got, want)
+func (h view) wantChanges(want ...string) error { return h.wantChangesOf(Ghost, want...) }
+
+func (h view) wantChangesOf(key string, want ...string) error {
+	if got := kinds(h.changesOf(key)); !slices.Equal(got, want) {
+		return fmt.Errorf("the changes of %s are %q, want %q", key, got, want)
 	}
 	return nil
 }

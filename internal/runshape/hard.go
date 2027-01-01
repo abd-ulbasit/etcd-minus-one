@@ -17,39 +17,48 @@ import (
 // The rules of rows 5, 7 and 8, which look at more than the changes of ghost.
 
 // twoFromOneRevision is row 5: two clients update ghost from the same revision, half a second apart,
-// and both are stored in the end. Where minus holds the first, the second was sent before it was back.
-// In a clean run nothing holds the first, so it is normally back by then.
+// and both are stored in the end.
 func twoFromOneRevision(h view) error {
-	var writes []request // the updates of ghost, also a refused one
+	if _, err := h.checkRace(Ghost, 0); err != nil {
+		return err
+	}
+	return h.wantChanges("create", "update", "update")
+}
+
+// checkRace looks at the updates of the key that were sent after the time since. Where minus holds
+// the first, the second was sent before it was back. In a clean run nothing holds the first, so it
+// is normally back by then. It returns the revision that both name.
+func (h view) checkRace(key string, since int64) (int64, error) {
+	var writes []request // also a refused one
 	for _, r := range h.requests {
-		if _, put := r.putOf(Ghost); put && r.from() > 0 {
+		if _, put := r.putOf(key); put && r.from() > 0 && r.call > since {
 			writes = append(writes, r)
 		}
 	}
 	other := slices.IndexFunc(writes, func(r request) bool { return r.client != writes[0].client })
 	if other < 0 {
-		return fmt.Errorf("only one client updated %s", Ghost)
+		return 0, fmt.Errorf("only one client updated %s", key)
 	}
 	first, second := writes[0], writes[other]
 	switch {
 	case first.from() != second.from():
-		return fmt.Errorf("the two updates start from revisions %d and %d, not from one", first.from(), second.from())
+		return 0, fmt.Errorf("the two updates start from revisions %d and %d, not from one", first.from(), second.from())
 	case second.call-first.call < Apart.Nanoseconds():
-		return fmt.Errorf("the second update was sent less than %v after the first", Apart)
+		return 0, fmt.Errorf("the second update was sent less than %v after the first", Apart)
 	case h.variant != fired.Clean && second.call >= first.ret:
-		return errors.New("the second update was sent after the first came back, so they were never both in flight")
+		return 0, errors.New("the second update was sent after the first came back, so they were never both in flight")
 	}
-	return h.wantChanges("create", "update", "update")
+	return first.from(), nil
 }
 
-// restored is row 7. After the old copy is put back, what etcd stored no longer holds what was
-// written after that copy was made: that is all that says where the copy was. So in the break exactly
-// the 5 updates of keep and the create of ghost are missing. In a twin or a clean run nothing is,
-// and where their copy was made cannot be seen here.
-func restored(h view) error {
-	created := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(Ghost) })
+// restored is row 7, and made is the key that is created between the two stops. After the old copy is
+// put back, what etcd stored no longer holds what was written after that copy was made: that is all
+// that says where the copy was. So in the break exactly the 5 updates of keep and the create of made
+// are missing. In a twin or a clean run nothing is, and where their copy was made cannot be seen here.
+func restored(h view, made string) error {
+	created := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(made) })
 	if created < 0 {
-		return fmt.Errorf("no client was told that %s was created", Ghost)
+		return fmt.Errorf("no client was told that %s was created", made)
 	}
 	between := 0
 	for _, r := range h.requests[:created] {
@@ -58,20 +67,20 @@ func restored(h view) error {
 		}
 	}
 	if between != 5 {
-		return fmt.Errorf("%d of the 5 updates of %s between the copy and the create of %s", between, Keep, Ghost)
+		return fmt.Errorf("%d of the 5 updates of %s between the copy and the create of %s", between, Keep, made)
 	}
-	if err := h.checkGoneOn(created); err != nil {
+	if err := h.checkGoneOn(created, made); err != nil {
 		return err
 	}
-	return h.checkLost()
+	return h.checkLost(made)
 }
 
-// checkGoneOn wants the read of ghost that follows the put-back, and the 20 writes of keep after it.
-func (h view) checkGoneOn(created int) error {
+// checkGoneOn wants the read of made that follows the put-back, and the 20 writes of keep after it.
+func (h view) checkGoneOn(created int, made string) error {
 	rest := h.requests[created+1:]
-	read := slices.IndexFunc(rest, func(r request) bool { return r.got(Ghost) })
+	read := slices.IndexFunc(rest, func(r request) bool { return r.got(made) })
 	if read < 0 {
-		return fmt.Errorf("no read of %s after its create", Ghost)
+		return fmt.Errorf("no read of %s after its create", made)
 	}
 	writes := 0
 	for _, r := range rest[read+1:] {
@@ -87,14 +96,14 @@ func (h view) checkGoneOn(created int) error {
 
 // checkLost compares what the clients were told was written with what etcd stored. Every put of
 // the traffic has a value of its own on its key, or is the same write twice.
-func (h view) checkLost() error {
+func (h view) checkLost(made string) error {
 	kept := map[model.PutOptions]bool{}
 	for _, event := range h.changes {
 		kept[model.PutOptions{Key: event.Key, Value: event.Value}] = true
 	}
 	var lost []string
 	for _, r := range h.requests {
-		for _, key := range []string{Keep, Ghost} {
+		for _, key := range []string{Keep, made} {
 			put, _ := r.putOf(key)
 			if r.wrote(key) && !kept[put] {
 				lost = append(lost, key+"="+put.Value.Value)
@@ -106,7 +115,7 @@ func (h view) checkLost() error {
 		for i := range 5 {
 			want = append(want, fmt.Sprintf("%s=before-%d", Keep, i))
 		}
-		want = append(want, Ghost+"=v1")
+		want = append(want, made+"=v1")
 	}
 	if !slices.Equal(lost, want) {
 		return fmt.Errorf("confirmed writes that etcd did not keep: %q, want %q", lost, want)

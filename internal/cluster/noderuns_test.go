@@ -145,7 +145,12 @@ func (m *made) placeRound(t int64) *record.Round {
 	if i < 0 {
 		i = len(m.rounds)
 	}
-	rd := m.rounds[i-1]
+	// The round that is copied has to be one that was answered.
+	from := i - 1
+	for !m.rounds[from].Before.Pods.OK {
+		from++
+	}
+	rd := m.rounds[from]
 	shift(&rd, t-(rd.Node.Start-rd.Start))
 	m.rounds = slices.DeleteFunc(m.rounds, func(o record.Round) bool { return o.End >= rd.Start && o.Start <= rd.End })
 	at := slices.IndexFunc(m.rounds, func(o record.Round) bool { return o.Start > rd.Start })

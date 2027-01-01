@@ -46,16 +46,18 @@ func (t *tale) get(key string) {
 }
 
 // read is the get of ghost that a rule of a row looks for.
-func (t *tale) read() {
+func (t *tale) read() { t.readOf(Ghost) }
+
+func (t *tale) readOf(made string) {
 	call, ret := t.next()
-	key, end, revision, err := Ghost, "", int64(0), error(nil)
+	key, end, revision, err := made, "", int64(0), error(nil)
 	switch {
 	case t.is("read of another key"):
 		key = Keep
 	case t.is("read at an old revision"):
 		revision = t.revision - 1
 	case t.is("read is a list"):
-		end = Ghost + "0"
+		end = made + "0"
 	case t.is("read failed"):
 		err = rpctypes.ErrTimeout
 	}
@@ -185,7 +187,7 @@ var tales = map[int]func(*tale){
 	},
 	5: (*tale).twoUpdates,
 	6: (*tale).createThenRead,
-	7: (*tale).restore,
+	7: func(t *tale) { t.restore(Ghost) },
 	8: (*tale).compacted,
 	9: func(t *tale) {
 		t.unless("no update", func() { t.put(Ghost, "v2") })
