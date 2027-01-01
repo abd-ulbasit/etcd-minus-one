@@ -37,6 +37,13 @@ kind_yaml() { # FILE FOLDER: the node's folder is written into it as it is, in o
   grep -qF -- "hostPath: \"$2\", containerPath: /em1}" "$1" || bad "kind.yaml does not mount $2: $(grep -m1 hostPath "$1")"
 }
 
+# log_limit_set FILE: the patch for the kubelet sets the limit of a container's log. That it reaches the
+# kubelet is checked on a real cluster only.
+log_limit_set() {
+  grep -A1 -xF '    kind: KubeletConfiguration' "$1" | grep -qxF '    containerLogMaxSize: "1000Mi"' ||
+    bad "the kubelet's patch does not set containerLogMaxSize: $1"
+}
+
 # shellcheck disable=SC2016 # the stand-ins and sed expand what stands in single quotes
 quick_up() {
   local PATH=$T/stand:$PATH want dir
@@ -58,6 +65,11 @@ while [ "$1" != -o ]; do shift; done; echo kind >"$2"'
   kind_yaml "$dir/kind.yaml" "$dir/node"
   sed 's/hostPath: "\([^"]*\)"/hostPath: ""\1""/' "$dir/kind.yaml" >"$T/kind.planted"
   caught "kind.yaml does not mount" kind_yaml "$T/kind.planted" "$dir/node"
+  log_limit_set "$dir/kind.yaml"
+  sed '/containerLogMaxSize:/d' "$dir/kind.yaml" >"$T/kind.planted"
+  caught "does not set containerLogMaxSize" log_limit_set "$T/kind.planted"
+  sed 's/containerLogMaxSize:/containerLogMaxsize:/' "$dir/kind.yaml" >"$T/kind.planted"
+  caught "does not set containerLogMaxSize" log_limit_set "$T/kind.planted"
   # The same six, with the move into place as it was, which lets only two of them through.
   sed -e 's/^why=\$(mv .*/mv "$tmp\/out" "$dest"/' -e '/^rm -rf "\$dest\/out"/d' \
     "$ROOT/lab/fetch.sh" >"$T/tree/lab/fetch.sh"
