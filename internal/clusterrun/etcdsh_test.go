@@ -25,6 +25,20 @@ echo $((looks + 1)) >"$EM1_NODE/looks"
 exit 0
 `
 
+// The mv of this node ends the script, once, right after it moved the folder of etcd away.
+const fakeMv = `#!/bin/sh
+/bin/mv "$@"
+case "$2" in *replaced) [ ! -e "$EM1_NODE/cut" ] || { rm "$EM1_NODE/cut"; exit 1; } ;; esac
+`
+
+// The cp of this node notes when it is called while etcd may run: the manifest is there, or crictl
+// was not asked until it said that the container is gone. On a full disk it stops half way.
+const fakeCp = `#!/bin/sh
+[ ! -e "$EM1_NODE/etc/kubernetes/manifests/etcd.yaml" ] && [ "$(cat "$EM1_NODE/looks")" -ge 3 ] || echo "$*" >>"$EM1_NODE/early"
+/bin/cp "$@"
+[ ! -e "$EM1_NODE/full" ] || { for last in "$@"; do :; done; rm "$last/first"; exit 1; }
+`
+
 type node struct {
 	t    *testing.T
 	root string
@@ -36,7 +50,7 @@ func newNode(t *testing.T) node {
 	bin := t.TempDir()
 	// The script's second between two looks is for a real etcd. Here it would cost each of the
 	// hundreds of runs of the mutation tests ten seconds.
-	for name, script := range map[string]string{"crictl": fakeEtcdCrictl, "sleep": "#!/bin/sh\n"} {
+	for name, script := range map[string]string{"crictl": fakeEtcdCrictl, "cp": fakeCp, "mv": fakeMv, "sleep": "#!/bin/sh\n"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -67,13 +81,21 @@ func (n node) has(name string) bool {
 
 // etcd runs the script. Its etcd takes two looks to end each time.
 func (n node) etcd(args ...string) error {
+	// go test keeps its last answer unless a file changed that the test itself looked at.
+	if _, err := os.Stat(etcdScript); err != nil {
+		n.t.Fatal(err)
+	}
 	os.Remove(filepath.Join(n.root, "looks"))
+	there := n.has("etc/kubernetes/manifests/etcd.yaml")
 	out, err := exec.Command("bash", append([]string{etcdScript}, args...)...).CombinedOutput()
 	if err != nil {
 		n.t.Logf("etcd.sh %s: %s", strings.Join(args, " "), out)
 	}
-	if !n.has("etc/kubernetes/manifests/etcd.yaml") {
+	if there && !n.has("etc/kubernetes/manifests/etcd.yaml") {
 		n.t.Errorf("after %q the manifest is away", args)
+	}
+	if n.has("early") {
+		n.t.Errorf("%q copied while etcd may have run", args)
 	}
 	return err
 }
@@ -125,6 +147,8 @@ func TestEtcdThatCannotBeDone(t *testing.T) {
 		"crictl fails":            {args: []string{"copy"}, plant: func(n node) { n.write("broken", "") }, stops: true},
 		"etcd does not end": {args: []string{"copy"}, stops: true,
 			plant: func(n node) { n.t.Setenv("EM1_WAIT", "0") }},
+		"no manifest": {args: []string{"copy"},
+			plant: func(n node) { os.Remove(filepath.Join(n.root, "etc/kubernetes/manifests/etcd.yaml")) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := newNode(t)
@@ -138,5 +162,47 @@ func TestEtcdThatCannotBeDone(t *testing.T) {
 				t.Errorf("a copy was made, or crictl was asked: %v", n.has("log"))
 			}
 		})
+	}
+}
+
+// A put back that ends between its two moves leaves etcd the folder that it had.
+func TestAPutBackCutBetweenItsMoves(t *testing.T) {
+	n := newNode(t)
+	if err := n.etcd("copy"); err != nil {
+		t.Fatal(err)
+	}
+	n.write("cut", "")
+	if err := n.etcd("put-back", "old"); err == nil || !n.has("var/lib/etcd/first") {
+		t.Errorf("error %v, and etcd starts without its folder", err)
+	}
+}
+
+// A second copy, or a second put back, would change what the row is about.
+func TestEtcdOnlyOnce(t *testing.T) {
+	n := newNode(t)
+	for _, c := range []struct {
+		args []string
+		ok   bool
+	}{{[]string{"copy"}, true}, {[]string{"copy"}, false}, {[]string{"put-back", "old"}, true}, {[]string{"put-back", "now"}, false}} {
+		if err := n.etcd(c.args...); (err == nil) != c.ok {
+			t.Errorf("%q: %v", c.args, err)
+		}
+	}
+}
+
+// A copy that failed half way is neither taken for a whole one nor left for etcd to start on.
+func TestACopyThatFailsHalfWay(t *testing.T) {
+	n := newNode(t)
+	n.write("full", "")
+	if err := n.etcd("copy"); err == nil || n.has("var/lib/em1-etcd-copy") {
+		t.Errorf("error %v, and half a copy is there as a whole one", err)
+	}
+	os.Remove(filepath.Join(n.root, "full"))
+	if err := n.etcd("copy"); err != nil {
+		t.Fatal(err)
+	}
+	n.write("full", "")
+	if err := n.etcd("put-back", "old"); err == nil || !n.has("var/lib/etcd/first") {
+		t.Errorf("error %v, and etcd starts on half a folder", err)
 	}
 }

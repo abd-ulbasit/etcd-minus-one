@@ -9,8 +9,9 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// steps does what the row does, and gives the last request of it. The break, the twin and the
-// clean run take the same steps: they differ in what minus does.
+// steps does what the row does, and gives the last request of it. In rows 1, 4 and 5 the break, the
+// twin and the clean run take the same steps, and differ in what minus does. Row 7 has no flag: it
+// is the client that stops etcd, and it takes the variant from Config.
 func (c *Client) steps(ctx context.Context) (record.Request, error) {
 	switch c.config.Row.Number {
 	case 1:

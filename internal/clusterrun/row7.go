@@ -24,8 +24,6 @@ const (
 	ghost = "ghost" // the Pod of row 7
 	// updates of the object of the row put the revision of ghost well above that of the copy.
 	updates = 5
-	// writeGap is how long we write nothing before a stop, so that no write overlaps it.
-	writeGap = 5 * time.Second
 	// ghostLimit is how long ghost has to be Ready, and backLimit how long after etcd.sh a get and
 	// a list have to succeed.
 	ghostLimit = time.Minute
@@ -47,13 +45,15 @@ func (c *Client) row7(ctx context.Context) (record.Request, error) {
 	if _, err := c.create(ctx, object.Resource, object.Name, ""); err != nil {
 		return none, err
 	}
-	// This also leaves the time without writes that a stop wants.
+	// Before a stop nothing may be written in default, so that no write overlaps it. The issue wants
+	// 5 seconds. waitQuiet wants 10 without a change in the lists of Pods and ConfigMaps, which are
+	// all that the judge holds against a stop in this row, whoever wrote.
 	if err := c.waitQuiet(ctx, keep); err != nil {
 		return none, err
 	}
 	stops := c.config.Variant != Clean
 	if stops {
-		if err := c.stopEtcd(ctx, record.WhatCopy, c.config.Now(), "copy"); err != nil {
+		if err := c.stopEtcd(ctx, record.WhatCopy, "copy"); err != nil {
 			return none, err
 		}
 	}
@@ -72,7 +72,11 @@ func (c *Client) row7(ctx context.Context) (record.Request, error) {
 	if !stops {
 		return last, nil
 	}
-	return last, c.putBack(ctx, last.End+writeGap.Microseconds())
+	// The last writes were not ours: the kubelet's, which made ghost Ready, and any after those.
+	if err := c.waitQuiet(ctx, keep, ghost); err != nil {
+		return none, err
+	}
+	return last, c.putBack(ctx)
 }
 
 // past says whether more than the limit lies between began and now, both in microseconds.
@@ -111,11 +115,11 @@ func readyOnNode(r record.Round, pod string) bool {
 }
 
 // putBack is the second stop. In the break the copy of the first stop goes back.
-func (c *Client) putBack(ctx context.Context, notBefore int64) error {
+func (c *Client) putBack(ctx context.Context) error {
 	if c.config.Variant == Twin {
-		return c.stopEtcd(ctx, record.WhatPutBackNow, notBefore, "put-back", "now")
+		return c.stopEtcd(ctx, record.WhatPutBackNow, "put-back", "now")
 	}
-	if err := c.stopEtcd(ctx, record.WhatPutBackOld, notBefore, "put-back", "old"); err != nil {
+	if err := c.stopEtcd(ctx, record.WhatPutBackOld, "put-back", "old"); err != nil {
 		return err
 	}
 	server, err := c.apiServer(ctx)
@@ -129,11 +133,11 @@ func (c *Client) putBack(ctx context.Context, notBefore int64) error {
 	return nil
 }
 
-// stopEtcd makes rounds until notBefore, runs etcd.sh, and writes the outage line and the first get
-// of ghost and list of the Pods that both succeed. A failed script is not tried again: nobody knows
-// how far it came.
-func (c *Client) stopEtcd(ctx context.Context, what string, notBefore int64, args ...string) error {
-	if err := c.roundsBeforeStop(ctx, notBefore); err != nil {
+// stopEtcd makes a round that reads the programs, runs etcd.sh, and writes the outage line and the
+// first get of ghost and list of the Pods that both succeed. A failed script is not tried again:
+// nobody knows how far it came.
+func (c *Client) stopEtcd(ctx context.Context, what string, args ...string) error {
+	if err := c.roundsBeforeStop(ctx, c.config.Now()); err != nil {
 		return err
 	}
 	outage := record.Outage{What: what, Start: c.config.Now()}

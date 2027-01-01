@@ -36,7 +36,7 @@ type life struct {
 	reads       []int64 // when /metrics was read
 	restarted   bool    // the kubelet was restarted
 	apps        *controller
-	refused     string // the create of this name is answered with an error
+	refused     string // the create of this name, or "patch" and a name, is answered with an error
 }
 
 func (f *fakeNode) time() int64 {
@@ -136,11 +136,12 @@ func (f *fakeNode) change(w http.ResponseWriter, r *http.Request) {
 		store, kind = f.pods, "Pod"
 	}
 	name, annotations := asked.Metadata.Name, asked.Metadata.Annotations
-	if r.Method == http.MethodPatch {
-		f.patch(w, path.Base(r.URL.Path), annotations)
+	patched := path.Base(r.URL.Path)
+	if r.Method == http.MethodPatch && f.life.refused != "patch "+patched {
+		f.patch(w, patched, annotations)
 		return
 	}
-	if name == f.life.refused {
+	if name == f.life.refused || r.Method == http.MethodPatch {
 		reply(w, 500, map[string]any{"kind": "Status", "message": "etcdserver: request timed out"})
 		return
 	}

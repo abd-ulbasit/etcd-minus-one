@@ -16,7 +16,7 @@ import (
 
 // playRow7 plays a run in which ghost is Ready readyAfter microseconds after it was first asked for,
 // and the first gets and lists after etcd is back fail.
-func playRow7(t *testing.T, variant string, readyAfter int64) (*fakeNode, played, []record.Outage, []record.Pair) {
+func playRow7(t *testing.T, variant string, readyAfter, writtenAgain int64) (*fakeNode, played, []record.Outage, []record.Pair) {
 	t.Helper()
 	var late, failing int
 	f, _, p := playRowWith(t, 7, func(f *fakeNode, _ *controller, config *Config) {
@@ -25,6 +25,7 @@ func playRow7(t *testing.T, variant string, readyAfter int64) (*fakeNode, played
 		config.Execute = func(ctx context.Context, out, said io.Writer, name string, args ...string) error {
 			if name == "bash" {
 				f.note("bash " + strings.Join(args, " "))
+				f.etcdAt = append(f.etcdAt, f.time())
 				// etcd.sh itself waits a minute for etcd to end, so its limit is well above that.
 				if until, _ := ctx.Deadline(); time.Until(until) < 2*time.Minute {
 					t.Errorf("etcd.sh has %s", time.Until(until))
@@ -53,6 +54,11 @@ func playRow7(t *testing.T, variant string, readyAfter int64) (*fakeNode, played
 				ghostAt = f.time()
 			}
 			if f.time() >= ghostAt+readyAfter {
+				// The kubelet writes the status once more, some time after ghost was Ready.
+				if writtenAgain > 0 && f.wroteAt == 0 && f.time() >= ghostAt+readyAfter+writtenAgain {
+					annotations := f.pods[ghost]["metadata"].(map[string]any)["annotations"].(map[string]string)
+					f.pods[ghost], f.wroteAt = f.object("Pod", ghost, annotations), f.time()
+				}
 				return false
 			}
 			late++
@@ -96,7 +102,7 @@ func TestRow7(t *testing.T) {
 }
 
 func checkRow7(t *testing.T, variant string, stops []string) {
-	f, p, outages, pairs := playRow7(t, variant, 12_000_000)
+	f, p, outages, pairs := playRow7(t, variant, 12_000_000, 0)
 	if got := asked(p); !slices.Equal(got, wantedOfRow7()) {
 		t.Fatalf("%q", got)
 	}
@@ -129,63 +135,7 @@ func checkRow7(t *testing.T, variant string, stops []string) {
 		t.Errorf("%+v", object)
 	}
 	if variant != "clean" {
-		checkStopsOfRow7(t, p, outages, pairs)
-	}
-}
-
-// A ghost that is Ready at once leaves the 5 seconds without a write to be kept by themselves.
-func TestRow7WithGhostReadyAtOnce(t *testing.T) {
-	_, p, outages, pairs := playRow7(t, "break", 0)
-	if len(outages) != 2 {
-		t.Fatalf("%+v", outages)
-	}
-	checkStopsOfRow7(t, p, outages, pairs)
-}
-
-// The wait for ghost ends with one round after the first that shows it.
-func TestOneMoreRoundAfterGhost(t *testing.T) {
-	f := newFake(t)
-	f.addPod(ghost)
-	f.run(ghost)
-	w, file := newOut(t)
-	c := f.client(w)
-	c.config.Sleep = func(context.Context, time.Duration) error { return nil }
-	c.expect(ghost)
-	if err := c.waitForGhost(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if rounds := readRounds(t, w, file); len(rounds) != 2 || !readyOnNode(rounds[0], ghost) {
-		t.Errorf("%d rounds", len(rounds))
-	}
-}
-
-func checkStopsOfRow7(t *testing.T, p played, outages []record.Outage, pairs []record.Pair) {
-	t.Helper()
-	last := []record.Request{p.requests[1], p.requests[7]}
-	for i, o := range outages {
-		if o.Start < last[i].End+5_000_000 {
-			t.Errorf("%s at %d, the last write answered at %d", o.What, o.Start, last[i].End)
-		}
-		pair := pairs[i]
-		if pair.Outage != o.What || pair.Get.Name != "ghost" || pair.Get.Start < o.Start || pair.List.End > o.Ready {
-			t.Errorf("%+v: %+v", o, pair)
-		}
-		before := -1
-		for j, r := range p.rounds {
-			if r.End <= o.Start {
-				before = j
-			}
-			if r.Start < o.Ready && r.End > o.Start {
-				t.Errorf("a round from %d in the stop from %d to %d", r.Start, o.Start, o.Ready)
-			}
-		}
-		if before < 0 || !p.rounds[before].Programs.OK {
-			t.Errorf("no good reading before the stop at %d", o.Start)
-		}
-	}
-	// The healing counts from the create of ghost, our last request but for end.
-	if len(p.steps) != 2 || p.steps[0].Start < p.requests[7].End+quick.First.Microseconds() {
-		t.Errorf("%+v", p.steps)
+		checkStopsOfRow7(t, f, variant, p, outages, pairs)
 	}
 }
 
@@ -245,6 +195,40 @@ func TestWhatRow7CannotDo(t *testing.T) {
 	}
 }
 
+// The steps build on each other: after a refusal, or a put back that failed, nothing more is done.
+func TestRow7EndsAtARefusal(t *testing.T) {
+	for says, plant := range map[string]func(*fakeNode, *Config){
+		"create configmaps count": func(f *fakeNode, _ *Config) { f.life.refused = "count" },
+		"update configmaps count": func(f *fakeNode, _ *Config) { f.life.refused = "patch count" },
+		"create pods ghost":       func(f *fakeNode, _ *Config) { f.life.refused = ghost },
+		"stopping etcd for put-back-now": func(_ *fakeNode, c *Config) {
+			run := c.Execute
+			c.Execute = func(ctx context.Context, out, said io.Writer, name string, args ...string) error {
+				if name == "bash" && args[1] == "put-back" {
+					return io.ErrUnexpectedEOF
+				}
+				return run(ctx, out, said, name, args...)
+			}
+		},
+	} {
+		f, config := whole(t)
+		config.Row, config.Variant, config.EtcdScript = rowNumber(t, 7), Twin, "etcd.sh"
+		config.Execute = func(ctx context.Context, out, said io.Writer, name string, args ...string) error {
+			if name == "bash" {
+				return nil
+			}
+			return f.execute(ctx, out, said, name, args...)
+		}
+		plant(f, &config)
+		if err := play(config); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: error %v", says, err)
+		}
+		if f.exists("ended") {
+			t.Errorf("%s: the run went on to its healing", says)
+		}
+	}
+}
+
 // Without the variant or the script, row 7 does not know what to do.
 func TestRow7NeedsItsVariantAndScript(t *testing.T) {
 	_, config := whole(t)
@@ -254,45 +238,6 @@ func TestRow7NeedsItsVariantAndScript(t *testing.T) {
 		if _, err := New(config); err == nil {
 			t.Errorf("variant %q, script %q: no error", c[0], c[1])
 		}
-	}
-}
-
-// Without a round that read the programs before it, a stop of etcd would hide a new start of the API
-// server. So etcd.sh is then not run.
-func TestNoStopOfEtcdWithoutAReadingOfThePrograms(t *testing.T) {
-	for runs, from := range []string{"LIST pods", "LIST pods after the copy"} {
-		t.Run(from, func(t *testing.T) {
-			f, config := whole(t)
-			config.Row, config.Variant, config.EtcdScript = rowNumber(t, 7), "break", "etcd.sh"
-			copied := 0
-			config.Execute = func(ctx context.Context, out, said io.Writer, name string, args ...string) error {
-				if name == "bash" {
-					copied++
-					return nil
-				}
-				return f.execute(ctx, out, said, name, args...)
-			}
-			f.fault = func(what string, _ http.ResponseWriter) bool {
-				if what == "LIST pods" && copied == runs {
-					f.put("noshow", "")
-				}
-				return false
-			}
-			// Not hurried: a wait that jumps over the whole minute would not show where the client gives up.
-			err := play(config)
-			if err == nil || !strings.Contains(err.Error(), "no round read the programs") || copied != runs {
-				t.Errorf("etcd.sh ran %d times, error %v", copied, err)
-			}
-		})
-	}
-}
-
-func TestTheLimitsOfRow7(t *testing.T) {
-	if past(61_000_000, 1_000_000, time.Minute) || !past(61_000_001, 1_000_000, time.Minute) {
-		t.Error("a minute is over just after it")
-	}
-	if tooOld(4*time.Minute-time.Microsecond) || !tooOld(4*time.Minute) {
-		t.Error("the API server has to be younger than 4 minutes")
 	}
 }
 

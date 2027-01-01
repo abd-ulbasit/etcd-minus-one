@@ -31,8 +31,13 @@ esac
 [ "$*" = copy ] || [ ! -e "$replaced" ] || fail "a copy was put back already"
 [ -e "$manifest" ] || fail "there is no manifest of etcd"
 
-# The manifest goes back on every way out.
-trap '[ ! -e "$away" ] || mv "$away" "$manifest"' EXIT
+# The manifest goes back on every way out, and only with a whole folder there. A signal can come
+# after the folder was moved away and before the copy has its name.
+back() {
+  [ -e "$data" ] || [ ! -e "$replaced" ] || mv "$replaced" "$data"
+  [ ! -e "$away" ] || mv "$away" "$manifest"
+}
+trap back EXIT
 trap 'exit 143' HUP INT TERM
 mv "$manifest" "$away"
 
@@ -46,16 +51,19 @@ while :; do
   sleep 1
 done
 
-# put_back FOLDER: the folder of etcd becomes a copy of it.
-put_back() {
-  mv "$data" "$replaced"
-  cp -a "$1" "$data"
+# replace FROM TO: TO becomes a copy of FROM. It is made under another name and moved into place, so
+# that a copy that failed half way never looks whole, and etcd never starts on one.
+replace() {
+  rm -rf "${2:?}.partial"
+  cp -a "$1" "$2.partial"
+  [ "$2" != "$data" ] || mv "$data" "$replaced"
+  mv "$2.partial" "$2"
 }
 case $* in
-  copy) cp -a "$data" "$copy" ;;
-  "put-back old") put_back "$copy" ;;
+  copy) replace "$data" "$copy" ;;
+  "put-back old") replace "$copy" "$data" ;;
   "put-back now")
-    cp -a "$data" "$copy_now"
-    put_back "$copy_now"
+    replace "$data" "$copy_now"
+    replace "$copy_now" "$data"
     ;;
 esac

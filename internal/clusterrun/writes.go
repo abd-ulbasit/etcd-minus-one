@@ -65,8 +65,9 @@ func (c *Client) podSpec(mounts string) map[string]any {
 	return spec
 }
 
-// write sends one change and records it. It is ours if q does not say whose it is. A failed one ends the run: the rows build on each other.
-// started, if given, is called once the start is read and before the request is sent.
+// write sends one change and records it. It is ours if q does not say whose it is. A failed one
+// ends the run: the rows build on each other. started, if given, is called once the start is read
+// and before the request is sent.
 func (c *Client) write(ctx context.Context, q record.Request, method, path string, body any,
 	started func()) (record.Request, error) {
 	data, err := json.Marshal(body)
