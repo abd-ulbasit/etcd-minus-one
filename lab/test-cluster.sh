@@ -6,7 +6,9 @@
 # named em1-tc-*, and one container that stands for another project's. Volumes are compared before and
 # after, so nothing else should make Docker volumes meanwhile. The whole of it may remove the
 # containers em1-tc-foreign-control-plane and volume and network em1-tc-left of another checkout on the
-# same Docker.
+# same Docker, and end any kind that makes a cluster em1-tc-sig, also one of another checkout.
+# The log of minus and the audit log are compared by time, so the clock must not be set meanwhile. Colima
+# sets the clock of its machine shortly after it starts: wait before you run the whole of it.
 #
 # It exists because every run in a cluster is set up by these scripts. If they were wrong without a
 # test noticing, a run could go around minus, lack half of its audit log, or leave a cluster behind.

@@ -43,7 +43,7 @@ minus_state() {
 # The run is good only if this script stopped a running minus and then saw the end line. It writes that
 # down, for a second call, or one that finds the node gone. up.sh starts with an empty folder.
 stopped=$RUN/minus-stopped
-ended() { [[ $(tail -n 1 "$NODEDIR/minus.jsonl") == *'"kind":"end"'* ]]; }
+ended() { [[ $(tail -n 1 "$NODEDIR/minus.jsonl" 2>/dev/null) == *'"kind":"end"'* ]]; }
 why="minus ended before the cluster was taken down"
 if [ -n "$mine" ]; then
   state=$(ask minus_state "$mine") || state=unknown
@@ -56,8 +56,9 @@ if [ -n "$mine" ]; then
   fi
 fi
 status=0
-# Without minus.jsonl nothing was ever started.
-if [ -f "$NODEDIR/minus.jsonl" ] && ! { [ -f "$stopped" ] && ended; }; then
+# A node that is there is judged, with its log or without. With no node and no minus.jsonl, nothing was
+# ever started.
+if { [ -n "$mine" ] || [ -f "$NODEDIR/minus.jsonl" ]; } && ! { [ -f "$stopped" ] && ended; }; then
   echo "down.sh: $why" >&2
   status=1
 fi

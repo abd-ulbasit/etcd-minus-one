@@ -29,6 +29,18 @@ ended_itself() { # with an end line, but not stopped by down.sh
   down_ends 1 "minus ended before" b
   gone b
 }
+log_gone() { # STATE NAME: the node is there and the log of minus is not
+  made_up "$2"
+  rm "$TREE/.lab/cluster-$2/node/minus.jsonl"
+  echo "$1" >"$CL/state-$2"
+  down_ends 1 "minus" "$2"
+  gone "$2"
+}
+old_note() { # up.sh must not keep the note of an earlier run of the name
+  mkdir -p "$TREE/.lab/cluster-i" && : >"$TREE/.lab/cluster-i/minus-stopped"
+  exits 0 "^up: cluster em1-i" up_q i
+  [ ! -e "$TREE/.lab/cluster-i/minus-stopped" ] || bad "up.sh left the note of an earlier run"
+}
 # second_call STATE STATUS TEXT NAME: the removal fails, then down.sh is called again. With 0 seconds
 # for it, it fails at once.
 second_call() {
@@ -51,6 +63,10 @@ down_judges() {
   : >"$TREE/.lab/cluster-e/minus-stopped"
   rm "$CL/em1-e"
   down_ends 1 "minus ended before" e
+  log_gone active h
+  log_gone failed j
+  old_note
+  broken cluster/up.sh 's/^rm -rf "${RUN:?}"$/:/' "left the note" old_note
   broken cluster/down.sh 's/status=1$/status=0/' "exit 0, want 1" ended_itself
   broken cluster/down.sh 's/: >"$stopped"/:/' "exit 1, want 0" second_call active 0 "^down: no cluster" f
   broken cluster/down.sh 's/"${KUBECONFIG:?}" //' "kubeconfig of b is left" ended_itself

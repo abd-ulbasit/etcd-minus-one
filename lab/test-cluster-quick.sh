@@ -158,8 +158,22 @@ source "$ROOT/lab/probe.sh"' "$copy"
   sed -i.bak 's/end=$((SECONDS + 10))/end=$SECONDS/' "$T/tree/lab/test-cluster-stop.sh" # KILL at once
   grep -q 'end=$SECONDS$' "$T/tree/lab/test-cluster-stop.sh" || bad "the grace period could not be cut"
   nothing_runs_on 130 signalled
+  # A ps that says nothing, as one that a signal ended: once, and then for ever ("sleep" moves the clock).
+  mute() { # TIMES END
+    probe "" "PATH=\$LAB/mute:\$PATH; $2"
+    mkdir -p "$T/tree/.lab/mute"
+    printf '#!/bin/sh\nn=$(cat "$0.left"); [ "$n" -gt 0 ] || exec %s "$@"\necho $((n - 1)) >"$0.left"; exit 143\n' \
+      "$(command -v ps)" >"$T/tree/.lab/mute/ps"
+    chmod +x "$T/tree/.lab/mute/ps" && echo "$1" >"$T/tree/.lab/mute/ps.left"
+  }
+  mute 1 'echo signalled; kill -TERM $$'
+  nothing_runs_on 143 signalled
+  mute 100000 'sleep() { SECONDS=$((SECONDS + 20)); }; echo signalled; kill -TERM $$'
+  exits 1 "ps says nothing" "$copy" nonsense
+  [ -e "$held" ] || bad "the test gave its lock back without knowing what still runs"
+  kill -9 "$(cat "$pidfile")"
   probe "" 'bad "a planted failure"'
-  sed -i.bak '/^  end_started$/d' "$T/tree/lab/test-cluster-stop.sh"
+  sed -i.bak 's/^  end_started || {$/  true || {/' "$T/tree/lab/test-cluster-stop.sh"
   caught "left a process running" nothing_runs_on 1 "a planted failure"
 }
 

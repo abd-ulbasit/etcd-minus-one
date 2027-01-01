@@ -61,7 +61,7 @@ case $1 in
       *"systemctl stop"*) : >"$CL/at-$n"
         while [ -e "$CL/hold" ] && [ ! -e "$CL/go" ]; do /bin/sleep 0.05; done
         for s in HUP INT QUIT TERM; do /usr/bin/perl -e "kill q($s), \$\$" || exit 0; done
-        echo "{\"kind\":\"end\"}" >>"$node/minus.jsonl" ;;
+        [ ! -e "$node/minus.jsonl" ] || echo "{\"kind\":\"end\"}" >>"$node/minus.jsonl" ;; # no log, no line
     esac ;;
 esac'
 }
