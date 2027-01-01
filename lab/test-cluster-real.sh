@@ -24,7 +24,7 @@ finish() {
     [ -z "$(ids "$name")" ] || echo "lab/test-cluster.sh: a container of em1-$name is left" >&2
   done
 }
-trap finish EXIT
+trap 'finish; rm -f "$lock"' EXIT
 
 node() { docker exec "em1-$1-control-plane" "${@:2}"; } # NAME COMMAND...
 kube() { node "$1" kubectl --kubeconfig /etc/kubernetes/admin.conf "${@:2}"; }
@@ -228,7 +228,7 @@ no_up tc-etcd "are not of minus" "$T/etcd-itself"
 planted both 's/(value: "http:.*):2377"/\1:2377,http:\/\/127.0.0.1:2378"/' kind.yaml
 no_up tc-both "are not of minus" "$T/both"
 planted nolog 's/-log minus.jsonl/-log other.jsonl/' minus.service
-no_up tc-nolog "is not in the log of minus" "$T/nolog"
+no_up tc-nolog "is not in the log of minus\$" "$T/nolog"
 no_up tc-nominus "minus did not start" "$ROOT/lab/cluster" -no-such-flag
 said "flag provided but not defined: -no-such-flag"
 planted part-a 's/-part B/-part A/' minus.service

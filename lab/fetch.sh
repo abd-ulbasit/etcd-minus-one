@@ -60,5 +60,5 @@ fi
 # Moving into place last means a half download is never used.
 # Several calls on a fresh folder may all get here. The first makes the folder. A later "mv" moves
 # its own copy into it, as out/, or fails because that is there already: either way the tool is there.
-mv "$tmp/out" "$dest" 2>/dev/null || [ -d "$dest" ]
+why=$(mv "$tmp/out" "$dest" 2>&1) || [ -d "$dest" ] || { echo "could not move $url into place: $why" >&2; exit 1; }
 rm -rf "$dest/out" || true

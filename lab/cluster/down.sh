@@ -7,7 +7,7 @@
 # It exists so that no cluster is left behind. If it were wrong, it could delete another project's
 # containers, or cut off the log of minus and let that pass.
 set -euo pipefail
-trap '' HUP INT TERM # half a removal would leave a cluster
+trap '' HUP INT QUIT TERM # half a removal would leave a cluster
 [ $# -eq 1 ] || { echo "usage: lab/cluster/down.sh NAME" >&2; exit 2; }
 # shellcheck source=lab/cluster/common.sh
 source "$(dirname "$0")/common.sh" "$1"
@@ -19,18 +19,31 @@ if [ -n "$pid" ] && [[ "$(ps -ww -p "$pid" -o command= 2>/dev/null) " == *[/\ ]"
   fail "lab/cluster/up.sh $NAME still runs (process $pid): stop it, and it removes its cluster itself"
 fi
 
-found=$(containers) || fail "cannot ask Docker for the cluster $CLUSTER"
+found=$(ask containers) || fail "cannot ask Docker for the cluster $CLUSTER"
 mine="" other=""
 for id in $found; do
-  if ours "$id"; then mine=$id; else other=$id; fi
+  owner=$(ask whose "$id") || fail "cannot ask Docker who made the container $id"
+  if [ "$owner" = ours ]; then mine=$id; else other=$id; fi
 done
+
+# It says a state, and fails if the node did not: "is-active" itself fails for every state but one.
+# shellcheck disable=SC2329 # "ask" runs it
+minus_state() {
+  local state
+  state=$(docker exec "$1" systemctl is-active minus.service 2>/dev/null) || true
+  [ -n "$state" ] && echo "$state"
+}
 
 status=0
 if [ -n "$mine" ]; then
-  if [ "$(docker exec "$mine" systemctl is-active minus.service 2>/dev/null || true)" = active ]; then
-    docker exec "$mine" systemctl stop minus.service || true # the end line says whether it went well
+  state=$(ask minus_state "$mine") || state=unknown
+  if [ "$state" = active ]; then
+    ask docker exec "$mine" systemctl stop minus.service || true # the end line says whether it went well
     [[ $(tail -n 1 "$NODEDIR/minus.jsonl") == *'"kind":"end"'* ]] ||
       { echo "down.sh: minus did not end well: minus.jsonl has no end line" >&2; status=1; }
+  elif [ "$state" = unknown ]; then
+    echo "down.sh: could not ask whether minus runs" >&2
+    status=1
   else
     echo "down.sh: minus ended before the cluster was taken down" >&2
     status=1

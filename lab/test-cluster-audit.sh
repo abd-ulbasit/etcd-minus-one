@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# The checks of lab/test-cluster.sh on a real cluster and its logs. Sourced by it, which has bad, node,
-# kube and NODE_IMAGE's folder names. Each check ends its shell with a message when it fails, so that
-# "caught" can run one in a subshell and see it fail.
+# The checks of lab/test-cluster.sh on a real cluster and its logs. Sourced by it, which must have T,
+# ROOT, logs and caught, and also bad, node and kube. Each check ends its shell with a message when it
+# fails, so that "caught" can run one in a subshell and see it fail.
 #
 # It exists so that the audit policy is checked on the log that a real API server wrote. If it were
 # wrong, a run could lack the lines that it is judged on.
@@ -54,12 +54,14 @@ audit_matches() {
   out=$(jq -c -n --slurpfile audit "$1" --argjson until "$3" '
     def us: capture("^(?<a>[^.]+)(\\.(?<f>[0-9]+))?Z$")
       | (.a + "Z" | fromdateiso8601) * 1000000 + (((.f // "0") + "000000")[0:6] | tonumber);
-    (reduce inputs as $m ({open: {}, calls: []};
+    # The two lines of a call, its request and its answer, may stand in either order: two parts of
+    # minus write them. So each stream collects what it has, and a call is a stream with both.
+    (reduce inputs as $m ({};
         if ($m.call_in.op | IN("put", "delete"))
           and ($m.call_in.key | test("^/registry/(pods|configmaps|statefulsets|deployments)/default/"))
-        then .open["\($m.stream)"] = {key: $m.call_in.key, t: $m.t_in}
-        elif $m.call_in.accepted == true and .open["\($m.stream)"] != null
-        then .calls += [.open["\($m.stream)"] + {revision: $m.call_in.revision}] else . end) | .calls) as $calls
+        then .["\($m.stream)"] += {key: $m.call_in.key, t: $m.t_in}
+        elif $m.call_in.accepted == true then .["\($m.stream)"] += {revision: $m.call_in.revision}
+        else . end) | [.[] | select(.key != null and .revision != null)]) as $calls
     | [$audit[] | select(.verb != "watch" and .responseStatus.code < 300)
         | {verb, resource: .objectRef.resource, sub: (.objectRef.subresource // ""), answer: .responseObject,
            name: (.objectRef.name // .responseObject.metadata.name // ""),
@@ -111,6 +113,8 @@ ours_written() {
 }
 audit_status() { ours_written "$1" "$2" status patch "$3"; } # LOG RESOURCE NAME
 audit_scale() { ours_written "$1" "$2" scale patch "$3"; }
+audit_resize() { ours_written "$1" "$2" resize patch "$3"; }
+audit_ephemeral() { ours_written "$1" "$2" ephemeralcontainers patch "$3"; }
 # subresources LOG [WRAPPER...]: each write of a subresource by our kubectl, checked behind WRAPPER.
 subresources() {
   local log=$1 check kind name
@@ -121,10 +125,12 @@ audit_status statefulsets web
 audit_status deployments dep
 audit_scale statefulsets web
 audit_scale deployments dep
+audit_resize pods p
+audit_ephemeral pods p
 END
 }
 
-audit_rest() { # LOG: the writes and watches that are not a status or a scale
+audit_rest() { # LOG: the writes and watches that are not of a subresource
   local kind
   for kind in "configmaps cm" "statefulsets web" "deployments dep"; do
     # shellcheck disable=SC2086 # two words
@@ -214,7 +220,8 @@ workload() {
   local name=$1 image
   image=$(node "$name" crictl images -o json | jq -r '[.images[].repoTags[] | select(contains("/pause:"))][0]')
   jq -n --arg image "$image" '
-    {containers: [{name: "c", image: $image}]} as $spec
+    # A CPU request, because a resize may not change the QoS class of a Pod.
+    {containers: [{name: "c", image: $image, resources: {requests: {cpu: "10m"}}}]} as $spec
     | def many(kind; name): {apiVersion: "apps/v1", kind: kind, metadata: {name: name},
         spec: {replicas: 1, selector: {matchLabels: {app: name}}, template: {metadata: {labels: {app: name}}, spec: $spec}}};
     {apiVersion: "v1", kind: "List", items: [
@@ -230,6 +237,8 @@ workload() {
     kube "$name" patch "$of" --subresource=status --type=merge -p "$mark" >/dev/null
   done
   kube "$name" scale statefulset/web deployment/dep --replicas=2 >/dev/null
+  kube "$name" patch pod p --subresource=resize -p '{"spec":{"containers":[{"name":"c","resources":{"requests":{"cpu":"20m"}}}]}}' >/dev/null
+  kube "$name" debug pod/p --image="$image" -c dbg --quiet >/dev/null
   kube "$name" patch configmap cm --type=merge -p "$mark" >/dev/null
   kube "$name" create configmap cm --dry-run=client -o yaml |
     docker exec -i "em1-$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf replace -f - >/dev/null

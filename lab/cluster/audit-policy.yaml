@@ -8,7 +8,8 @@ rules:
 # Every write of these, with its answer. Where the answer is the object, it has the version by which
 # the same write is found in the log of minus, the deletion time that row 1 is judged on, and the name
 # of a Pod whose name Kubernetes made up. A delete of a StatefulSet or Deployment, an eviction and a
-# binding are answered with a Status, which has none of these. "pods" does not cover "pods/status".
+# binding are answered with a Status, which has none of these. A delete of a Deployment in the
+# foreground does answer with the object. "pods" does not cover "pods/status".
 - level: RequestResponse
   verbs: [create, update, patch, delete, deletecollection]
   namespaces: [default]

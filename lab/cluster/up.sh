@@ -41,7 +41,6 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 
 child=""  # what runs in the background now
-locked="" # we hold the lock
 made=""   # kind may have made containers
 up=""     # the cluster is to stay
 stop_child() {
@@ -54,14 +53,26 @@ stop_child() {
   wait "$child" 2>/dev/null || true
   child=""
 }
+# save_node_log: three tries. It is only for reading, and there may be no node at all.
+save_node_log() {
+  local owner
+  for _ in 1 2 3; do
+    owner=0
+    ours "$NODE" || owner=$?
+    [ "$owner" -ne 1 ] || return 0
+    [ "$owner" -ne 0 ] ||
+      ! docker exec "$NODE" journalctl -u kubelet -u minus --no-pager >"$RUN/node.log" 2>&1 || return 0
+    sleep 0.2
+  done
+}
 cleanup() {
   local status=$?
-  trap '' HUP INT TERM
+  trap '' HUP INT QUIT TERM
   stop_child
-  if [ -n "$up" ] || [ -z "$locked" ]; then exit "$status"; fi
+  [ -z "$up" ] || exit "$status"
   if [ -n "$made" ]; then
     # What the node says about itself goes with it, so it is saved first.
-    ! ours "$NODE" || docker exec "$NODE" journalctl -u kubelet -u minus --no-pager >"$RUN/node.log" 2>&1 || true
+    save_node_log
     remove_ours || {
       echo "up.sh: could not remove the cluster $CLUSTER: run lab/cluster/down.sh $NAME" >&2
       exit 1
@@ -92,15 +103,16 @@ run() {
   finish
 }
 
-trap '' HUP INT TERM # between taking the lock and setting the traps
+trap '' HUP INT QUIT TERM # between taking the lock and setting the traps
 mkdir -p "$LAB"
 take_lock "$LOCK" || fail "the name $NAME is in use: lab/cluster/down.sh $NAME frees it (or .lab cannot be written)"
-locked=1
 echo "$$" >"$LOCK" # down.sh looks whether we still run
 trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# A second signal must not end cleanup before it has made itself deaf to them.
+trap 'trap "" HUP INT QUIT TERM; exit 129' HUP
+trap 'trap "" HUP INT QUIT TERM; exit 130' INT
+trap 'trap "" HUP INT QUIT TERM; exit 131' QUIT
+trap 'trap "" HUP INT QUIT TERM; exit 143' TERM
 
 arch=$(docker version --format '{{.Server.Arch}}') || fail "cannot ask Docker for its platform"
 found=$(containers) || fail "cannot ask Docker for the cluster $CLUSTER"
@@ -177,7 +189,7 @@ line="\"op\":\"put\",\"key\":\"/registry/configmaps/default/$map\""
 end=$((SECONDS + 30))
 until grep -qF -- "$line" "$NODEDIR/minus.jsonl" 2>/dev/null; do
   [ "$SECONDS" -lt "$end" ] ||
-    fail "the key of ConfigMap $map is not in the log of minus: the API server goes around it"
+    fail "the key of ConfigMap $map is not in the log of minus"
   sleep 1
 done
 [[ $(head -n 1 "$NODEDIR/minus.jsonl") == *"\"run\":\"$run_id\",\"part\":\"B\""* ]] ||
@@ -185,6 +197,6 @@ done
 # This delete goes through minus too: with minus gone by now it fails, and so does up.sh.
 kube delete configmap "$map" >/dev/null || fail "ConfigMap $map could not be deleted"
 
-trap '' HUP INT TERM # from here on the cluster is the caller's
+trap '' HUP INT QUIT TERM # from here on the cluster is the caller's
 up=1
 echo "up: cluster $CLUSTER, run $run_id, kubeconfig .lab/$RUN_NAME/kubeconfig, logs .lab/$RUN_NAME/node"

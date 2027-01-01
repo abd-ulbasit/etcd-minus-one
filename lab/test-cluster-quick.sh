@@ -10,6 +10,13 @@
 # stand NAME SCRIPT: a program of that name that runs SCRIPT, found before the real one.
 stand() { printf '#!/bin/bash\n%s\n' "$2" >"$T/stand/$1" && chmod +x "$T/stand/$1"; }
 
+# right_sums: what is downloaded has the sum that fetch.sh wants, whatever it is.
+right_sums() {
+  want=$(sed -n "/^  kind)/,/^  rules)/s/.*$PLATFORM) want=\([0-9a-f]*\).*/\1/p" "$ROOT/lab/fetch.sh")
+  stand sha256sum "echo '$want  x'"
+  stand shasum "echo '$want  x'"
+}
+
 # fresh: a copy of lab/ with nothing downloaded yet.
 fresh() { rm -rf "$T/tree" && mkdir -p "$T/tree" && cp -R "$ROOT/lab" "$T/tree/lab"; }
 
@@ -35,13 +42,11 @@ quick_up() {
   local PATH=$T/stand:$PATH want dir
   export PATH
   mkdir -p "$T/stand"
-  want=$(sed -n "/^  kind)/,/^  rules)/s/.*$PLATFORM) want=\([0-9a-f]*\).*/\1/p" "$ROOT/lab/fetch.sh")
   stand docker 'echo "$*" >>"'"$T"'/six.calls"; case $1 in version) echo amd64 ;; ps) ;; *) exit 1 ;; esac'
   # All six wait for each other here, so that all have seen that the folder is not there.
   stand curl 'echo >>"'"$T"'/curls"; for _ in $(seq 100); do [ $(wc -l <"'"$T"'/curls") -ge 6 ] && break; sleep 0.1; done
 while [ "$1" != -o ]; do shift; done; echo kind >"$2"'
-  stand sha256sum "echo '$want  x'"
-  stand shasum "echo '$want  x'"
+  right_sums
   stand go 'while [ "$1" != -o ]; do shift; done; : >"$2"'
   stand sudo 'exit 0'
 
@@ -53,11 +58,66 @@ while [ "$1" != -o ]; do shift; done; echo kind >"$2"'
   sed 's/hostPath: "\([^"]*\)"/hostPath: ""\1""/' "$dir/kind.yaml" >"$T/kind.planted"
   caught "kind.yaml does not mount" kind_yaml "$T/kind.planted" "$dir/node"
   # The same six, with the move into place as it was, which lets only two of them through.
-  sed -e 's/^mv "\$tmp\/out" "\$dest" .*/mv "$tmp\/out" "$dest"/' -e '/^rm -rf "\$dest\/out"/d' \
+  sed -e 's/^why=\$(mv .*/mv "$tmp\/out" "$dest"/' -e '/^rm -rf "\$dest\/out"/d' \
     "$ROOT/lab/fetch.sh" >"$T/tree/lab/fetch.sh"
   rm "$T/six.calls" "$T/curls"
   caught "of six up.sh at once [0-5] got to Docker" six
+  download_refused
   signal_at_start
+  lock_of_the_test
+}
+
+# download_refused: a download with another sum is not installed, and a move that fails says why.
+# shellcheck disable=SC2016 # the stand-ins and sed expand what stands in single quotes
+download_refused() {
+  local dest=$T/tree/.lab/kind-$KIND_VERSION-$PLATFORM
+  stand curl 'while [ "$1" != -o ]; do shift; done; echo other >"$2"'
+  stand sha256sum "echo 'dead  x'"
+  stand shasum "echo 'dead  x'"
+  refused() { # TEXT: fetch.sh fails, says TEXT, and leaves neither the tool nor its temporary folder
+    local status=0
+    "$T/tree/lab/fetch.sh" kind >"$T/out" 2>&1 || status=$?
+    [ "$status" -eq 1 ] || bad "fetch.sh: exit $status, want 1: $(cat "$T/out")"
+    said "$1"
+    [ ! -e "$dest" ] && [ -z "$(find "$T/tree/.lab" -name 'fetch.*')" ] || bad "fetch.sh left what it refused"
+  }
+  fresh
+  refused "sha256 mismatch"
+  grep -v '^\[ "\$got" = "\$want" \]' "$ROOT/lab/fetch.sh" >"$T/tree/lab/fetch.sh"
+  caught "exit 0, want 1" refused "sha256 mismatch"
+  fresh
+  right_sums
+  stand mv 'case ${!#} in */kind-*) echo "stand-in mv failed" >&2; exit 1 ;; esac; exec /bin/mv "$@"'
+  refused "could not move .*stand-in mv failed"
+  sed 's/^why=\$(mv .*/mv "$tmp\/out" "$dest" 2>\/dev\/null || [ -d "$dest" ]/' "$ROOT/lab/fetch.sh" >"$T/tree/lab/fetch.sh"
+  caught "does not say: could not move" refused "could not move .*stand-in mv failed"
+  rm "$T/stand/mv"
+}
+
+# lock_of_the_test: one test at a time in a folder, and the lock goes when the test does. The copy is
+# asked for something it does not know, so that without its lock it ends too and runs nothing.
+# shellcheck disable=SC2016 # sed expands what stands in single quotes
+lock_of_the_test() {
+  local copy=$T/tree/lab/test-cluster.sh held=$T/tree/.lab/test-cluster.lock pid
+  fresh
+  mkdir -p "$T/tree/.lab" && : >"$held"
+  second() { exits 1 "another lab/test-cluster.sh runs in this folder" "$copy" nonsense && [ -e "$held" ]; }
+  second
+  sed -i.bak '/^take_lock "\$lock"/d' "$copy"
+  caught "does not say: another" second
+  fresh
+  after_end() { exits 1 "usage" "$copy" nonsense && { [ ! -e "$held" ] || bad "the test left its lock"; }; }
+  after_end
+  set -m
+  "$copy" quick >"$T/inner" 2>&1 &
+  pid=$!
+  set +m
+  until [ -e "$held" ]; do kill -0 "$pid" || bad "the copy ended at once: $(cat "$T/inner")"; /bin/sleep 0.05; done
+  kill -TERM -- "-$pid"
+  wait "$pid" 2>/dev/null || true
+  [ ! -e "$held" ] || bad "a signal to the test leaves its lock"
+  sed -i.bak '/^trap .rm -f "\$lock". EXIT$/d' "$copy"
+  caught "the test left its lock" after_end
 }
 
 # signal_at_start: a stop signal between the start of a download and the note of its process number.
@@ -68,16 +128,34 @@ signal_at_start() {
   sed '/^  "\$@" <\/dev\/null &$/a\
   kill -TERM $$' "$ROOT/lab/cluster/up.sh" >"$T/tree/lab/cluster/up.sh"
   grep -q 'kill -TERM' "$T/tree/lab/cluster/up.sh" || bad "the signal could not be put into up.sh"
-  stand curl 'exec -a "em1 stand-in download" sleep 30'
+  # The name has the test's folder in it: another checkout's test must not be seen, or stopped.
+  stand curl 'exec -a "'"$T"'/stand-in download" /bin/sleep 30'
   stopped() {
     local status=0
     "$T/tree/lab/cluster/up.sh" q1 >"$T/out" 2>&1 || status=$?
     [ "$status" -eq 143 ] || bad "a signal at the start of a download: exit $status: $(cat "$T/out")"
     sleep 0.5
-    ! pgrep -f "em1 stand-in download" >/dev/null || bad "the download is still at work after up.sh ended"
+    ! pgrep -f "$T/stand-in download" >/dev/null || bad "the download is still at work after up.sh ended"
   }
   stopped
   grep -v '^  child=\${child:-' "$T/tree/lab/cluster/up.sh" >"$T/up.planted" && cp "$T/up.planted" "$T/tree/lab/cluster/up.sh"
   caught "still at work" stopped
-  pkill -f "em1 stand-in download" || true
+  pkill -f "$T/stand-in download" || true
+}
+
+# quick_audit: audit_matches on a log written by hand. minus does not promise the order of the two
+# lines of a call.
+quick_audit() {
+  local call='{"stream":1,"t_in":1798761600500000,"call_in":{"op":"put","key":"/registry/configmaps/default/x"}}'
+  local answer='{"stream":1,"call_in":{"accepted":true,"revision":5}}'
+  cat >"$T/audit.log" <<'END'
+{"verb":"create","objectRef":{"resource":"configmaps","name":"x"},"responseStatus":{"code":201},"requestReceivedTimestamp":"2027-01-01T00:00:00.000000Z","stageTimestamp":"2027-01-01T00:00:01.000000Z"}
+END
+  # Stream 2 is a call of another kind of object: its answer alone is no call of ours.
+  printf '%s\n' "$call" "$answer" '{"stream":2,"call_in":{"accepted":true,"revision":6}}' >"$T/minus.jsonl"
+  audit_matches "$T/audit.log" "$T/minus.jsonl" 1798761700
+  printf '%s\n' "$answer" "$call" >"$T/minus.jsonl"
+  audit_matches "$T/audit.log" "$T/minus.jsonl" 1798761700
+  echo "$call" >"$T/minus.jsonl" # a call with no answer was not accepted
+  caught "a write without its call" audit_matches "$T/audit.log" "$T/minus.jsonl" 1798761700
 }

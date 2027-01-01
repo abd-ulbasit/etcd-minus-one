@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Check lab/cluster/up.sh and down.sh.
 # Usage: lab/test-cluster.sh        on real clusters: needs Docker, Go, jq and about 10 minutes
-#        lab/test-cluster.sh quick  what needs none of that, with stand-ins: "make baseline" runs it
+#        lab/test-cluster.sh quick  what needs only jq, with stand-ins for the rest: "make baseline" runs it
 # The whole of it is not part of "make check" or "make baseline". It makes and removes clusters
 # named em1-tc-*, and one container that stands for another project's. Volumes are compared before and
-# after, so nothing else should make Docker volumes meanwhile.
+# after, so nothing else should make Docker volumes meanwhile. The whole of it may remove the
+# containers em1-tc-foreign-control-plane and volume and network em1-tc-left of another checkout on the
+# same Docker.
 #
 # It exists because every run in a cluster is set up by these scripts. If they were wrong without a
 # test noticing, a run could go around minus, lack half of its audit log, or leave a cluster behind.
@@ -82,17 +84,38 @@ quick() {
   [ -s "$T/docker.calls" ] || bad "the stand-in for Docker was not asked"
 }
 
-rm -rf "$T"
+# One test at a time in a folder: two would remove each other's files. The trap on EXIT also runs
+# when a signal ends the test.
+mkdir -p "$LAB"
+lock=$LAB/test-cluster.lock
+take_lock "$lock" || bad "another lab/test-cluster.sh runs in this folder (if not, remove .lab/test-cluster.lock)"
+trap 'rm -f "$lock"' EXIT
+rm -rf "$T" "$LAB/cluster-tc-q.lock"
 mkdir -p "$T"
 # shellcheck source=lab/test-cluster-quick.sh
 source "$ROOT/lab/test-cluster-quick.sh"
-case "$*" in
-  quick) quick; quick_up; echo "quick checks passed"; exit 0 ;;
-  "") quick; quick_up ;;
-  *) bad "usage: lab/test-cluster.sh [quick]" ;;
-esac
+# shellcheck source=lab/test-cluster-standin.sh
+source "$ROOT/lab/test-cluster-standin.sh"
+# shellcheck source=lab/test-cluster-standin-signal.sh
+source "$ROOT/lab/test-cluster-standin-signal.sh"
 # shellcheck source=lab/test-cluster-audit.sh
 source "$ROOT/lab/test-cluster-audit.sh"
+quick_all() {
+  local cluster
+  quick
+  quick_audit
+  set -m # as in quick_cluster: with job control, or it would ignore SIGINT and SIGQUIT
+  quick_cluster & # side by side with quick_up: it has its own folder
+  cluster=$!
+  set +m
+  quick_up
+  wait "$cluster" || bad "a check with the cluster of stand-ins failed"
+}
+case "$*" in
+  quick) quick_all; echo "quick checks passed"; exit 0 ;;
+  "") quick_all ;;
+  *) bad "usage: lab/test-cluster.sh [quick]" ;;
+esac
 # shellcheck source=lab/test-cluster-real.sh
 source "$ROOT/lab/test-cluster-real.sh"
 # shellcheck source=lab/test-cluster-signal.sh
