@@ -165,6 +165,12 @@ func TestWhatIsLeftOfASilenceBesideAStop(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
+	// Of a target that was never read every part counts, and a part of no length is none.
+	silent := []gap{silence(from-short, to), silence(from, to+short)}
+	want := []gap{silence(from-short, from), silence(to, to+short)}
+	if got := askedParts(silent, []stop{around}, false); !slices.Equal(got, want) {
+		t.Errorf("never read: %v, want %v", got, want)
+	}
 }
 
 // A question that failed gives no counters, and no answer to whether there is something.
