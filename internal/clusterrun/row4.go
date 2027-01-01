@@ -1,0 +1,173 @@
+package clusterrun
+
+// The steps of row 4: ghost, and at once a Pod that mounts it. Then the three steps of healing.
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+)
+
+const (
+	reader = "reader" // the Pod of row 4
+	// endName is the ConfigMap that is created after the last round.
+	endName = "end"
+
+	every = 5 * time.Second // from the start of one round to that of the next
+	// burst is how long after the last create the rounds follow each other without a pause. A list
+	// makes the API server ask etcd how far its watch is, and that answer is the later message
+	// that has to wait behind the held one.
+	burst = 3 * time.Second
+	// quietFor is how long nothing may change before the row begins, and quietLimit how long we
+	// wait for that.
+	quietFor   = 10 * time.Second
+	quietLimit = 3 * time.Minute
+	// programsLimit is how long after the end of a step we go on waiting for a round that read the
+	// programs, before a stop of ours.
+	programsLimit = time.Minute
+)
+
+// Lengths are how long each step of healing lasts. The first counts from the answer to the last
+// request, the others from the moment the restarted program is ready again.
+type Lengths struct{ First, AfterAPIServer, AfterKubelet time.Duration }
+
+// Run does row 4. The break, the twin and the clean run take the same steps: they differ in what
+// minus does.
+func (c *Client) Run(ctx context.Context, l Lengths) error {
+	if _, err := c.create(ctx, record.ResourcePods, keep, ""); err != nil {
+		return err
+	}
+	if err := c.waitQuiet(ctx, keep); err != nil {
+		return err
+	}
+	// Nothing between the two creates: the change is held for 2 seconds.
+	if _, err := c.create(ctx, c.config.Row.Object.Resource, c.config.Row.Object.Name, ""); err != nil {
+		return err
+	}
+	last, err := c.create(ctx, record.ResourcePods, reader, c.config.Row.Object.Name)
+	if err != nil {
+		return err
+	}
+	if err := c.heal(ctx, last.End, l); err != nil {
+		return err
+	}
+	// The last write, in no round: it shows that both logs go on to the end.
+	_, err = c.create(ctx, record.ResourceConfigMaps, endName, "")
+	return err
+}
+
+// heal does the three steps of healing. last is when our last request was answered.
+func (c *Client) heal(ctx context.Context, last int64, l Lengths) error {
+	for c.config.Now() < last+burst.Microseconds() {
+		if _, err := c.round(ctx); err != nil {
+			return err
+		}
+	}
+	if err := c.roundsBeforeStop(ctx, last+l.First.Microseconds()); err != nil {
+		return err
+	}
+	old, ready, err := c.restartAPIServer(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.roundsBeforeStop(ctx, ready+l.AfterAPIServer.Microseconds()); err != nil {
+		return err
+	}
+	// Before the kubelet is restarted, while it keeps both containers.
+	if err := c.saveLogs(ctx, old); err != nil {
+		return err
+	}
+	if ready, err = c.restartKubelet(ctx); err != nil {
+		return err
+	}
+	return c.roundsUntil(ctx, ready+l.AfterKubelet.Microseconds())
+}
+
+// rounds makes a round every 5 seconds until done says so. /metrics is read between two of them.
+func (c *Client) rounds(ctx context.Context, done func(record.Round) bool) error {
+	for {
+		r, err := c.round(ctx)
+		if err != nil {
+			return err
+		}
+		if done(r) {
+			return nil
+		}
+		c.scrapeIfDue(ctx)
+		if err := c.config.Sleep(ctx, every-time.Duration(c.config.Now()-r.Start)*time.Microsecond); err != nil {
+			return err
+		}
+	}
+}
+
+// roundsUntil makes rounds, the last of which begins at end or later.
+func (c *Client) roundsUntil(ctx context.Context, end int64) error {
+	return c.rounds(ctx, func(r record.Round) bool { return r.Start >= end })
+}
+
+// roundsBeforeStop is roundsUntil for a step that ends in a stop of ours. The last round before
+// any stop has to have read the programs: it says what ran before, and without it a new start
+// afterwards shows nothing. So it goes on until a round has.
+func (c *Client) roundsBeforeStop(ctx context.Context, end int64) error {
+	read := false
+	err := c.rounds(ctx, func(r record.Round) bool {
+		read = r.Programs.OK
+		return r.Start >= end && (read || r.Start >= end+programsLimit.Microseconds())
+	})
+	if err == nil && !read {
+		err = fmt.Errorf("no round read the programs in the %s before a stop of ours", programsLimit)
+	}
+	return err
+}
+
+// waitQuiet makes rounds until the Pod runs and what the lists show has not changed for 10 seconds.
+func (c *Client) waitQuiet(ctx context.Context, pod string) error {
+	began := c.config.Now()
+	var since int64
+	var before string
+	gaveUp := false
+	err := c.rounds(ctx, func(r record.Round) bool {
+		shown := view(r.Before)
+		if shown != view(r.After) || shown != before || !runs(r, pod) {
+			since = r.Start
+		}
+		before = view(r.After)
+		gaveUp = r.Start > began+quietLimit.Microseconds()
+		return gaveUp || r.Start-since >= quietFor.Microseconds()
+	})
+	if err == nil && gaveUp {
+		err = fmt.Errorf("waiting for %s: it does not run, or something in default keeps changing", pod)
+	}
+	return err
+}
+
+// view is what two lists showed, as text to compare. A failed list compares equal to none.
+func view(l record.Lists) string {
+	if !l.Pods.OK || !l.Objects.OK {
+		return fmt.Sprintf("failed at %d", l.Pods.Start)
+	}
+	var all []string
+	for _, p := range l.Pods.Items {
+		all = append(all, "pod "+p.Name+" "+p.UID+" "+p.Version)
+	}
+	for _, o := range l.Objects.Items {
+		all = append(all, "object "+o.Name+" "+o.UID+" "+o.Version)
+	}
+	return strings.Join(all, "\n")
+}
+
+// runs says whether the node has a running container of this Pod and the list shows it running.
+func runs(r record.Round, pod string) bool {
+	onNode := slices.ContainsFunc(r.Node.Items, func(p record.NodePod) bool {
+		return p.Name == pod && slices.ContainsFunc(p.Containers, func(c record.Container) bool {
+			return c.State == record.StateRunning
+		})
+	})
+	return onNode && slices.ContainsFunc(r.After.Pods.Items, func(p record.Pod) bool {
+		return p.Name == pod && p.Phase == record.PhaseRunning
+	})
+}

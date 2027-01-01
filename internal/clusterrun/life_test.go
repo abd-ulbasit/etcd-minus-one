@@ -33,6 +33,7 @@ type life struct {
 	failMetrics func(read int) bool
 	reads       []int64 // when /metrics was read
 	restarted   bool    // the kubelet was restarted
+	refused     string  // the create of this name is answered with an error
 }
 
 func (f *fakeNode) time() int64 {
@@ -130,6 +131,10 @@ func (f *fakeNode) change(w http.ResponseWriter, r *http.Request) {
 		store, kind = f.pods, "Pod"
 	}
 	name, annotations := asked.Metadata.Name, asked.Metadata.Annotations
+	if name == f.life.refused {
+		reply(w, 500, map[string]any{"kind": "Status", "message": "etcdserver: request timed out"})
+		return
+	}
 	f.bodies = append(f.bodies, string(body))
 	store[name] = f.object(kind, name, annotations)
 	if kind == "Pod" {
