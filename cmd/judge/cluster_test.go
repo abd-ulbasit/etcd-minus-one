@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.etcd.io/etcd/api/v3/mvccpb"
+	"go.etcd.io/etcd/tests/v3/robustness/model"
 	"google.golang.org/grpc"
 
 	logs "github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -74,11 +76,11 @@ func TestEveryClusterRowHasItsPart(t *testing.T) {
 func TestTrafficOfRows1And5OfACluster(t *testing.T) {
 	const (
 		pod, deploy = "/registry/pods/default/web-0", "/registry/deployments/default/web"
-		gone        = "/registry/configmaps/default/go"
+		goMarker    = "/registry/configmaps/default/go"
 	)
 	for row, want := range map[int][]string{
-		1: {pod, pod, pod, gone, pod, pod, pod},
-		5: {deploy, deploy, gone, deploy, deploy},
+		1: {pod, pod, pod, goMarker, pod, pod, pod},
+		5: {deploy, deploy, goMarker, deploy, deploy},
 	} {
 		s := &standIn{}
 		story, _, err := against(t, s, -row)
@@ -93,6 +95,10 @@ func TestTrafficOfRows1And5OfACluster(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("row %d: etcd stored %q, want %q", row, got, want)
+		}
+		// The one writer of this test sends both writes of the race. The update before GO made version 2.
+		if row == 5 {
+			wantFromUpdateBeforeGO(t, story, deploy, s.log[slices.IndexFunc(s.log, isUpdateOf(deploy))].Kv.ModRevision)
 		}
 		if story.last != int64(len(s.log))+1 {
 			t.Errorf("row %d: the run waited for revision %d, not the last", row, story.last)
@@ -163,5 +169,25 @@ func TestTrafficThatFailsSaysWhichTableTheRowIsOf(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("row %d: want an error with %q, got %v", row, want, err)
 		}
+	}
+}
+
+func isUpdateOf(key string) func(*mvccpb.Event) bool {
+	return func(e *mvccpb.Event) bool { return string(e.Kv.Key) == key && e.Kv.Version == 2 }
+}
+
+// wantFromUpdateBeforeGO looks at the third and fourth writes of the key: those of the race, one
+// for each client. What follows them is a retry.
+func wantFromUpdateBeforeGO(t *testing.T, s *story, key string, before int64) {
+	t.Helper()
+	var named []int64
+	for _, operation := range s.writer.Report().KeyValue {
+		in, _ := operation.Input.(model.EtcdRequest)
+		if in.Txn != nil && in.Txn.Conditions[0].Key == key {
+			named = append(named, in.Txn.Conditions[0].ExpectedRevision)
+		}
+	}
+	if len(named) < 4 || named[2] != before || named[3] != before {
+		t.Errorf("the writes of %s name %v, want %d for the third and the fourth", key, named, before)
 	}
 }

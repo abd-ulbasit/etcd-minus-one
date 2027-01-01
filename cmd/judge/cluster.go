@@ -10,9 +10,9 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/runshape"
 )
 
-// A row of a cluster is run A of run B in a whole cluster, with the flags that run B has: so the
-// traffic writes the keys that those flags name. No Kubernetes object is made up, because minus does
-// not look into values. The values here are short marks.
+// A row of a cluster has its run B in a whole cluster. Its run A, made here, has the flags of that
+// run B, so the traffic writes the keys that those flags name. No Kubernetes object is made up,
+// because minus does not look into values. The values here are short marks.
 
 // clusterPlan takes the row from the second table of internal/rows. What the traffic and the
 // judge ask of a row of milestone 2, they can ask of it too.
@@ -62,8 +62,10 @@ func (s *story) scaleAndRoll() {
 
 // use tells the story which row it is of.
 func (s *story) use(p plan) {
-	s.row, s.part, s.key = p.row, parts[p.row.Number], p.key
-	if p.cluster != nil {
+	s.row, s.key = p.row, p.key
+	if p.cluster == nil {
+		s.part = parts[p.row.Number]
+	} else {
 		s.part, s.marker = clusterParts[p.row.Number], p.cluster.After
 	}
 }
