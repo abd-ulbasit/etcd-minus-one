@@ -8,7 +8,7 @@ package breaks
 // A change on a watch is the target when its revision is above that of the create. A call is the
 // target when it begins after the answer is at minus: both arrival times are compared, not who gets
 // to the lock first. That does not help when two calls both came after the answer and the later one
-// gets there first: the flag then acts on that one. The judge of -after (#119) is to refuse such a run.
+// gets there first: the flag then acts on that one. Package fired refuses such a run.
 //
 // The answer and the changes have no common order either. A change above KEY can be at minus
 // before the answer. So from the moment the create is sent to etcd until it is answered, a watch
