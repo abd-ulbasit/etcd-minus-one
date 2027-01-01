@@ -295,7 +295,9 @@ Taken by the owner on 2027-01-01, for milestone 4. It makes the judge milder in 
     - The results also say what the checker said about the whole run, before anything was taken out.
     - This is for kine only. For etcd nothing changes, also where it is the control for kine, and in the clusters of milestone 3. No answer of Kubernetes is taken out.
 
-    To take out anything else is a new question for the owner. Our reading: this is about what a run may count for. The judge may still look at a failed run without an accused answer, to find out which promise that answer broke. An answer taken out for that never makes a promise count as kept.
+    To take out anything else is a new question for the owner.
+
+    Our reading, not the owner's words: to find out which promise was broken, the judge may look at a failed run again without accused answers. The run stays failed, whatever that shows, and no promise counts as kept because of it.
 
 ## Evidence
 
