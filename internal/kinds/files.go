@@ -1,0 +1,158 @@
+package kinds
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+)
+
+// The three files that a lab script writes about a run on a store. Each reader takes the text of the
+// file and accepts exactly its fields: a script that says more, less or something twice is not
+// understood, and a run must not be judged on a guess.
+
+// The ways a store ends, and what kill.json may say was killed.
+const (
+	Asked  = "asked"  // the script stopped it
+	Itself = "itself" // it ended and nobody asked
+	Memory = "memory" // it was ended for lack of memory
+
+	KilledStore    = "store"
+	KilledDatabase = "database"
+)
+
+// StoreFile is store.json.
+type StoreFile struct {
+	Version string `json:"version"` // what kine --version or etcd --version printed
+	SHA256  string `json:"sha256"`  // of the program in the container
+	Ended   string `json:"ended"`   // Asked, Itself or Memory
+}
+
+// KillFile is kill.json. Start and End are microseconds on the clock of the clients.
+type KillFile struct {
+	What  string `json:"what"` // KilledStore or KilledDatabase
+	Start int64  `json:"start"`
+	End   int64  `json:"end"`
+	// The start time of the process before and after, as the script got it. Only a difference counts.
+	StartedBefore string `json:"startedBefore"`
+	StartedAfter  string `json:"startedAfter"`
+}
+
+// FillerFile is filler.json: the row that the script put into the table for the lost create.
+type FillerFile struct {
+	N     int64 `json:"n"` // the number of the row
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+}
+
+// ReadStore reads store.json.
+func ReadStore(data []byte) (StoreFile, error) {
+	var s StoreFile
+	if err := decode(data, &s, "version", "sha256", "ended"); err != nil {
+		return StoreFile{}, fmt.Errorf("reading store.json: %w", err)
+	}
+	switch {
+	case s.Version == "":
+		return StoreFile{}, errors.New("reading store.json: no version")
+	// A sha256 is 32 bytes, printed by sha256sum as 64 small hex digits.
+	case len(s.SHA256) != 64 || strings.Trim(s.SHA256, "0123456789abcdef") != "":
+		return StoreFile{}, fmt.Errorf("reading store.json: %q is not a sha256", s.SHA256)
+	case !slices.Contains([]string{Asked, Itself, Memory}, s.Ended):
+		return StoreFile{}, fmt.Errorf("reading store.json: ended %q", s.Ended)
+	}
+	return s, nil
+}
+
+// ReadKill reads kill.json, and refuses one that does not show a new process.
+func ReadKill(data []byte) (KillFile, error) {
+	var k KillFile
+	err := decode(data, &k, "what", "start", "end", "startedBefore", "startedAfter")
+	if err == nil {
+		err = checkTimes(k.Start, k.End)
+	}
+	switch {
+	case err != nil:
+		return KillFile{}, fmt.Errorf("reading kill.json: %w", err)
+	case k.What != KilledStore && k.What != KilledDatabase:
+		return KillFile{}, fmt.Errorf("reading kill.json: what %q", k.What)
+	case k.StartedBefore == "" || k.StartedAfter == "":
+		return KillFile{}, errors.New("reading kill.json: no start time of the process")
+	case k.StartedBefore == k.StartedAfter:
+		return KillFile{}, fmt.Errorf("reading kill.json: the process that started at %q was not killed",
+			k.StartedBefore)
+	}
+	return k, nil
+}
+
+// ReadFiller reads filler.json.
+func ReadFiller(data []byte) (FillerFile, error) {
+	var f FillerFile
+	err := decode(data, &f, "n", "start", "end")
+	if err == nil {
+		err = checkTimes(f.Start, f.End)
+	}
+	switch {
+	case err != nil:
+		return FillerFile{}, fmt.Errorf("reading filler.json: %w", err)
+	case f.N < 1: // a row of the table has a number of 1 or more
+		return FillerFile{}, fmt.Errorf("reading filler.json: n is %d", f.N)
+	}
+	return f, nil
+}
+
+// checkTimes refuses times that cannot be: they are microseconds since 1970, and in order.
+func checkTimes(start, end int64) error {
+	if start <= 0 {
+		return fmt.Errorf("the start %d is not a time", start)
+	}
+	if end < start {
+		return fmt.Errorf("the end %d is before the start %d", end, start)
+	}
+	return nil
+}
+
+// decode decodes one JSON object into the struct into points to. It must have the fields of names,
+// each once, none null, and no other. encoding/json alone is too forgiving for a judge: a missing
+// field reads as zero, "N" fills the field "n", and of a field given twice the last one wins.
+func decode(data []byte, into any, names ...string) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return errors.New("not an object")
+	}
+	var found []string
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		name := fmt.Sprint(token)
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return fmt.Errorf("unexpected end in field %q: %w", name, err)
+		}
+		switch {
+		case !slices.Contains(names, name):
+			return fmt.Errorf("unknown field %q", name)
+		case slices.Contains(found, name):
+			return fmt.Errorf("field %q twice", name)
+		case string(value) == "null":
+			return fmt.Errorf("field %q is null", name)
+		}
+		found = append(found, name)
+	}
+	if _, err := decoder.Token(); err != nil {
+		return fmt.Errorf("unexpected end of the object: %w", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("something after the object")
+	}
+	for _, name := range names {
+		if !slices.Contains(found, name) {
+			return fmt.Errorf("missing field %q", name)
+		}
+	}
+	return json.Unmarshal(data, into)
+}
