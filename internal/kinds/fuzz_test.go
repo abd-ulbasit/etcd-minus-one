@@ -13,7 +13,7 @@ func FuzzStore(f *testing.F) {
 }
 
 func FuzzKill(f *testing.F) {
-	fuzzReader(f, ReadKill, goodKill, `{"what":"database","start":1e3,"end":1,"startedBefore":"a","startedAfter":"a"}`)
+	fuzzReader(f, ReadKill, goodKill, `{"what":"database","start":1e3,"end":1,"started_before":"a","started_after":"a"}`)
 }
 
 func FuzzFiller(f *testing.F) {

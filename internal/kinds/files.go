@@ -10,9 +10,10 @@ import (
 	"strings"
 )
 
-// The three files that a lab script writes about a run on a store. Each reader takes the text of the
-// file and accepts exactly its fields: a script that says more, less or something twice is not
-// understood, and a run must not be judged on a guess.
+// The three files that are written about a run on a store: store.json by the lab script, kill.json and
+// filler.json by cmd/judge. Each reader takes the text of the file and accepts exactly its fields: a
+// file that says more, less or something twice is not understood, and a run must not be judged on a
+// guess.
 
 // The ways a store ends, and what kill.json may say was killed.
 const (
@@ -26,22 +27,24 @@ const (
 
 // StoreFile is store.json.
 type StoreFile struct {
-	Version string `json:"version"` // what kine --version or etcd --version printed
-	SHA256  string `json:"sha256"`  // of the program in the container
+	Version string `json:"version"` // the line of kine --version or etcd --version that holds it
+	SHA256  string `json:"sha256"`  // of the program that ran
 	Ended   string `json:"ended"`   // Asked, Itself or Memory
 }
 
-// KillFile is kill.json. Start and End are microseconds on the clock of the clients.
+// KillFile is kill.json. Start and End are nanoseconds since the clients of the run began, the clock
+// that etcd's client writes into clients/: only so can a write be said to be before the kill.
 type KillFile struct {
 	What  string `json:"what"` // KilledStore or KilledDatabase
 	Start int64  `json:"start"`
 	End   int64  `json:"end"`
-	// The start time of the process before and after, as the script got it. Only a difference counts.
-	StartedBefore string `json:"startedBefore"`
-	StartedAfter  string `json:"startedAfter"`
+	// The start time of the process before and after, as text. Only a difference counts.
+	StartedBefore string `json:"started_before"`
+	StartedAfter  string `json:"started_after"`
 }
 
-// FillerFile is filler.json: the row that the script put into the table for the lost create.
+// FillerFile is filler.json: the row that was put into the table for the lost create. Start and End
+// are on the same clock as those of kill.json.
 type FillerFile struct {
 	N     int64 `json:"n"` // the number of the row
 	Start int64 `json:"start"`
@@ -69,7 +72,7 @@ func ReadStore(data []byte) (StoreFile, error) {
 // ReadKill reads kill.json, and refuses one that does not show a new process.
 func ReadKill(data []byte) (KillFile, error) {
 	var k KillFile
-	err := decode(data, &k, "what", "start", "end", "startedBefore", "startedAfter")
+	err := decode(data, &k, "what", "start", "end", "started_before", "started_after")
 	if err == nil {
 		err = checkTimes(k.Start, k.End)
 	}
@@ -103,13 +106,14 @@ func ReadFiller(data []byte) (FillerFile, error) {
 	return f, nil
 }
 
-// checkTimes refuses times that cannot be: they are microseconds since 1970, and in order.
+// checkTimes refuses times that cannot be: both are after the clients began, and the end is after the
+// start.
 func checkTimes(start, end int64) error {
 	if start <= 0 {
 		return fmt.Errorf("the start %d is not a time", start)
 	}
-	if end < start {
-		return fmt.Errorf("the end %d is before the start %d", end, start)
+	if end <= start {
+		return fmt.Errorf("the end %d is not after the start %d", end, start)
 	}
 	return nil
 }
