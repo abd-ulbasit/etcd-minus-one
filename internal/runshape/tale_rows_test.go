@@ -17,8 +17,10 @@ import (
 // twoUpdates is what etcd stores in row 5. In the break minus takes the condition off the first
 // update, which is stored after the second. In the twin the first is refused and tried again. In a
 // clean run the first is stored at once and the second is refused and tried again.
-func (t *tale) twoUpdates() {
-	from := t.mod[Ghost]
+func (t *tale) twoUpdates() { t.race(Ghost) }
+
+func (t *tale) race(key string) {
+	from := t.mod[key]
 	sent := t.clock + time.Second
 	// The first is held for 2 s in the break and the twin, the second comes half a second after it.
 	// In a clean run the first is back long before that.
@@ -46,20 +48,20 @@ func (t *tale) twoUpdates() {
 	if t.is("another revision") {
 		other = from - 1
 	}
-	first, second := clientv3.OpPut(Ghost, "first"), clientv3.OpPut(Ghost, "second")
+	first, second := clientv3.OpPut(key, "first"), clientv3.OpPut(key, "second")
 	ms := time.Millisecond
 	if t.variant == fired.Clean {
-		t.txn(t.writer, Ghost, from, first, true, sent, back)
-		t.txn(who, Ghost, other, second, false, later, later+ms)
-		t.txn(who, Ghost, t.mod[Ghost], second, true, later+2*ms, later+3*ms)
+		t.txn(t.writer, key, from, first, true, sent, back)
+		t.txn(who, key, other, second, false, later, later+ms)
+		t.txn(who, key, t.mod[key], second, true, later+2*ms, later+3*ms)
 	} else {
-		t.txn(who, Ghost, other, second, true, later, later+ms)
+		t.txn(who, key, other, second, true, later, later+ms)
 		switch {
 		case t.variant == fired.Break:
-			t.alteredTxn(Ghost, from, first, sent, back)
+			t.alteredTxn(key, from, first, sent, back)
 		default:
-			t.txn(t.writer, Ghost, from, first, false, sent, back)
-			t.txn(t.writer, Ghost, t.mod[Ghost], first, true, back+ms, back+2*ms)
+			t.txn(t.writer, key, from, first, false, sent, back)
+			t.txn(t.writer, key, t.mod[key], first, true, back+ms, back+2*ms)
 		}
 	}
 	t.clock = max(back, later) + time.Second
@@ -90,10 +92,11 @@ func (t *tale) createThenRead() {
 	t.unless("no read", t.read)
 }
 
-// restore is row 7. kept is how much etcd had stored when the copy was made.
-func (t *tale) restore() {
+// restore is row 7, with made as the key that is created between the stops. kept is how much etcd
+// had stored when the copy was made.
+func (t *tale) restore(made string) {
 	if t.is("create before the updates") {
-		t.put(Ghost, "v1")
+		t.put(made, "v1")
 	}
 	kept, revision, mod := len(t.stored), t.revision, t.mod[Keep]
 	for i := range 5 {
@@ -107,10 +110,10 @@ func (t *tale) restore() {
 		}
 	}
 	if t.is("read before the create only") {
-		t.get(Ghost)
+		t.get(made)
 	}
 	if !t.is("create before the updates") {
-		t.put(Ghost, "v1")
+		t.put(made, "v1")
 	}
 	if t.is("copy after the create") {
 		kept, revision, mod = len(t.stored), t.revision, t.mod[Keep]
@@ -124,7 +127,7 @@ func (t *tale) restore() {
 	case t.variant == fired.Break || t.is("lost in a twin"):
 		t.stored, t.revision, t.mod[Keep] = t.stored[:kept], revision, mod
 	}
-	t.unless("no read", func() { t.unless("read before the create only", func() { t.get(Ghost) }) })
+	t.unless("no read", func() { t.unless("read before the create only", func() { t.readOf(made) }) })
 	for i := range 20 {
 		value := "after-" + strings.Repeat("x", i+1)
 		switch {
