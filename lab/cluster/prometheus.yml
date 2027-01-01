@@ -1,0 +1,19 @@
+# alerts.sh puts the name of kube-state-metrics for @KSM@, and that of the node for @NODE@.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+rule_files: [rules.yaml]
+scrape_configs:
+# The rules of the chart ask for these two names: under another one none of them matches.
+# Port 8081 has what kube-state-metrics says about itself.
+- job_name: kube-state-metrics
+  honor_labels: true
+  static_configs:
+  - targets: ["@KSM@:8080", "@KSM@:8081"]
+- job_name: kubelet
+  scheme: https
+  # kubeadm's kubelet serves a certificate that it signed itself. The chart does not check it either.
+  tls_config: {cert_file: /kubelet/kubelet.pem, key_file: /kubelet/kubelet.pem, insecure_skip_verify: true}
+  static_configs:
+  - targets: ["@NODE@:10250"]
+    labels: {metrics_path: /metrics}

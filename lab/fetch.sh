@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download a pinned tool into .lab/ and check its sha256. Usage: lab/fetch.sh envtest|shellcheck|kind|rules
+# Download a pinned tool into .lab/ and check its sha256. Usage: lab/fetch.sh envtest|shellcheck|kind|rules|helm
 set -euo pipefail
 # shellcheck source=lab/env.sh
 source "$(dirname "$0")/env.sh"
@@ -38,7 +38,17 @@ case "${1:-}" in
     url=https://github.com/prometheus-community/helm-charts/releases/download/$chart/$chart.tgz
     want=720eb76111998920ce0218228eef3073bc01e365a92d5adc4f78aac31477e86a # the same on every platform
     ;;
-  *) echo "usage: lab/fetch.sh envtest|shellcheck|kind|rules" >&2; exit 2 ;;
+  # Last on purpose: lab/test-cluster-quick.sh reads the sum of kind from between "kind)" and "rules)".
+  helm) # renders the rules of the chart, see lab/cluster/render-rules.sh
+    dest=$(dirname "$HELM") strip=1 # the archive holds a folder with the platform's name
+    url=https://get.helm.sh/helm-v$HELM_VERSION-$PLATFORM.tar.gz
+    case $PLATFORM in
+      darwin-arm64) want=7c2eca678e8001fa863cdf8cbf6ac1b3799f9404a89eb55c08260ef5732e658d ;;
+      linux-amd64) want=70b2c30a19da4db264dfd68c8a3664e05093a361cefd89572ffb36f8abfa3d09 ;;
+      linux-arm64) want=13d03672be289045d2ff00e4e345d61de1c6f21c1257a45955a30e8ae036d8f1 ;;
+    esac
+    ;;
+  *) echo "usage: lab/fetch.sh envtest|shellcheck|kind|rules|helm" >&2; exit 2 ;;
 esac
 
 [ -d "$dest" ] && exit 0
