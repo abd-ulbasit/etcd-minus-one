@@ -3,7 +3,7 @@ package fired
 import "github.com/abd-ulbasit/etcd-minus-one/internal/record"
 
 // The good logs of row 7 of a cluster. etcd stops at second 2 and at second 6. Each time it ends
-// its watches some milliseconds apart, and a call that began after the first end is still answered.
+// its watches some milliseconds apart, and answers no call that begins in between.
 
 const ghostPod = "/registry/pods/default/ghost"
 
@@ -37,13 +37,11 @@ func stoppedWatch(stream int, t, end float64) []record.LogLine {
 func stopsOfACluster() []record.LogLine {
 	return joined(
 		stoppedWatch(1, 1, 2), stoppedWatch(2, 1, 2.004), stoppedWatch(3, 1, 2.008),
-		short(10, 2.001, 2.002, read(ghostPod), said(3)),
 		stoppedWatch(4, 2.5, 6), stoppedWatch(5, 2.5, 6.004),
 		short(11, 3, 3.1, put(keep, 2), said(4)),
 		// The create of the Pod, and what the kubelet writes of it.
 		short(20, 4, 4.1, put(ghostPod, 0), said(5)),
 		short(21, 4.3, 4.4, put(ghostPod, 5), said(6)),
-		short(23, 6.001, 6.002, read(keep), said(6)),
 	)
 }
 

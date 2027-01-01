@@ -81,7 +81,7 @@ func (x index) checkWatchedSince(seen sightings, born int64) error {
 }
 
 // checkOthersPassed wants every change of the key that the flag did not hold to have left at once,
-// or behind the held one, and every change that etcd sent to have been sent on to some watch.
+// or right behind the held one, and every change that etcd sent to have been sent on to some watch.
 // late is the delay of the row: a message that waited less was not held by the flag. target is the
 // revision of the target, 0 if the target is a call.
 func (x index) checkOthersPassed(key string, target, late int64) error {
@@ -105,9 +105,9 @@ func (x index) checkOthersPassed(key string, target, late int64) error {
 			}
 			if m.Did == record.DidHeld {
 				held = append(held, m)
-			} else if m.TOut-m.TIn >= late && !waitedBehind(held, m) {
+			} else if m.TOut-m.TIn >= late && !waitedBehind(held, m, late) {
 				return fmt.Errorf("rule: every other change of the key passed at once, or waited behind the "+
-					"held one and no longer than it: stream %d, pos %d waited %d us", m.Stream, m.Pos, m.TOut-m.TIn)
+					"held one and left less than the delay after it: stream %d, pos %d waited %d us", m.Stream, m.Pos, m.TOut-m.TIn)
 			}
 		}
 	}
@@ -121,12 +121,12 @@ func (x index) checkOthersPassed(key string, target, late int64) error {
 	return nil
 }
 
-// waitedBehind says that m came in while a held message of its stream had not left, and waited no
-// longer than that one did. held are the held messages before m on the stream.
-func waitedBehind(held []record.Message, m record.Message) bool {
-	return slices.ContainsFunc(held, func(h record.Message) bool {
-		return m.TIn < h.TOut && m.TOut-m.TIn <= h.TOut-h.TIn
-	})
+// waitedBehind says that m, which waited late or more, did so behind a held message of its stream:
+// it left less than late after that one. So it came in before that one left. A message that is
+// written right behind the held one leaves after it, and may so have waited longer than it did.
+// held are the held messages before m on the stream.
+func waitedBehind(held []record.Message, m record.Message, late int64) bool {
+	return slices.ContainsFunc(held, func(h record.Message) bool { return m.TOut-h.TOut < late })
 }
 
 // checkOtherCalls wants every other call that names the key passed on at once.

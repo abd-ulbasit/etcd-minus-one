@@ -19,15 +19,15 @@ func checkRestore(x index, variant Variant, made string, _ int64) (Report, error
 	if err != nil {
 		return Report{}, err
 	}
-	// A clean run wants no stop. The rule of a cluster for one stop counts fewer, so there it could
-	// only hide one: a stream that was never closed would hide every later stop.
-	x.cluster = x.cluster && variant != Clean
 	stops := x.outages()
 	switch {
 	case variant == Clean && len(stops) != 0:
 		return Report{}, fmt.Errorf("rule: in a clean run etcd did not stop: it stopped at %d", stops)
 	case variant != Clean && len(stops) != 2:
 		return Report{}, fmt.Errorf("rule: etcd stopped twice and calls succeeded after each: stopped at %d", stops)
+	case variant != Clean && stops[0] >= create.request.TIn:
+		return Report{}, fmt.Errorf("rule: etcd stopped the first time before the create was asked: "+
+			"at %d, asked at %d", stops[0], create.request.TIn)
 	case variant != Clean && stops[1] <= create.answer.TOut:
 		return Report{}, fmt.Errorf("rule: etcd stopped the second time after the create was confirmed: "+
 			"at %d, confirmed at %d", stops[1], create.answer.TOut)

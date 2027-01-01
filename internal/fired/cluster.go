@@ -30,7 +30,7 @@ func CheckCluster(log record.Log, row rows.ClusterRow, variant Variant) (Report,
 		return Report{}, fmt.Errorf("rule: there is a rule for this row of a cluster: row %d has the flag %q "+
 			"and the key of -after %q", row.Number, row.Flag, row.After)
 	}
-	want := Want{Variant: variant, Target: row.Target, hold: row.Late, after: row.After, cluster: true}
+	want := Want{Variant: variant, Target: row.Target, hold: row.Late, after: row.After}
 	if variant == Twin {
 		want.Late = row.Late
 	}

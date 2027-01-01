@@ -19,8 +19,6 @@ type index struct {
 	closes map[int]record.Close
 	flows  map[flow][]record.Message // sorted by pos
 	order  []flow                    // the flows, sorted, so that the same log gives the same error
-	// cluster says that the run was in a whole cluster: see outages.
-	cluster bool
 }
 
 // indexLog sorts the lines by stream and checks that each stream was opened before anything

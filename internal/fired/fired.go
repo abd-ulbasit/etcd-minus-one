@@ -26,7 +26,7 @@
 // In rows 1 and 5 the target is changed many times, so it also asks which change it was: the first
 // one after a marker object was created. If that were wrong, a run in which another change was
 // hidden or held would be judged as the run of the row. In row 7 the object that the row makes
-// between the two stops is a Pod, and one stop of etcd ends many streams.
+// between the two stops is a Pod.
 package fired
 
 import (
@@ -67,7 +67,6 @@ type Want struct {
 	Late    time.Duration // the delay of the twin, 0 for the others
 	hold    time.Duration // the delay of the row, for a break that holds the change
 	after   string        // the key given to -after. Only CheckCluster sets it
-	cluster bool          // a run in a whole cluster, which CheckCluster judges
 }
 
 // Report is what an accepted log says. Times are those of the log, microseconds since 1970.
@@ -76,9 +75,9 @@ type Want struct {
 // after the create; in rows 6 and 7 the create; in row 9 the update the read was to show. In row 8
 // they are the revision the first refused read asked for, and when etcd refused it.
 //
-// For rows 1 and 5 of CheckCluster they are those of the target. In row 5 the target is a call, and Revision is what
-// etcd's answer to it says. That is the revision it wrote, except in the twin: etcd refused it
-// there, so it wrote nothing, and this is the revision etcd was at.
+// For rows 1 and 5 of CheckCluster they are those of the target. In row 5 the target is a call,
+// and Revision is what etcd's answer to it says. That is the revision it wrote, except in the
+// twin: etcd refused it there, so it wrote nothing, and this is the revision etcd was at.
 type Report struct {
 	Revision    int64 // of the target: hidden, held, or in a clean run just seen
 	FirstSeen   int64 // when minus first got it
@@ -142,7 +141,6 @@ func check(log record.Log, flag string, target sightings, want Want) (Report, er
 	if err != nil {
 		return Report{}, err
 	}
-	index.cluster = want.cluster
 	if err := index.checkMessages(rules, want.Variant, target); err != nil {
 		return Report{}, err
 	}

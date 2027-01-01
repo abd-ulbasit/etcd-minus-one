@@ -11,8 +11,9 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// A log of a cluster has many calls, so nothing may compare each with every other one. The two
-// rules that did are kept here and compared with what replaced them.
+// A log of a cluster has many calls, so nothing may compare each with every other one, or look
+// through all of them again for each stream that ends. The two rules that did are kept here and
+// compared with what replaced them.
 
 func oldNeverBack(x index) (refusedStream int) {
 	calls := x.clientCalls()
@@ -88,7 +89,7 @@ func TestTheFastRulesAnswerAsTheSlowOnes(t *testing.T) {
 	seed := rand.Uint64()
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, 1))
-	var refusals, stopped, merged int
+	var refusals, stopped int
 	for run := range 20000 {
 		x, err := indexLog(anyCalls(r))
 		if err != nil {
@@ -106,23 +107,19 @@ func TestTheFastRulesAnswerAsTheSlowOnes(t *testing.T) {
 		if want := oldOutages(x); !slices.Equal(stops, want) {
 			t.Fatalf("seed %d, run %d: outages: %v, the old rule %v", seed, run, stops, want)
 		}
-		x.cluster = true
-		fewer := x.outages()
-		if len(fewer) > len(stops) {
-			t.Fatalf("seed %d, run %d: a cluster counts more stops: %v, without one %v", seed, run, fewer, stops)
-		}
 		if len(stops) > 0 {
 			stopped++
 		}
-		if len(fewer) < len(stops) {
-			merged++
-		}
 	}
 	// Without these the comparison would say nothing.
-	if refusals < 100 || stopped < 100 || merged < 100 {
-		t.Errorf("seed %d: %d refusals, %d runs with a stop, %d with a stop less", seed, refusals, stopped, merged)
+	if refusals < 100 || stopped < 100 {
+		t.Errorf("seed %d: %d refusals, %d runs with a stop", seed, refusals, stopped)
 	}
 }
+
+// The slow rule that no answer goes back needs more than this for the log, and the fast one far
+// less than a second.
+const tooSlow = 20 * time.Second
 
 // manyCalls puts n calls of other keys, one each millisecond from second 10, into a good log.
 func manyCalls(l *record.Log, n int) {
@@ -144,9 +141,36 @@ func TestALogOfACluster(t *testing.T) {
 		manyCalls(&l, 50_000)
 		began := time.Now()
 		_, err := CheckCluster(l, clusterRow(c.row), Twin)
-		t.Logf("%s, 50000 calls: %v", name, time.Since(began))
+		took := time.Since(began)
+		t.Logf("%s, 50000 calls: %v", name, took)
+		if took > tooSlow {
+			t.Errorf("%s: 50000 calls took %v, want less than %v", name, took, tooSlow)
+		}
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The call that began first after a time need not be the one answered first.
+func TestTheFirstAnswerAfterATimeIsFound(t *testing.T) {
+	var lines []record.LogLine
+	for stream, times := range map[int][2]int64{1: {10, 90}, 2: {20, 30}} {
+		request := record.Message{Stream: stream, Dir: record.DirRequest, Pos: 1, TIn: times[0], TOut: times[0],
+			CallIn: &record.Call{CallRequest: &record.CallRequest{Op: record.CallRange, Key: keep}}}
+		response := record.Message{Stream: stream, Dir: record.DirResponse, Pos: 1, TIn: times[1], TOut: times[1],
+			CallIn: &record.Call{CallAnswer: &record.CallAnswer{}}}
+		lines = append(lines, record.Open{Stream: stream, Method: get, T: times[0]}, request, response,
+			record.Close{Stream: stream, Status: "OK", T: times[1]})
+	}
+	x, err := indexLog(record.Log{Lines: lines})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := x.successes()
+	for after, want := range map[int64]int64{1: 30, 10: 30, 20: 0} {
+		if answered, found := first(after); answered != want || found != (want != 0) {
+			t.Errorf("after %d: %d, %v, want %d", after, answered, found, want)
 		}
 	}
 }

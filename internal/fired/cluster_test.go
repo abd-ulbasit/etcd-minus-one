@@ -53,47 +53,38 @@ func acceptsRestore(t *testing.T, cases []planted) {
 	}
 }
 
-// still is a watch that etcd does not end.
-func still(stream int) edit {
-	return closing(stream, func(c *record.Close) { *c = closedAt(stream, 9) })
-}
-
-// another is a stream from second t that ends OK at second end.
-func another(t, end float64) edit {
-	return add(openAt(40, get, t), endedOK(40, end))
-}
-
-func TestOneStopOfAClusterIsOneStop(t *testing.T) {
-	oneStop := both(still(4), still(5))
+// The two stops are where the row has them, and the create of the Pod between them.
+func TestRow7OfAClusterWantsBothStopsAroundTheCreate(t *testing.T) {
 	refusesRestore(t, []planted{
-		// A call was answered between the ends, which without a cluster makes two stops of it.
-		{"one stop", 7, Break, oneStop, twice},
-		{"one stop", 7, Twin, oneStop, twice},
-		// A stream that was open at the first end hides every stop before its close.
-		{"open past the second stop", 7, Twin, another(1.5, 6.5), twice},
-		{"opened as the first stream ended", 7, Twin, another(2, 6.5), twice},
-		{"never closed", 7, Twin, add(openAt(40, methodWatch, 1.5)), twice},
-		{"never closed, two stops of one stream each", 7, Twin,
-			both(both(still(2), still(3)), both(still(5), add(openAt(40, methodWatch, 1.5)))), twice},
-		{"the last call began as the last stream closed", 7, Break,
-			both(without1(30), add(short(30, 6.004, 6.1, read(ghostPod), record.CallAnswer{Revision: 4, Accepted: true})...)),
-			twice},
+		{"one stop", 7, Break, both(still(4), still(5)), twice},
+		{"one stop", 7, Twin, both(still(4), still(5)), twice},
 		{"a stop in a clean run", 7, Clean, add(stoppedWatch(6, 5, 5.5)...), "etcd did not stop"},
+		{"the create before the first stop", 7, Break, early(1.5), firstStop},
+		{"the create before the first stop", 7, Twin, early(1.5), firstStop},
+		{"the create asked as etcd stopped first", 7, Twin, early(2), firstStop},
 		{"no create of the Pod", 7, Twin, asks(20, onKey(keep)), "the call of a create"},
 		{"the ConfigMap in its place", 7, Twin, asks(20, onKey(ghost)), "the call of a create"},
 		{"a lower revision", 7, Twin, told(30, shows(4, 4)), noneLow},
 		{"no lower revision", 7, Break, told(30, shows(7, 6)), lower},
 	})
 	acceptsRestore(t, []planted{
-		{"open until the stop was over", 7, Twin, another(1.5, 2.5), ""},
 		// The call that began first after the stop need not be the one answered first.
 		{"a call answered only after the second stop", 7, Twin,
 			both(without1(11), add(short(11, 2.5, 6.5, read(keep), said(4))...)), ""},
-		{"opened after the first end and closed late", 7, Twin, another(2.001, 6.5), ""},
-		// It was opened at the stopping etcd and ends last, before any call succeeded again.
-		{"a late watch of the stopping etcd", 7, Twin, add(openAt(6, methodWatch, 2.001),
-			plain(6, record.DirRequest, 1, 2.002), answer(6, 1, 2.003, 3), down(6, 2.009)), ""},
+		{"the create asked just after the first stop", 7, Twin, early(2.000001), ""},
 	})
+}
+
+const firstStop = "etcd stopped the first time before the create was asked"
+
+// early moves the create of the Pod to second t.
+func early(t float64) edit {
+	return both(without1(20), add(short(20, t, 4.1, put(ghostPod, 0), said(5))...))
+}
+
+// still is a watch that etcd does not end.
+func still(stream int) edit {
+	return closing(stream, func(c *record.Close) { *c = closedAt(stream, 9) })
 }
 
 // The setting, the target and the delay are those of the row that is given.
