@@ -1,8 +1,7 @@
 # etcd minus one: what we are building
 
-Status: accepted by the owner on 2026-12-23. Milestones 0 to 2 are built. On 2026-12-26 the owner decided to stop
-after milestone 2 for now. Milestones 3 to 5 stay in the plan. This is not the stop rule under
-[Risks and when to stop](#risks-and-when-to-stop).
+Status: accepted by the owner on 2026-12-23. Milestones 0 to 2 are built. Milestone 3 is being built since 2027-01-01:
+see decision 10 [below](#decisions). Milestones 4 and 5 stay in the plan. They are not started, and each needs a new yes.
 Three points of milestone 3 and two of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
@@ -277,6 +276,10 @@ takes something out of the count of broken promises, on kine only.
 Taken by the owner on 2026-12-26, for all milestones.
 
 9. **The owner makes no predictions.** Nothing waits for them, and results are told and published as soon as they are there. The notebook and the hunt for a planted mistake are optional and hold nothing up. Pages with results still say so at the top, for readers who want to predict first.
+
+Written down on 2027-01-01. The quoted words are the owner's. What they mean for this project is our reading.
+
+10. **Work goes on with milestone 3, and stops again after it.** On 2026-12-26 the owner had decided to stop after milestone 2 for now. That was not the stop rule [above](#risks-and-when-to-stop). On 2027-01-01 the owner wrote "Continue with these three projects", and this is one of the three. No milestone was named. We read it as a yes to milestone 3 alone, so milestones 4 and 5 are not started without a new one. Because of decision 9, pages and tables that are new from here on no longer invite the reader to predict first. The older ones stay as they are.
 
 ## Evidence
 

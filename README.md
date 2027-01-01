@@ -5,8 +5,8 @@ what happens to a cluster when exactly one of those promises is broken? What do 
 and who notices? [The plan](docs/PRD.md) has the details.
 
 **Status: milestone 2 is finished.** All nine promises were broken, three times each, in front of one API server. The results are in [one table](docs/TABLE.md), and [in plain words](docs/milestones/2-runs.md#which-rows-count).
-If you want to predict them first, start with [the nine promises](docs/PRD.md#the-nine-promises). Row 1 is told below. A whole cluster, other stores and a write-up are [milestones 3 to 5](docs/PRD.md#milestones). They are
-saved for later, and nothing of them is built.
+If you want to predict them first, start with [the nine promises](docs/PRD.md#the-nine-promises). Row 1 is told below. A whole cluster, other stores and a write-up are [milestones 3 to 5](docs/PRD.md#milestones). The
+whole cluster is being built now. The other two are not started.
 
 ## Row 1: a change that never arrives
 
