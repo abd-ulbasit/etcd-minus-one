@@ -20,7 +20,7 @@ const (
 )
 
 // roundOfStep is a round in each step in which every request was answered.
-var roundOfStep = [steps]float64{72, 202, 352}
+var roundOfStep = [steps]float64{302, 702, 1052}
 
 // An edit is given what an answer shows of an object, nil for nothing, and says what it is to show.
 type edit func(*record.Object) *record.Object
@@ -36,7 +36,7 @@ func (m *made) tamper(t testing.TB, step int, where place, resource, name string
 		editGet(&m.pairs[step].Get, change)
 		return
 	}
-	i := slices.IndexFunc(m.rounds, func(rd record.Round) bool { return rd.Start == at(roundOfStep[step]) })
+	i := slices.IndexFunc(m.rounds, func(rd record.Round) bool { return rd.Start == at(m.planted[step]) })
 	rd := &m.rounds[i]
 	lists := &rd.Before
 	if where == afterList {

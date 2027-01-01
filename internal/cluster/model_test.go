@@ -12,8 +12,9 @@ import (
 )
 
 // A made up run is a store that is always right and a client that asks it. Times are in seconds.
-// The API server is restarted from 100 to 160, the kubelet from 300 to 320, and the run ends at
-// 400. A round begins at 2, 7, 12 and so on and takes 0.9.
+// The API server is restarted from 400 to 460, the kubelet from 800 to 820, and the run ends at
+// 1200, so that each step lasts long enough for the node to count. A round begins at 2, 7, 12 and
+// so on and takes 0.9.
 
 const (
 	pods = record.ResourcePods
@@ -98,6 +99,8 @@ type made struct {
 	restarts []record.Step
 	outages  []record.Outage
 	writes   []Write
+	// planted is the round of each step in which tamper changes an answer.
+	planted [steps]float64
 }
 
 func (m *made) judge() Report { return Judge(m.cluster(), m.writes, m.row) }
@@ -136,9 +139,9 @@ func build(t testing.TB, s script) *made {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &made{row: row, outages: s.outages, restarts: []record.Step{
-		{What: record.StepAPIServer, Start: at(100), Ready: at(160)},
-		{What: record.StepKubelet, Start: at(300), Ready: at(320)}}}
+	m := &made{row: row, outages: s.outages, planted: roundOfStep, restarts: []record.Step{
+		{What: record.StepAPIServer, Start: at(400), Ready: at(460)},
+		{What: record.StepKubelet, Start: at(800), Ready: at(820)}}}
 	changes := numbered(s.changes)
 	var podNames []string
 	for _, c := range changes {
@@ -152,8 +155,8 @@ func build(t testing.TB, s script) *made {
 			podNames = append(podNames, c.name)
 		}
 	}
-	client := &client{m: m, s: s, changes: changes, pods: podNames}
-	for second := 2; second < 400; second += 5 {
+	client := &client{m: m, s: s, changes: changes, pods: podNames, states: map[int]map[id]record.Object{}}
+	for second := 2; second < 1200; second += 5 {
 		m.rounds = append(m.rounds, client.round(float64(second)))
 	}
 	for _, o := range s.outages {
@@ -169,6 +172,22 @@ type client struct {
 	s       script
 	changes []change
 	pods    []string
+	// states keeps what the store holds, by the number of changes that had taken effect.
+	states map[int]map[id]record.Object
+}
+
+// at is stateAt, worked out once for each state. The changes are in the order of their effects.
+func (c *client) at(moment float64) map[id]record.Object {
+	taken, _ := slices.BinarySearchFunc(c.changes, moment, func(x change, t float64) int {
+		if x.effect > t {
+			return 1
+		}
+		return -1
+	})
+	if c.states[taken] == nil {
+		c.states[taken] = stateAt(c.changes, moment)
+	}
+	return c.states[taken]
 }
 
 // asked answers a request made from start to end: it fails while we have a program stopped.
@@ -183,11 +202,15 @@ func (c *client) asked(start, end float64, pair bool) (record.Asked, map[id]reco
 		asked.OK, asked.Error = false, "refused"
 		return asked, nil
 	}
-	moment := start
+	return asked, c.at(c.moment(start, end))
+}
+
+// moment is when a request made from start to end reads the store.
+func (c *client) moment(start, end float64) float64 {
 	if c.s.when != nil {
-		moment = c.s.when(start, end)
+		return c.s.when(start, end)
 	}
-	return asked, stateAt(c.changes, moment)
+	return start
 }
 
 func pod(o record.Object) record.Pod {
@@ -203,7 +226,9 @@ func (c *client) podList(start, end float64) record.PodList {
 	list := record.PodList{Asked: asked}
 	for _, name := range c.pods {
 		if o, there := state[id{pods, name}]; there {
-			list.Items = append(list.Items, pod(o))
+			p := pod(o)
+			p.UID = uid(c.changes, name, c.moment(start, end))
+			list.Items = append(list.Items, p)
 		}
 	}
 	return list
@@ -229,6 +254,7 @@ func (c *client) get(resource, name string, start, end float64) record.Get {
 	switch {
 	case there && resource == pods:
 		p := pod(o)
+		p.UID = uid(c.changes, name, c.moment(start, end))
 		get.Pod = &p
 	case there:
 		p := object(o)
@@ -241,7 +267,8 @@ func (c *client) round(t float64) record.Round {
 	lists := func(from float64) record.Lists {
 		return record.Lists{Pods: c.podList(from, from+0.1), Objects: c.objectList(from+0.1, from+0.2)}
 	}
-	rd := record.Round{Start: at(t), End: at(t + 0.9), Before: lists(t), After: lists(t + 0.7)}
+	rd := record.Round{Start: at(t), End: at(t + 0.9), Before: lists(t), After: lists(t + 0.7),
+		Node: c.node(t+0.55, t+0.6), Programs: c.programs(t+0.6, t+0.65)}
 	// A list of the Pods and a get of one fail during a restart and an outage alike.
 	api := c.m.restarts[0]
 	stopped := at(t) >= api.Start && at(t+0.9) <= api.Ready
@@ -261,6 +288,15 @@ func (c *client) round(t float64) record.Round {
 		rd.Gets = append(rd.Gets, get)
 	}
 	return rd
+}
+
+// runsVerdicts are the three answers to question 5.
+func runsVerdicts(r Report) [steps]verdict {
+	var all [steps]verdict
+	for i, s := range r.Steps {
+		all[i] = s.Runs.Verdict
+	}
+	return all
 }
 
 // verdicts are the three answers to question 1.
