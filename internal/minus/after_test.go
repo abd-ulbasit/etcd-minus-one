@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
@@ -118,5 +119,29 @@ func checkOneHidden(t *testing.T, log record.Log, revision int64) {
 		Created: record.Number{Set: true, N: 1}}}
 	if len(did) != 1 || did[0].Did != record.DidHid || !slices.Equal(did[0].EventsIn, want) {
 		t.Errorf("lines with a did: %+v", did)
+	}
+}
+
+// The flag must count from when a message came in, not from when minus gets to it: -after would take
+// a change that was asked for before the create was answered.
+func TestTheFlagIsToldWhenAMessageCameIn(t *testing.T) {
+	p, _ := bare(t)
+	came := time.Now().Add(-time.Minute)
+	var told []time.Time
+	note := func(now time.Time) (breaks.Verdict, error) {
+		told = append(told, now)
+		return breaks.Verdict{}, nil
+	}
+	s := &stream{proxy: p, ctx: context.Background(), endedAt: came, etcdErr: io.ErrUnexpectedEOF, call: breaks.Call{
+		Request: func(now time.Time, _ []byte) (breaks.Verdict, error) { return note(now) },
+		Answer:  func(now time.Time, _ []byte, _ error) (breaks.Verdict, error) { return note(now) },
+	}}
+	if _, err := s.judgeRequest(p.messages.received(1, requestSide, 1, came, nil)); err != nil {
+		t.Fatal(err)
+	}
+	s.judgeAnswer(p.messages.received(1, responseSide, 1, came, nil))
+	s.judgeRefusal(make(chan message, 1), true)
+	if want := []time.Time{came, came, came}; !slices.Equal(told, want) {
+		t.Errorf("request, answer and refusal: the flag was told %v, want %v", told, want)
 	}
 }
