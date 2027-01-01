@@ -27,6 +27,45 @@ func mustBeWritten(t *testing.T, change func(r *record.Round)) {
 	}
 }
 
+func FuzzReadNode(f *testing.F) {
+	f.Add([]byte(psJSON(append(statics(), inDefault("keep", "s-keep")))),
+		[]byte(podsJSON([]sandbox{{"s-keep", "default", "keep", "w1"}, {"s-dns", "kube-system", "dns", ""}})))
+	f.Add([]byte(`{"containers":[]}`), []byte(`{"items":[]}`))
+	f.Add([]byte(`{}`), []byte(`{"items":[{}]}`))
+	f.Fuzz(func(t *testing.T, ps, sandboxes []byte) {
+		all, err := readContainers(ps)
+		if err != nil {
+			return
+		}
+		pods, err := readSandboxes(sandboxes)
+		if err != nil || join(pods, all) != nil {
+			return
+		}
+		mustBeWritten(t, func(r *record.Round) {
+			r.Node = record.NodeReading{Asked: record.Asked{Start: 1, End: 1, OK: true}, Items: pods}
+		})
+	})
+}
+
+func FuzzReadServices(f *testing.F) {
+	f.Add([]byte("Id=kubelet.service\nActiveState=active\nExecMainStartTimestamp=Fri 2027-01-01 10:00:00.000001 UTC\n"))
+	f.Add([]byte("Id=minus.service\nActiveState=failed\nExecMainStartTimestamp=\n\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		services, err := readServices(data)
+		if err != nil {
+			return
+		}
+		for _, s := range services {
+			one := record.StaticPod{State: record.StateRunning, Start: 1}
+			mustBeWritten(t, func(r *record.Round) {
+				r.Programs = record.ProgramReading{Asked: record.Asked{Start: 1, End: 1, OK: true},
+					Programs: &record.Programs{APIServer: one, Etcd: one, ControllerManager: one, Scheduler: one,
+						Kubelet: s, Minus: s}}
+			})
+		}
+	})
+}
+
 func FuzzReadAnswers(f *testing.F) {
 	f.Add([]byte(`{"kind":"PodList","metadata":{},"items":[{"metadata":{"name":"a","uid":"u","resourceVersion":"1","annotations":{"em1/w1":""}},"status":{"phase":"Running"}}]}`))
 	f.Add([]byte(`{"kind":"ConfigMapList","items":[{"metadata":{"name":"ghost","uid":"u","resourceVersion":"1"}}]}`))

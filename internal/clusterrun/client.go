@@ -36,12 +36,19 @@ type Config struct {
 	Row           rows.ClusterRow // which object the rounds get and list
 	Now           func() int64    // record.Clock.Now, or a clock of a test
 	Out           *record.Writer
+
+	// Execute runs a program of the node. nil means the real thing.
+	Execute func(ctx context.Context, out, said io.Writer, name string, args ...string) error
 }
 
 // Client asks one API server and one node.
 type Client struct {
 	config Config
 	http   *http.Client
+	// expected are the names of the Pods that our requests asked for, and onNode those the node
+	// showed in the round before. Each gets a get.
+	expected []string
+	onNode   []string
 }
 
 // New takes the certificates. It does not call the server.
@@ -63,6 +70,9 @@ func New(c Config) (*Client, error) {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{admin}}}
 	// A redirect would be a second request that the file does not show.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if c.Execute == nil {
+		c.Execute = execute
+	}
 	return &Client{config: c, http: &http.Client{Transport: transport, CheckRedirect: noRedirect}}, nil
 }
 
