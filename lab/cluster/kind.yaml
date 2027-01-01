@@ -1,0 +1,29 @@
+# One node. up.sh puts the image for @IMAGE@ and the run's folder for @DIR@.
+# etcd also listens on plain http, and the API server reaches it only through minus on 2377.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  image: "@IMAGE@"
+  extraMounts:
+  - {hostPath: "@DIR@", containerPath: /em1}
+  - {hostPath: "@DIR@/minus.service", containerPath: /etc/systemd/system/minus.service, readOnly: true}
+  - {hostPath: "@DIR@/20-minus.conf", containerPath: /etc/systemd/system/kubelet.service.d/20-minus.conf, readOnly: true}
+  kubeadmConfigPatches:
+  - |
+    kind: ClusterConfiguration
+    apiServer:
+      extraArgs:
+      - {name: etcd-servers, value: "http://127.0.0.1:2377"}
+      - {name: audit-policy-file, value: /em1/audit-policy.yaml}
+      - {name: audit-log-path, value: /em1/audit/audit.log}
+      # One file for a whole run: 1000 MB before it is cut, and nothing is ever thrown away.
+      - {name: audit-log-maxsize, value: "1000"}
+      - {name: audit-log-maxage, value: "0"}
+      - {name: audit-log-maxbackup, value: "0"}
+      extraVolumes:
+      - {name: em1, hostPath: /em1, mountPath: /em1, pathType: Directory}
+    etcd:
+      local:
+        extraArgs:
+        - {name: listen-client-urls, value: "https://127.0.0.1:2379,http://127.0.0.1:2378"}

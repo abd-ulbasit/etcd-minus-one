@@ -9,34 +9,23 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// confirmed is question 1 for one step: every get and list asked in it. It also gives the time
-// from which all were right, by whole rounds: a round with one wrong answer is a wrong round.
-func (r *run) confirmed(step int) (questions.Result, int64) {
-	result := yes()
-	var began []int64 // when each round of the step was first asked
-	lastWrong := int64(0)
-	for _, round := range r.answers() {
-		var asked []int64
-		right := true
+// confirmed is question 1 for one step: every get and list asked in it. It also gives the rounds,
+// by their place in answers, with an answer that is not right.
+func (r *run) confirmed(step int) (questions.Result, map[int]bool) {
+	result, wrong := yes(), map[int]bool{}
+	for i, round := range r.answers() {
 		for _, a := range round {
 			if r.stepOf(a.start) != step {
 				continue
 			}
-			asked = append(asked, a.start)
 			judged := r.judgeAnswer(a)
-			right = right && judged.Verdict == questions.Yes
+			if judged.Verdict != questions.Yes {
+				wrong[i] = true
+			}
 			result = worse(result, judged)
 		}
-		if len(asked) == 0 {
-			continue
-		}
-		first := slices.Min(asked)
-		began = append(began, first)
-		if !right {
-			lastWrong = max(lastWrong, first)
-		}
 	}
-	return result, firstAfter(began, lastWrong)
+	return result, wrong
 }
 
 // worse keeps the first reason of the worst verdict: a "no" that was seen stays one, whatever
