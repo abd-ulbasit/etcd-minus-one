@@ -51,7 +51,19 @@ func ClusterSignals(run string, c record.Cluster, m record.Metrics, log io.Reade
 	if err != nil {
 		return Raised{}, err
 	}
-	return Raised{Signals: set, Alerts: hear(w, a.Lines)}, nil
+	return Raised{Signals: set, Alerts: hear(w, lastRound(c), a.Lines)}, nil
+}
+
+// lastRound is when the client's last round ended: it makes rounds until the run is over. It gives 0
+// for a file without a round.
+func lastRound(c record.Cluster) int64 {
+	var end int64
+	for _, line := range c.Lines {
+		if r, ok := line.(record.Round); ok {
+			end = max(end, r.End)
+		}
+	}
+	return end
 }
 
 // clusterWindow goes from the first request of the row to the restart of the API server.

@@ -22,6 +22,8 @@ const OwnAlert = "EtcdMinusOneKeepExists"
 // Alerts are asked for every 30 seconds. A longer silence than this is a lost reading.
 const maxReadingGap = 45 * time.Second
 
+const restart = "restart of the API server"
+
 // Heard is what Prometheus said about one run.
 type Heard struct {
 	// Answered says that there was data all through the window. Without it the run says nothing
@@ -37,19 +39,23 @@ type Heard struct {
 	// than the window may still have fired. Listed, never counted. Without an answer it is all that
 	// was seen, as Unanswered is.
 	Pending Set
-	// HeardLater says that a reading after that restart had data, and LaterGap that one had none.
-	// Only with the first and without the second may a reader take an alert that Later lacks as one
-	// that did not fire.
+	// HeardLater says that a reading after that restart had data. LaterGap says that one had none, or
+	// that there is a hole between the restart and the end of the run. LaterWhy says which. Only with
+	// the first and without the second may a reader take an alert that Later lacks as one that did
+	// not fire.
 	HeardLater, LaterGap bool
+	LaterWhy             string
 }
 
-func hear(w Window, readings []record.Reading) Heard {
+// end is when the run ended, which the readings cannot say themselves.
+func hear(w Window, end int64, readings []record.Reading) Heard {
 	sorted := slices.Clone(readings)
 	slices.SortStableFunc(sorted, func(a, b record.Reading) int { return cmp.Compare(a.T, b.T) })
 	heard := Heard{Fired: Set{}, Unanswered: Set{}, Later: Set{}}
 	heard.Why = gap(w, sorted)
 	heard.Answered = heard.Why == ""
 	heard.Pending = pendingBefore(w, sorted)
+	heard.LaterWhy = laterGap(w, end, sorted)
 	for _, r := range sorted {
 		if r.T < w.From {
 			continue
@@ -57,8 +63,10 @@ func hear(w Window, readings []record.Reading) Heard {
 		into := heard.Later
 		switch {
 		case r.T > w.To:
-			data := r.Data && ownRule(r)
-			heard.HeardLater, heard.LaterGap = heard.HeardLater || data, heard.LaterGap || !data
+			why := noData(Window{Change: restart, From: w.To}, r)
+			heard.HeardLater = heard.HeardLater || why == ""
+			// laterGap stops at the end of the run. A later reading without data counts too.
+			heard.LaterWhy = cmp.Or(heard.LaterWhy, why)
 		case heard.Answered:
 			into = heard.Fired
 		default:
@@ -70,6 +78,7 @@ func hear(w Window, readings []record.Reading) Heard {
 			}
 		}
 	}
+	heard.LaterGap = heard.LaterWhy != ""
 	return heard
 }
 
@@ -110,11 +119,8 @@ func gap(w Window, readings []record.Reading) string {
 		if r.T < w.From || r.T > w.To {
 			continue
 		}
-		if !r.Data {
-			return fmt.Sprintf("data is false %s after the %s", since(w, r.T), w.Change)
-		}
-		if !ownRule(r) {
-			return fmt.Sprintf("our own rule is not firing %s after the %s", since(w, r.T), w.Change)
+		if why := noData(w, r); why != "" {
+			return why
 		}
 		if silent(r.T) {
 			break
@@ -126,6 +132,26 @@ func gap(w Window, readings []record.Reading) string {
 			since(w, previous), w.Change)
 	}
 	return ""
+}
+
+// noData says why a reading is no data, or "" when it is.
+func noData(w Window, r record.Reading) string {
+	switch {
+	case !r.Data:
+		return fmt.Sprintf("data is false %s after the %s", since(w, r.T), w.Change)
+	case !ownRule(r):
+		return fmt.Sprintf("our own rule is not firing %s after the %s", since(w, r.T), w.Change)
+	}
+	return ""
+}
+
+// laterGap is gap for the time from the restart of the API server, where w ends, to the end of the
+// run.
+func laterGap(w Window, end int64, readings []record.Reading) string {
+	if end <= w.To {
+		return "cluster.jsonl has no round after the " + restart
+	}
+	return gap(Window{Change: restart, From: w.To, To: end}, readings)
 }
 
 func since(w Window, t int64) time.Duration { return time.Duration(t-w.From) * time.Microsecond }

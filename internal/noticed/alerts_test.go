@@ -66,7 +66,7 @@ func TestWhatFired(t *testing.T) {
 			{T: at(-30), Data: true, Alerts: record.AlertList{firing("A")}}}, heardAll().Lines...)}, Set{}, Set{}},
 	}
 	for _, c := range cases {
-		got := hear(window(), c.alerts.Lines)
+		got := hear(window(), at(1500), c.alerts.Lines)
 		if !got.Answered || !reflect.DeepEqual(got.Fired, c.fired) || !reflect.DeepEqual(got.Later, c.later) {
 			t.Errorf("%s: got %+v", c.name, got)
 		}
@@ -120,7 +120,7 @@ func TestNoAnswer(t *testing.T) {
 	}
 	for _, c := range cases {
 		file := changed(base(), c.keep)
-		got := hear(window(), file.Lines)
+		got := hear(window(), at(1500), file.Lines)
 		// What fired after the restart is listed whether the run gave an answer or not.
 		later := Set{}
 		if slices.ContainsFunc(file.Lines, func(r record.Reading) bool { return r.T == at(1260) }) {
@@ -165,7 +165,7 @@ func TestReadingGapEdges(t *testing.T) {
 		for _, x := range times {
 			lines = append(lines, record.Reading{T: x, Data: true, Alerts: record.AlertList{firing(OwnAlert)}})
 		}
-		if got := hear(w, lines); got.Answered != (late == 3) {
+		if got := hear(w, w.To, lines); got.Answered != (late == 3) {
 			t.Errorf("case %d: got %+v", late, got)
 		}
 	}
@@ -180,7 +180,7 @@ func TestHeardLater(t *testing.T) {
 			}
 			return true
 		})
-		got := hear(window(), a.Lines)
+		got := hear(window(), at(1500), a.Lines)
 		return got.HeardLater, got.LaterGap
 	}
 	own := firing(OwnAlert)
@@ -195,11 +195,11 @@ func TestHeardLater(t *testing.T) {
 		}
 	}
 	one := changed(heardAll(), func(s int, r *record.Reading) bool { r.Data = s != 1260; return true })
-	if got := hear(window(), one.Lines); !got.HeardLater || !got.LaterGap {
+	if got := hear(window(), at(1500), one.Lines); !got.HeardLater || !got.LaterGap {
 		t.Errorf("one reading after the restart without data: got %+v", got)
 	}
 	early := changed(heardAll(), func(s int, _ *record.Reading) bool { return s <= 1200 })
-	if hear(window(), early.Lines).HeardLater {
+	if hear(window(), at(1500), early.Lines).HeardLater {
 		t.Error("no reading after the restart, and still data")
 	}
 }
@@ -208,7 +208,7 @@ func TestHeardLater(t *testing.T) {
 func TestReadingsBeforeTheWindow(t *testing.T) {
 	a := with(heardAll(), 60, firing("A"))
 	a.Lines = append(a.Lines, record.Reading{T: at(-30), Alerts: record.AlertList{firing("Early")}})
-	if got := hear(window(), a.Lines); !got.Answered || !reflect.DeepEqual(got.Fired, alertNamed("A")) {
+	if got := hear(window(), at(1500), a.Lines); !got.Answered || !reflect.DeepEqual(got.Fired, alertNamed("A")) {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -216,12 +216,12 @@ func TestReadingsBeforeTheWindow(t *testing.T) {
 // The reason says when, from the first request on.
 func TestWhySaysWhen(t *testing.T) {
 	a := changed(heardAll(), func(s int, r *record.Reading) bool { r.Data = s != 630; return true })
-	if got := hear(window(), a.Lines).Why; got != "data is false 10m30s after the delete" {
+	if got := hear(window(), at(1500), a.Lines).Why; got != "data is false 10m30s after the delete" {
 		t.Errorf("got %q", got)
 	}
 	// The earlier of two troubles is the one that is named.
 	b := changed(heardAll(), func(s int, r *record.Reading) bool { r.Data = s != 630; return s < 300 || s > 360 })
-	if got := hear(window(), b.Lines).Why; got != "no reading for more than 45s, from 4m30s after the delete" {
+	if got := hear(window(), at(1500), b.Lines).Why; got != "no reading for more than 45s, from 4m30s after the delete" {
 		t.Errorf("a gap before a reading without data: got %q", got)
 	}
 }
@@ -259,13 +259,57 @@ func TestPendingAtTheRestart(t *testing.T) {
 			{T: at(-30), Data: true, Alerts: record.AlertList{pending("A")}}}}, Set{}},
 	}
 	for _, c := range cases {
-		got := hear(window(), c.alerts.Lines)
+		got := hear(window(), at(1500), c.alerts.Lines)
 		if !reflect.DeepEqual(got.Pending, c.pending) {
 			t.Errorf("%s: pending: got %v, want %v", c.name, got.Pending, c.pending)
 		}
 		fires := c.name == "fired, not pending" || c.name == "firing for one Pod, pending for another"
 		if !fires && len(got.Fired) != 0 {
 			t.Errorf("%s: pending was counted as fired: %v", c.name, got.Fired)
+		}
+	}
+}
+
+// After the restart the readings must go on to the end of the run, with the same rule as before it.
+// Else "no alert after the restart" rests on readings that nobody took.
+func TestGapAfterTheRestart(t *testing.T) {
+	without := func(from, to int) record.Alerts {
+		return changed(heardAll(), func(s int, _ *record.Reading) bool { return s < from || s > to })
+	}
+	// after has readings every 30 seconds up to 1230, then the next one so many seconds later.
+	after := func(silence int) record.Alerts {
+		a := without(1260, 1500)
+		for s := 1230 + silence; s < 1500+silence; s += 30 {
+			a.Lines = append(a.Lines, record.Reading{T: at(s), Data: true, Alerts: record.AlertList{firing(OwnAlert)}})
+		}
+		return a
+	}
+	none := "no reading for more than 45s, from "
+	cases := []struct {
+		name   string
+		end    int
+		alerts record.Alerts
+		why    string // "" for no gap
+	}{
+		{"all there", 1500, heardAll(), ""},
+		{"stops 90s after the restart", 1500, without(1320, 1500), none + "1m30s after the restart of the API server"},
+		{"a hole of 4 minutes", 1500, without(1260, 1440), none + "30s after the restart of the API server"},
+		{"46 seconds", 1500, after(46), none + "30s after the restart of the API server"},
+		{"44 seconds", 1500, after(44), ""},
+		{"no reading after the restart", 1500, without(1230, 1500), none + "0s after the restart of the API server"},
+		{"the run went on", 1600, heardAll(), none + "5m0s after the restart of the API server"},
+		{"data false", 1500, changed(heardAll(), func(s int, r *record.Reading) bool { r.Data = s != 1290; return true }),
+			"data is false 1m30s after the restart of the API server"},
+		{"data false when the run is over", 1440,
+			changed(heardAll(), func(s int, r *record.Reading) bool { r.Data = s != 1500; return true }),
+			"data is false 5m0s after the restart of the API server"},
+		{"nothing known after the restart", 1200, heardAll(),
+			"cluster.jsonl has no round after the restart of the API server"},
+	}
+	for _, c := range cases {
+		got := hear(window(), at(c.end), c.alerts.Lines)
+		if got.LaterWhy != c.why || got.LaterGap != (c.why != "") {
+			t.Errorf("%s: got %q, gap %v", c.name, got.LaterWhy, got.LaterGap)
 		}
 	}
 }
@@ -278,11 +322,11 @@ func TestReadingOrder(t *testing.T) {
 	t.Logf("seed %d", seed)
 	random := rand.New(rand.NewPCG(seed, 0))
 	for _, file := range []record.Alerts{a, gone} {
-		want := hear(window(), file.Lines)
+		want := hear(window(), at(1500), file.Lines)
 		for range 100 {
 			lines := slices.Clone(file.Lines)
 			random.Shuffle(len(lines), func(i, j int) { lines[i], lines[j] = lines[j], lines[i] })
-			if got := hear(window(), lines); !reflect.DeepEqual(got, want) {
+			if got := hear(window(), at(1500), lines); !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %+v, want %+v", got, want)
 			}
 		}

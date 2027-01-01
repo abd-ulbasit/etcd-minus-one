@@ -30,7 +30,7 @@ type AlertRow struct {
 	// Pending says that it was pending at the restart, and that Runs counts the runs where it was.
 	Pending bool
 	// Runs counts the runs that saw it, among those that could tell, which Answered counts: those with
-	// an answer, or after the restart those that had data there.
+	// an answer, or after the restart those that had data all through.
 	Runs, Answered PerVariant
 	Unanswered     PerVariant // the other runs that saw it fire
 }
@@ -67,7 +67,7 @@ func (r AlertRow) String() string {
 type AlertReport struct {
 	Answered   PerVariant // how many runs gave an answer
 	HeardAfter PerVariant // how many had data after the restart of the API server
-	LaterGap   bool       // a reading after the restart had no data
+	LaterGap   bool       // the readings of some run had a hole after the restart
 	Rows       []AlertRow // every alert that fired in the window of any run
 	After      []AlertRow // and after the restart
 	Pending    []AlertRow // what was pending at the restart in any run
@@ -100,7 +100,7 @@ func (a AlertReport) AfterRestart() string {
 		return "alerts after a restart: no run had data there, so " + unknown
 	}
 	text := "alerts after a restart: " + runsOf(a.HeardAfter, "had data there")
-	if a.HeardAfter != everyRun || a.LaterGap {
+	if a.HeardAfter != everyRun {
 		text += "; " + unknown
 	}
 	return text
@@ -155,13 +155,15 @@ func alertReport(groups [3][]Raised) AlertReport {
 			if heard.Answered {
 				report.Answered[v]++
 			}
-			if heard.HeardLater {
+			// A run with a hole there had no data, as far as "nothing else fired" goes.
+			whole := heard.HeardLater && !heard.LaterGap
+			if whole {
 				report.HeardAfter[v]++
 			}
 			report.LaterGap = report.LaterGap || heard.LaterGap
 			count(window, heard.Fired, v, true)
 			count(window, heard.Unanswered, v, false)
-			count(after, heard.Later, v, heard.HeardLater)
+			count(after, heard.Later, v, whole)
 			count(pending, heard.Pending, v, heard.Answered)
 		}
 	}

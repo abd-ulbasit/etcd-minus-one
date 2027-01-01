@@ -26,6 +26,7 @@ func goodCluster() record.Cluster {
 		request(2, record.OpCreate, record.ResourcePods, "reader"),
 		restartOf(record.StepAPIServer, 1200),
 		restartOf(record.StepKubelet, 1500),
+		record.Round{Start: at(1495), End: at(1500)},
 	}}
 }
 
@@ -43,6 +44,22 @@ func TestClusterSignals(t *testing.T) {
 	want := Set{{Kind: Metric, Name: "a_total"}: true, {Kind: LogLine, Name: "W a.go:#] x"}: true}
 	if !reflect.DeepEqual(got.Signals, want) || !got.Alerts.Answered {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// The end of the run is the end of its latest round, wherever that stands in the file. The alerts
+// file does not say it: its last reading may be long before.
+func TestEndOfTheRun(t *testing.T) {
+	c := goodCluster()
+	got, err := clusterSignals(t, c, "run r1\n"+before+after)
+	if err != nil || got.Alerts.LaterGap || !got.Alerts.HeardLater {
+		t.Fatalf("got %+v, %v", got.Alerts, err)
+	}
+	c.Lines = append([]record.ClusterLine{record.Round{Start: at(1795), End: at(1800)}}, c.Lines...)
+	got, err = clusterSignals(t, c, "run r1\n"+before+after)
+	want := "no reading for more than 45s, from 5m0s after the restart of the API server"
+	if err != nil || got.Alerts.LaterWhy != want || !got.Alerts.Answered {
+		t.Fatalf("got %+v, %v", got.Alerts, err)
 	}
 }
 

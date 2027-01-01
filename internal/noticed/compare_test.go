@@ -186,8 +186,8 @@ func TestWhoHadDataAfterTheRestart(t *testing.T) {
 		{"some runs without", func(b, w, _ []Raised) {
 			b[0].Alerts.HeardLater, w[1].Alerts.HeardLater, w[2].Alerts.HeardLater = false, false, false
 		}, "6 of 9 runs had data there (breaks 2 of 3, twins 1 of 3, clean runs 3 of 3); " + unknown},
-		{"a reading without data in one run", func(_, _, c []Raised) { c[2].Alerts.LaterGap = true },
-			"9 of 9 runs had data there (breaks 3 of 3, twins 3 of 3, clean runs 3 of 3); " + unknown},
+		{"a gap after the restart in one run", func(_, _, c []Raised) { c[2].Alerts.LaterGap = true },
+			"8 of 9 runs had data there (breaks 3 of 3, twins 3 of 3, clean runs 2 of 3); " + unknown},
 		{"no run", func(b, w, c []Raised) {
 			for _, run := range slices.Concat(b, w, c) {
 				run.Alerts.Later[Signal{Kind: AlertSignal, Name: "A"}] = true
