@@ -55,7 +55,7 @@ func (c *Client) askPage(ctx context.Context, round, page int, token string) (re
 		list, err = Listed{}, errors.New("it leaves a third page")
 	}
 	line := record.Answer{Start: r.start, End: r.end, Round: round, How: record.HowPage, Page: page,
-		OK: err == nil, Objects: list.Objects, Version: list.Version, Expired: new(bool), Error: errorText(err)}
+		OK: err == nil, Objects: list.Objects, Version: list.Version, Expired: new(bool), Error: ErrorText(err)}
 	return line, next, err
 }
 
