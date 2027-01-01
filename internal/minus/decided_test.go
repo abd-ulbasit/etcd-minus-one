@@ -129,11 +129,16 @@ func TestLogsWhenEachKeyOfAChangeWasCreated(t *testing.T) {
 }
 
 // kine names the create in the event of a delete, etcd does not. The log says 0 in both cases, and
-// the client gets the bytes as they came.
+// the client gets the bytes as they came. As from kine, one answer holds several events and each
+// has a prev_kv that names the create.
 func TestLogsNoCreateForADeleteThatNamesOne(t *testing.T) {
+	updated := change(mvccpb.Event_PUT, ghost, 7)
+	updated.Kv.CreateRevision = 3
+	updated.PrevKv = &mvccpb.KeyValue{Key: []byte(ghost), CreateRevision: 3, ModRevision: 5}
 	removed := change(mvccpb.Event_DELETE, keep, 8)
 	removed.Kv.CreateRevision = 3
-	sent := response(t, removed)
+	removed.PrevKv = &mvccpb.KeyValue{Key: []byte(keep), CreateRevision: 3, ModRevision: 6}
+	sent := response(t, updated, removed)
 	p, _ := start2(t, answers(t, nil, sent), &breaks.Break{})
 	got, _ := receive(call(context.Background(), t, p.addr, rawWatch, nil))
 	if len(got) != 1 || !slices.Equal(got[0], sent) {
@@ -141,7 +146,10 @@ func TestLogsNoCreateForADeleteThatNamesOne(t *testing.T) {
 	}
 	messages, _ := lines(p.finished(t), 1)
 	m := lineOf(messages, 1)
-	want := record.Events{{Type: record.EventDelete, Key: keep, Revision: 8, Created: record.Number{Set: true}}}
+	want := record.Events{
+		{Type: record.EventPut, Key: ghost, Revision: 7, Created: record.Number{Set: true, N: 3}},
+		{Type: record.EventDelete, Key: keep, Revision: 8, Created: record.Number{Set: true}},
+	}
 	if m.WatchResponse == nil || !slices.Equal(m.EventsIn, want) || !slices.Equal(m.EventsOut, want) {
 		t.Errorf("the line says %+v %+v, want %+v", m, m.WatchResponse, want)
 	}

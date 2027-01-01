@@ -265,6 +265,8 @@ func TestStopsRatherThanLeaveAHole(t *testing.T) {
 			[][]byte{response(t, change(mvccpb.Event_PUT, "\xff", 1))}, "writing the message log"},
 		"a put that names no create": {-1, [][]byte{response(t, &mvccpb.Event{Type: mvccpb.Event_PUT,
 			Kv: &mvccpb.KeyValue{Key: []byte(keep), ModRevision: 8}})}, "created 0 on a put at revision 8"},
+		"a put created after its own revision": {-1, [][]byte{response(t, &mvccpb.Event{Type: mvccpb.Event_PUT,
+			Kv: &mvccpb.KeyValue{Key: []byte(keep), CreateRevision: 99, ModRevision: 8}})}, "created 99 on a put at revision 8"},
 		// Reading would stop, and later answers would get a t_in from after the release.
 		"more waiting behind a held change than fit": {time.Hour, crowd, "no room"},
 	}
