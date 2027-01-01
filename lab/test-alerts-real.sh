@@ -26,6 +26,13 @@ sampled() {
   range "$1" "$T/$1.some" 'kube_pod_created{job="kube-state-metrics",pod="keep"}' $(($(now) - $2 + 1))
   times "$T/$1.some" true | jq -e --argjson n "$3" 'length >= $n' >/dev/null
 }
+# ruled NAME SINCE: our rule has a sample after SINCE. After its start Prometheus writes none before the
+# third evaluation of the group (rules/group.go of v3.17.0): more than a minute, at an interval of 30s.
+# A time that is to count as measured starts after that.
+ruled() {
+  range "$1" "$T/$1.ruled" 'ALERTS{alertname="EtcdMinusOneKeepExists"}' $(($(now) - $2 + 1))
+  jq -e '.data.result | length > 0' "$T/$1.ruled" >/dev/null
+}
 sees() { # NAME POD
   ask "$1" "$T/$1.pod" /api/v1/query --data-urlencode "query=kube_pod_created{pod=\"$2\"}"
   jq -e '.data.result | length > 0' "$T/$1.pod" >/dev/null || bad "no data about $2"
@@ -94,7 +101,7 @@ for name in ta-a ta-b; do
   kube "$name" get pod keep -o 'jsonpath={.metadata.uid}' >"$T/$name.uid"
 done
 kube ta-b run only-b "--image=$pause" --image-pull-policy=Never >/dev/null
-wait_for 180 "a sample of keep in ta-a" sampled ta-a "$made" 1
+wait_for 180 "a sample of our rule in ta-a" ruled ta-a "$made"
 from_a=$(mark ta-a)
 
 # The rules file is not loaded.
@@ -139,6 +146,7 @@ echo "access reviews in $(($(now) - reviews_from))s: $(($(reviews ta-a) - review
 
 # The second port of kube-state-metrics taken out: nothing but "up" shows it.
 restart_alerts ta-b "$T/oneport"
+wait_for 180 "a sample of our rule in ta-b" ruled ta-b "$(now)"
 from_b=$(mark ta-b)
 wait_for 180 "two samples of keep in ta-b" sampled ta-b "$from_b" 2
 caught "no sample of up of kube-state-metrics:8081" measured ta-b "$from_b"
