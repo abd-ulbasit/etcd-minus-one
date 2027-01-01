@@ -26,6 +26,7 @@ read -ra packages <<<"${parts[*]}"
 # Every other folder under internal/, as "name: why". A new package fails every run until somebody
 # puts it in a part or here.
 unmutated=(
+  "clusterrun: the client of run B in a cluster. It records what it saw and judges none"
   "fakeetcd: a stand-in for etcd that only tests import"
   "minus: the proxy. It judges no run: package fired judges what it logged"
   "observe: the client of run B. It records answers and judges none"

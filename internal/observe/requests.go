@@ -73,7 +73,7 @@ func (c *Client) write(ctx context.Context, line record.Write, method, path stri
 	if err == nil {
 		line.Version, err = writtenVersion(line, r.body)
 	}
-	line.Start, line.End, line.OK, line.Error = r.start, r.end, err == nil, errorText(err)
+	line.Start, line.End, line.OK, line.Error = r.start, r.end, err == nil, ErrorText(err)
 	return line.Version, errors.Join(wrap(line.Op+" "+line.Name, err), c.config.Observations.Add(line))
 }
 
@@ -134,7 +134,7 @@ func (c *Client) askGet(ctx context.Context, round int, name string) (record.Ans
 		}
 	}
 	line := record.Answer{Start: r.start, End: r.end, Round: round, How: record.HowGet, Name: name,
-		OK: err == nil, Objects: objects, Error: errorText(err)}
+		OK: err == nil, Objects: objects, Error: ErrorText(err)}
 	return line, err
 }
 
@@ -154,7 +154,7 @@ func (c *Client) askList(ctx context.Context, round int) (record.Answer, Listed,
 		}
 	}
 	line := record.Answer{Start: r.start, End: r.end, Round: round, How: record.HowList,
-		OK: err == nil, Objects: listed.Objects, Error: errorText(err)}
+		OK: err == nil, Objects: listed.Objects, Error: ErrorText(err)}
 	return line, listed, err
 }
 
