@@ -1,6 +1,7 @@
 // Command verdict judges one run folder, says whether the nine runs of a row agree, or writes the table
-// of all rows. Package internal/agree holds every rule, the exit codes and what is told where, and
-// package internal/table the table and the stop rule. This command only reads the command line.
+// of all rows. Package internal/agree holds every rule for one API server, the exit codes and what is
+// told where, package internal/clusterverdict every rule for a whole cluster, and package internal/table
+// the table and the stop rule. This command only reads the command line.
 //
 // It exists so that scripts and CI can ask for a verdict and act on the exit code. If it read the
 // command line wrongly, for example by taking a flag for a folder, something else would be judged
@@ -13,11 +14,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/agree"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/clusterverdict"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/runfolder"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/table"
 )
 
@@ -29,6 +33,8 @@ const usage = `usage: verdict run [-o FILE] DIR
 ROW is the number of a row. Without it the folders are those of row 1.
 A folder whose name is a number is written ./NAME.
 With -o the verdict goes into FILE, which must be new. Rows 2 to 9 need it.
+A folder whose want.json says "cluster" is of a whole cluster. Its verdict is JSON and needs -o,
+and that of a row needs -rules too.
 table and stop-rule take the folders of all nine rows. table replaces FILE.
 `
 
@@ -43,6 +49,9 @@ func verdict(args []string, out, stderr io.Writer) int {
 		set, file := flags("run", stderr)
 		if set.Parse(args[1:]) != nil || set.NArg() != 1 || strings.HasPrefix(set.Arg(0), "-") {
 			break
+		}
+		if runfolder.IsCluster(set.Arg(0)) {
+			return clusterverdict.TellRun(set.Arg(0), *file, out, stderr)
 		}
 		return agree.TellRun(set.Arg(0), *file, out, stderr)
 	case len(args) > 0 && args[0] == "agree":
@@ -62,6 +71,10 @@ func verdict(args []string, out, stderr io.Writer) int {
 		if err != nil {
 			fmt.Fprintf(stderr, "%v\n%s", err, usage)
 			return agree.ExitUsage
+		}
+		// One folder of a cluster is enough: the others are then refused as folders of a cluster.
+		if slices.ContainsFunc(dirs, runfolder.IsCluster) {
+			return clusterverdict.TellRow(row.Number, dirs, *rules, *file, out, stderr)
 		}
 		return agree.TellRow(row, dirs, *rules, *file, out, stderr)
 	}

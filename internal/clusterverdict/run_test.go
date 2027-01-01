@@ -198,6 +198,17 @@ func TestTheSituationOfTheRow(t *testing.T) {
 	}
 }
 
+func TestWhoNoticedMustBeReadable(t *testing.T) {
+	t.Parallel()
+	run := judged(t, 4, fired.Twin, "id1", func(f *fixture) { f.log1 = "no klog\n" })
+	refusedWith(t, "a log without times", run, "b: rule: who noticed can be read:")
+	// A gap in the alerts refuses nothing.
+	run = judged(t, 4, fired.Twin, "id1", func(f *fixture) { f.alerts.Lines[3].Data = false })
+	if !run.Accepted || run.Alerts.Answered || !strings.Contains(run.Alerts.Why, "data is false") {
+		t.Errorf("a gap: %q, %+v", run.Refusals, run.Alerts)
+	}
+}
+
 // A folder that could not be read is not judged at all.
 func TestAFolderWithAProblem(t *testing.T) {
 	t.Parallel()
@@ -259,6 +270,12 @@ func TestWhatTheResultHolds(t *testing.T) {
 		"kubelet ResponseStarted " + kubelet + " pods 200", "kubelet ResponseComplete " + kubelet + " pods 200"}
 	if !slices.Equal(watches, wantWatches) {
 		t.Errorf("watches %q", watches)
+	}
+	signals := []Signal{{"log", "W server.go:#] cache does not match", ""}, {"metric", "mismatch_total", ""},
+		{"metric", "requests_total", ""}}
+	if !slices.Equal(run.Signals, signals) || !run.Alerts.Answered || !slices.Equal(run.Alerts.Fired, []string{"KubeStuck"}) ||
+		!slices.Equal(run.Alerts.Later, []string{"KubeStuck"}) {
+		t.Errorf("signals %+v, alerts %+v", run.Signals, run.Alerts)
 	}
 }
 

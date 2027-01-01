@@ -1,0 +1,72 @@
+- alert: Other0
+  expr: other_total > 0
+- alert: Other1
+  expr: other_total > 1
+- alert: Other2
+  expr: other_total > 2
+- alert: Other3
+  expr: other_total > 3
+- alert: Other4
+  expr: other_total > 4
+- alert: Other5
+  expr: other_total > 5
+- alert: Other6
+  expr: other_total > 6
+- alert: Other7
+  expr: other_total > 7
+- alert: Other8
+  expr: other_total > 8
+- alert: Other9
+  expr: other_total > 9
+- alert: Other10
+  expr: other_total > 10
+- alert: Other11
+  expr: other_total > 11
+- alert: Other12
+  expr: other_total > 12
+- alert: Other13
+  expr: other_total > 13
+- alert: Other14
+  expr: other_total > 14
+- alert: Other15
+  expr: other_total > 15
+- alert: Other16
+  expr: other_total > 16
+- alert: Other17
+  expr: other_total > 17
+- alert: Other18
+  expr: other_total > 18
+- alert: Other19
+  expr: other_total > 19
+- alert: Other20
+  expr: other_total > 20
+- alert: Other21
+  expr: other_total > 21
+- alert: Other22
+  expr: other_total > 22
+- alert: Other23
+  expr: other_total > 23
+- alert: Other24
+  expr: other_total > 24
+- alert: Other25
+  expr: other_total > 25
+- alert: Other26
+  expr: other_total > 26
+- alert: Other27
+  expr: other_total > 27
+- alert: Other28
+  expr: other_total > 28
+- alert: Other29
+  expr: other_total > 29
+- alert: Other30
+  expr: other_total > 30
+- alert: Other31
+  expr: other_total > 31
+- alert: Other32
+  expr: other_total > 32
+- alert: Other33
+  expr: other_total > 33
+- alert: Other34
+  expr: other_total > 34
+- alert: Other35
+  expr: other_total > 35
