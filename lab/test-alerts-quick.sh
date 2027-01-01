@@ -19,6 +19,7 @@ case $1 in
   inspect) [ -e "$CL/$last" ] || exit 1
     case "$*" in *State.Running*) echo true ;; *) sed -n 2p "$CL/$last" ;; esac ;;
   run) shift
+    all=$*
     while [ $# -gt 0 ]; do
       case $1 in
         --name) name=$2 ;;
@@ -29,17 +30,34 @@ case $1 in
     done
     [ ! -e "$CL/$name" ] || { echo "Conflict. The container name is already in use" >&2; exit 125; }
     printf '%s\n%s\n' "$label" "$bind" >"$CL/$name"
+    echo "$all" >"$CL.args-$name"
     # As Docker may: the container is made, and does not start.
     [ ! -e "$CL/slow-$name" ] || { : >"$CL/at-slow"; exec /bin/sleep 20; }
     [ ! -e "$CL/fail-$name" ] || { echo "cannot start $name" >&2; exit 125; } ;;
   rm) rm -f "$CL/$last" ;;
-  exec) case "$*" in
-      *kubeadm*) echo "a key" ;;
+  exec) # make_user of alerts.sh runs here as it is, with stand-ins for the two programs that it asks
+    [ "$3" != sh ] || { shift 2; PATH=$CL.node:$PATH exec "$@"; }
+    case "$*" in
       *) [ ! -e "$CL/nodata" ] && echo '{"status":"success","data":{"result":[{}]}}' ||
         echo '{"status":"success","data":{"result":[]}}' ;;
     esac ;;
 esac
 END
+mkdir -p "$CL.node"
+# The key in a kubeconfig and in a certificate says whose it is, and that it must not be printed.
+cat >"$CL.node/kubeadm" <<'END'
+#!/usr/bin/env bash
+while [ "$1" != --client-name ]; do shift; done
+echo "SECRET-KEY of $2"
+END
+cat >"$CL.node/kubectl" <<'END'
+#!/usr/bin/env bash
+case "$*" in
+  apply*) cat >/dev/null ;;
+  *"config view"*) base64 <"$2" ;;
+esac
+END
+chmod +x "$CL.node/kubeadm" "$CL.node/kubectl"
 printf '#!/bin/sh\nexec /bin/sleep 0.1\n' >"$T/stand/sleep"
 chmod +x "$T/stand/docker" "$T/stand/sleep"
 export PATH=$T/stand:$PATH
@@ -88,6 +106,46 @@ sed 's|  rm -rf "$dir/kubeconfig" "$dir/kubelet" "$lock"$|  rm -rf "$dir/kubecon
 caught "the lock is left" started_and_stopped
 cp "$T/alerts.whole" "$alerts"
 "$alerts" stop q >/dev/null
+
+# What start makes: each program has its own user with its own key, no key is printed or put into the
+# folder that both containers see, and what kube-state-metrics may do is what it is asked to do.
+kinds() { tr -d ' ' | tr ',' '\n' | LC_ALL=C sort; }
+started_rightly() {
+  local role asked
+  exits 0 "^alerts: em1-q-prometheus" "$alerts" start q
+  ! grep -q SECRET-KEY "$T/out" || bad "start printed a key"
+  ! grep -rq SECRET-KEY "$D/config" || bad "a key is in config/, where stop leaves it"
+  grep -qx 'SECRET-KEY of kube-state-metrics' "$D/kubeconfig" || bad "the kubeconfig is not of kube-state-metrics"
+  grep -qx 'SECRET-KEY of em1-prometheus-kubelet' "$D/kubelet/kubelet.pem" || bad "the certificate is not of em1-prometheus-kubelet"
+  # The first ClusterRole of users.yaml is that of kube-state-metrics.
+  role=$(awk '/^---$/ { exit } /resources:/' "$TREE/lab/cluster/users.yaml" | sed 's/.*resources: \[//; s/\].*//' | tr '\n' ',')
+  asked=$(tr ' ' '\n' <"$CL.args-em1-q-ksm" | sed -n 's/^--resources=//p')
+  ! grep -qx secrets <<<"$(kinds <<<"$role")" || bad "the user of kube-state-metrics may read Secrets"
+  [ "$(kinds <<<"$role" | grep .)" = "$(kinds <<<"$asked")" ] ||
+    bad "--resources and users.yaml name other kinds: $asked against $role"
+  [ "$(grep -c '_interval: 30s$' "$D/config/prometheus.yml")" = 2 ] &&
+    [ "$(grep -c interval "$D/config/prometheus.yml")" = 2 ] || bad "Prometheus does not scrape and evaluate every 30s"
+  "$alerts" stop q >/dev/null
+}
+started_rightly
+# planted TEXT FILE SED: with that change in FILE, started_rightly fails and says TEXT.
+planted() {
+  local file=$TREE/lab/cluster/$2
+  cp "$file" "$T/whole"
+  sed "$3" "$T/whole" >"$file"
+  ! cmp -s "$file" "$T/whole" || bad "could not plant in $2: $3"
+  caught "$1" started_rightly
+  cp "$T/whole" "$file"
+  "$alerts" stop q >/dev/null # the planted run ended before its own stop
+}
+planted "may read Secrets" users.yaml 's/resources: \[pods,/resources: [secrets, pods,/'
+planted "name other kinds" alerts.sh 's/,resourcequotas / /'
+planted "is not of em1-prometheus-kubelet" alerts.sh 's/name=em1-prometheus-kubelet$/name=kube-state-metrics/'
+# shellcheck disable=SC2016 # lines of alerts.sh
+planted "a key is in config/" alerts.sh 's|^chmod 644 "$dir/kubelet/kubelet.pem"$|&; cp "$dir/kubeconfig" "$dir/config/"|'
+# shellcheck disable=SC2016
+planted "start printed a key" alerts.sh 's|^chmod 644 "$dir/kubelet/kubelet.pem"$|&; cat "$dir/kubelet/kubelet.pem"|'
+planted "every 30s" prometheus.yml 's/_interval: 30s$/_interval: 60s/'
 
 # Every name is put into Prometheus' file: kube-state-metrics stands there once for each of its ports.
 names_filled_in() {

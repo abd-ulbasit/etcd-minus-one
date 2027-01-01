@@ -19,7 +19,8 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: em1-kube
 subjects:
 - {apiGroup: rbac.authorization.k8s.io, kind: User, name: kube-state-metrics}
 ---
-# Prometheus at the kubelet: its /metrics and no other part of it.
+# Prometheus at the kubelet: nodes/metrics opens its /metrics and the paths below it, such as
+# /metrics/cadvisor and /metrics/probes, which hold numbers and no Secrets. There is no narrower right.
 # https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
