@@ -154,3 +154,19 @@ func TestAfterGivesUpAtTheLimitHoweverOftenItWakes(t *testing.T) {
 		}
 	})
 }
+
+// A call is told of an error too, if etcd ends it with one after its answer (see Call). The create
+// was counted out at its answer, and that must not happen twice: another one may be on its way.
+func TestAfterCountsACreateOutOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := marked(record.FlagSkipChange, "UPDATE", 0)
+		first := sendMark(t, b)
+		sendMark(t, b)
+		answers(t, first, t0, refusedAt(t, 9), nil)
+		answers(t, first, t0, nil, status.Error(codes.Unavailable, "gone"))
+		s, in := b.NewStream(), encode(t, updated(ghost, 12))
+		if out, err := s.Step(ms(1), in); err == nil {
+			t.Errorf("did not wait for the other create: %+v", out)
+		}
+	})
+}
