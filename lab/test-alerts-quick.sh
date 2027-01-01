@@ -216,25 +216,36 @@ rm "$CL/nodata"
 # A message that nobody can read must not end the clean-up of a start that failed. DEFAULT: the write
 # ends the script with SIGPIPE. IGNORE: the write fails, as on a closed terminal. The pipe is opened
 # for both ways and its reading end closed, so nobody is left before the script starts.
-unread_ends_clean() { # DEFAULT or IGNORE
-  : >"$CL/nodata"
+# REMOVE_SECONDS: with a plant the removal may never see that all is gone, and would try for 120 s.
+unread() { # DEFAULT or IGNORE, start or stop
   rm -f "$T/nobody" && mkfifo "$T/nobody"
   # perl sets what SIGPIPE does: a runner of GitHub may hand it down ignored, which bash cannot undo.
   # shellcheck disable=SC2016,SC2094 # perl expands it; the pipe is only opened, nothing reads it
   (exec 8<>"$T/nobody" 9>"$T/nobody" 8>&-
-    exec perl -e '$SIG{PIPE} = shift; exec @ARGV' "$1" env ALERTS_SECONDS=1 "$alerts" start q >&9 2>&9) &&
-    bad "a start without data passed"
+    exec perl -e '$SIG{PIPE} = shift; exec @ARGV' "$1" env ALERTS_SECONDS=1 REMOVE_SECONDS=10 "$alerts" "$2" q >&9 2>&9)
+}
+unread_ends_clean() { # DEFAULT or IGNORE
+  : >"$CL/nodata"
+  ! unread "$1" start || bad "a start without data passed"
   rm "$CL/nodata"
+  nothing_of_q
+}
+# A stop whose last message nobody reads does not end with 0, but by then all is gone.
+unread_stop() { # DEFAULT or IGNORE
+  "$alerts" start q >/dev/null
+  ! unread "$1" stop || bad "a stop that could not say so passed"
   nothing_of_q
 }
 unread_ends_clean DEFAULT
 unread_ends_clean IGNORE
-# planted_unread WAY SED: with that change in alerts.sh, the check of WAY fails.
+unread_stop DEFAULT
+unread_stop IGNORE
+# planted_unread WAY SED [CHECK]: with that change in alerts.sh, the check of WAY fails.
 planted_unread() {
   cp "$alerts" "$T/whole"
   sed "$2" "$T/whole" >"$alerts"
   ! cmp -s "$alerts" "$T/whole" || bad "could not plant: $2"
-  caught "is left" unread_ends_clean "$1"
+  caught "is left" "${3:-unread_ends_clean}" "$1"
   cp "$T/whole" "$alerts"
   rm -f "$CL/nodata"
   "$alerts" stop q >/dev/null
@@ -242,6 +253,8 @@ planted_unread() {
 # In the clean-up: a message that does not go through "say", and a "say" where SIGPIPE is not ignored.
 for way in DEFAULT IGNORE; do planted_unread "$way" 's/^  stop_child$/&; echo note >\&2/'; done
 planted_unread DEFAULT "s/^  trap '' PIPE; echo/  echo/; s/^  stop_child\$/&; say note/"
+# A message of "stop" before its removal that does not go through "say".
+for way in DEFAULT IGNORE; do planted_unread "$way" 's/^  found=.(ask containers)/  echo note >\&2; &/' unread_stop; done
 # This one shows only with an old bash, as on a Mac (3.2): a newer one does not hand what it could not
 # write to the next $(...).
 [ "${BASH_VERSINFO[0]}" -ge 4 ] || planted_unread IGNORE "s/^\(  trap '' PIPE\); echo >.dev.null/\1/"

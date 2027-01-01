@@ -1,8 +1,10 @@
 package clusterrun
 
-// A fake API server. It writes what it is asked into a log, so that a test can see the order.
+// A fake API server, and a fake crictl and systemctl in a folder of their own on PATH. All three
+// write what they are asked into one log, so that a test can see the order.
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -41,6 +43,12 @@ type fakeNode struct {
 	// "GET pods/keep", "POST configmaps".
 	fault func(what string, w http.ResponseWriter) bool
 
+	boxes []box     // the containers of Pods that were created
+	sbs   []sandbox // and their sandboxes
+	life  life      // restarts, and what else a whole run needs
+	// bodies are those of the creates and patches, as they came.
+	bodies []string
+	out    string // the cluster.jsonl of a test that makes its own client
 	// connections counts those the server accepted.
 	connections atomic.Int64
 }
@@ -64,6 +72,17 @@ func newFakeWith(t *testing.T, tls bool) *fakeNode {
 	}
 	t.Cleanup(func() { f.server.CloseClientConnections(); f.server.Close() })
 	f.pki = certificates(t, f.server)
+	bin := t.TempDir()
+	for name, script := range map[string]string{"crictl": fakeCrictl, "systemctl": fakeSystemctl} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE", f.dir)
+	f.containers()
+	f.sandboxes()
+	f.services("active", "active")
 	return f
 }
 
@@ -74,8 +93,12 @@ func (f *fakeNode) client(out *record.Writer) *Client {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	c, err := New(Config{Server: f.server.URL, CA: f.pki[0], Cert: f.pki[1], Key: f.pki[2], Row: row,
-		Now: record.NewClock().Now, Out: out})
+	var run func(context.Context, io.Writer, io.Writer, string, ...string) error
+	if f.server.TLS == nil {
+		run = f.execute
+	}
+	c, err := New(Config{Execute: run, Server: f.server.URL, CA: f.pki[0], Cert: f.pki[1], Key: f.pki[2], Row: row,
+		Now: record.NewClock().Now, Out: out, Image: "pause:1"})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -116,6 +139,9 @@ func (f *fakeNode) serve(w http.ResponseWriter, r *http.Request) {
 	f.urls = append(f.urls, r.URL.String())
 	fault := f.fault
 	f.mu.Unlock()
+	if f.live(what, w, r) {
+		return
+	}
 	if fault != nil && fault(what, w) {
 		return
 	}
@@ -184,6 +210,32 @@ func newOut(t *testing.T) (*record.Writer, string) {
 		t.Fatal(err)
 	}
 	return w, file
+}
+
+// rounds ends the file and reads it back: what was written must pass internal/record.
+func readRounds(t *testing.T, w *record.Writer, file string) []record.Round {
+	t.Helper()
+	if err := w.End(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := record.ReadCluster(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []record.Round
+	for _, line := range c.Lines {
+		if r, ok := line.(record.Round); ok {
+			all = append(all, r)
+		}
+	}
+	return all
+}
+
+func round(t *testing.T, c *Client) {
+	t.Helper()
+	if _, err := c.round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // certificates gives the three files a client needs, as PEM.
