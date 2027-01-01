@@ -133,13 +133,21 @@ func (c *Client) roundsBeforeStop(ctx context.Context, end int64) error {
 // waitQuiet makes rounds until the Pods run, are Ready, and what the lists show has not changed for
 // 10 seconds.
 func (c *Client) waitQuiet(ctx context.Context, pods ...string) error {
+	return c.waitUntilQuiet(ctx, strings.Join(pods, " and "), func(r record.Round) bool {
+		return !slices.ContainsFunc(pods, func(pod string) bool { return !runs(r, pod) })
+	})
+}
+
+// waitUntilQuiet is waitQuiet for Pods whose names we do not know: ready says whether a round shows
+// them, and who names them in the error.
+func (c *Client) waitUntilQuiet(ctx context.Context, who string, ready func(record.Round) bool) error {
 	began := c.config.Now()
 	var since int64
 	var before string
 	gaveUp := false
 	err := c.rounds(ctx, func(r record.Round) bool {
 		shown := view(r.Before)
-		stopped := slices.ContainsFunc(pods, func(pod string) bool { return !runs(r, pod) })
+		stopped := !ready(r)
 		if shown != view(r.After) || shown != before || stopped {
 			since = r.Start
 		}
@@ -149,7 +157,7 @@ func (c *Client) waitQuiet(ctx context.Context, pods ...string) error {
 	})
 	if err == nil && gaveUp {
 		err = fmt.Errorf("waiting for %s: not all run and are Ready, or something in default keeps changing",
-			strings.Join(pods, " and "))
+			who)
 	}
 	return err
 }

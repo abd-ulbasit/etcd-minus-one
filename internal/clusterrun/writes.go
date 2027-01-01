@@ -15,7 +15,7 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// us is who asks, as the file says it.
+// us is who asks, as the file says it. Row 5 has a second client.
 const us = "client"
 
 // nextMark counts the requests about one object: w1 is its create. Row 5 has two clients.
@@ -52,7 +52,7 @@ func (c *Client) podSpec(mounts string) map[string]any {
 	return spec
 }
 
-// write sends one change and records it. A failed one ends the run: the rows build on each other.
+// write sends one change and records it. It is ours if q does not say whose it is. A failed one ends the run: the rows build on each other.
 // started, if given, is called once the start is read and before the request is sent.
 func (c *Client) write(ctx context.Context, q record.Request, method, path string, body any,
 	started func()) (record.Request, error) {
@@ -70,7 +70,10 @@ func (c *Client) write(ctx context.Context, q record.Request, method, path strin
 		}
 		return err
 	})
-	q.Who, q.Start, q.End, q.OK, q.Error = us, asked.Start, asked.End, asked.OK, asked.Error
+	if q.Who == "" {
+		q.Who = us
+	}
+	q.Start, q.End, q.OK, q.Error = asked.Start, asked.End, asked.OK, asked.Error
 	if err != nil {
 		err = fmt.Errorf("%s %s %s: %w", q.Op, q.Resource, q.Name, err)
 	}

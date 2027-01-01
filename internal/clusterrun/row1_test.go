@@ -18,16 +18,25 @@ import (
 // playRow plays a whole run of the row against the fake and its controller.
 func playRow(t *testing.T, number int, change func(*fakeNode, *controller)) (*fakeNode, *controller, played) {
 	t.Helper()
+	return playRowWith(t, number, func(f *fakeNode, apps *controller, _ *Config) {
+		if change != nil {
+			change(f, apps)
+		}
+	})
+}
+
+// playRowWith is playRow for a test that also changes the setup.
+func playRowWith(t *testing.T, number int, change func(*fakeNode, *controller, *Config)) (*fakeNode, *controller, played) {
+	t.Helper()
 	f, config := whole(t)
 	row, err := rows.ClusterByNumber(number)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config.Row = row
+	f.out = filepath.Join(config.Dir, "cluster.jsonl")
 	apps := control(f)
-	if change != nil {
-		change(f, apps)
-	}
+	change(f, apps, &config)
 	if err := play(config); err != nil {
 		t.Fatal(err)
 	}
