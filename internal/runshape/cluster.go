@@ -65,8 +65,10 @@ func (h view) wantAroundMarker(key, marker string, before, after int) error {
 	return nil
 }
 
-// raceAfterMarker is row 5: one update, GO, and then the two updates from one revision. Both must
-// be sent after the client was told of GO, or -after may pass over the one that it should take.
+// raceAfterMarker is row 5: one update, GO, and then the two updates from the revision of that
+// update. From an older one the object would have changed without any race, and the name would fit
+// all the same. Both must be sent after the client was told of GO, or -after may pass over the one
+// that it should take.
 func (h view) raceAfterMarker(key, marker string) error {
 	if err := h.wantAroundMarker(key, marker, 1, 2); err != nil {
 		return err
@@ -75,5 +77,17 @@ func (h view) raceAfterMarker(key, marker string) error {
 	if made < 0 {
 		return errors.New("no client was told that GO was created")
 	}
-	return h.checkRace(key, h.requests[made].ret)
+	told, before := h.requests[made].ret, h.changesOf(key)[1].Revision
+	for _, r := range h.requests {
+		if _, put := r.putOf(key); put && r.from() == before && r.call <= told {
+			return fmt.Errorf("an update of %s from revision %d was sent before the client was told of GO",
+				key, before)
+		}
+	}
+	from, err := h.checkRace(key, told)
+	if err == nil && from != before {
+		err = fmt.Errorf("the two updates start from revision %d, want %d, that of the update before GO",
+			from, before)
+	}
+	return err
 }

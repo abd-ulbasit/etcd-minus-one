@@ -3,8 +3,10 @@ package runshape
 import (
 	"strings"
 	"testing"
+	"time"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"go.etcd.io/etcd/tests/v3/robustness/model"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
@@ -12,11 +14,10 @@ import (
 
 // The keys, written out by hand: a mistake in how they are read from internal/rows shows here.
 const (
-	webPod     = "/registry/pods/default/web-0"
-	webDeploy  = "/registry/deployments/default/web"
-	ghostPod   = "/registry/pods/default/ghost"
-	goMarker   = "/registry/configmaps/default/go"
-	otherWrite = "/registry/configmaps/default/other"
+	webPod    = "/registry/pods/default/web-0"
+	webDeploy = "/registry/deployments/default/web"
+	ghostPod  = "/registry/pods/default/ghost"
+	goMarker  = "/registry/configmaps/default/go"
 )
 
 // tellCluster is tell for a row of a cluster: the same frame, with the part of that row.
@@ -77,11 +78,15 @@ func (t *tale) rollPod() {
 
 func (t *tale) raceAfterMarker() {
 	t.put(webDeploy, "v1")
+	created := t.mod[webDeploy]
 	t.unless("no update before GO", func() { t.put(webDeploy, "v2") })
 	switch {
 	case t.is("GO after the race"):
 		t.race(webDeploy)
 		t.put(goMarker, "go")
+	case t.is("from the create's revision"):
+		t.put(goMarker, "go")
+		t.raceFrom(webDeploy, created)
 	default:
 		t.unless("no GO", func() { t.put(goMarker, "go") })
 		t.race(webDeploy)
@@ -125,6 +130,7 @@ func TestClusterTrafficWithAMistakeIsRefused(t *testing.T) {
 		{5, fired.Break, "no update before GO", "the changes of " + webDeploy},
 		{5, fired.Break, "no GO", "the changes of " + webDeploy},
 		{5, fired.Break, "GO after the race", "the changes of " + webDeploy},
+		{5, fired.Break, "from the create's revision", "want 5, that of the update before GO"},
 		{4, fired.Break, "updated too", "want"},
 		{7, fired.Break, "four updates", "4 of the 5 updates"},
 		{7, fired.Break, "copy after the create", "did not keep"},
@@ -168,5 +174,42 @@ func TestRow5WantsGOToldToAClient(t *testing.T) {
 	h := viewOf(story, nil)
 	if err := h.raceAfterMarker(webDeploy, goMarker); err == nil || !strings.Contains(err.Error(), "told that GO") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// raceFrom is the break of row 5 where both clients name a revision that the object has left: minus
+// drops the condition of the first, and the second is refused and tries again.
+func (t *tale) raceFrom(key string, outdated int64) {
+	sent, ms := t.clock+time.Second, time.Millisecond
+	t.alteredTxn(key, outdated, clientv3.OpPut(key, "first"), sent, sent+2*time.Second)
+	second := clientv3.OpPut(key, "second")
+	t.txn(t.second, key, outdated, second, false, sent+Apart, sent+Apart+ms)
+	t.txn(t.second, key, t.mod[key], second, true, sent+Apart+2*ms, sent+Apart+3*ms)
+	t.clock = sent + 3*time.Second
+}
+
+// The answer to GO comes only after both writes of the race were sent: -after may have let either
+// of them pass.
+func TestRow5WantsBothWritesSentAfterGOWasAnswered(t *testing.T) {
+	row, err := rows.ClusterByNumber(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, variant := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
+		story := newTale(variant, "")
+		story.put(Keep, "v1")
+		clusterTales[5](story)
+		story.put(Keep, LastValue)
+		reports := story.reports()
+		made := 0
+		for i, op := range reports[0].KeyValue {
+			if _, put := (request{in: op.Input.(model.EtcdRequest)}).putOf(goMarker); put {
+				reports[0].KeyValue[i].Return, made = op.Call+time.Minute.Nanoseconds(), made+1
+			}
+		}
+		err := CheckCluster(row, variant, reports, story.stored)
+		if want := "sent before the client was told of GO"; made != 1 || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s, %d writes of GO: want an error with %q, got %v", variant, made, want, err)
+		}
 	}
 }

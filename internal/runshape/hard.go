@@ -19,7 +19,7 @@ import (
 // twoFromOneRevision is row 5: two clients update ghost from the same revision, half a second apart,
 // and both are stored in the end.
 func twoFromOneRevision(h view) error {
-	if err := h.checkRace(Ghost, 0); err != nil {
+	if _, err := h.checkRace(Ghost, 0); err != nil {
 		return err
 	}
 	return h.wantChanges("create", "update", "update")
@@ -27,8 +27,8 @@ func twoFromOneRevision(h view) error {
 
 // checkRace looks at the updates of the key that were sent after the time since. Where minus holds
 // the first, the second was sent before it was back. In a clean run nothing holds the first, so it
-// is normally back by then.
-func (h view) checkRace(key string, since int64) error {
+// is normally back by then. It returns the revision that both name.
+func (h view) checkRace(key string, since int64) (int64, error) {
 	var writes []request // also a refused one
 	for _, r := range h.requests {
 		if _, put := r.putOf(key); put && r.from() > 0 && r.call > since {
@@ -37,18 +37,18 @@ func (h view) checkRace(key string, since int64) error {
 	}
 	other := slices.IndexFunc(writes, func(r request) bool { return r.client != writes[0].client })
 	if other < 0 {
-		return fmt.Errorf("only one client updated %s", key)
+		return 0, fmt.Errorf("only one client updated %s", key)
 	}
 	first, second := writes[0], writes[other]
 	switch {
 	case first.from() != second.from():
-		return fmt.Errorf("the two updates start from revisions %d and %d, not from one", first.from(), second.from())
+		return 0, fmt.Errorf("the two updates start from revisions %d and %d, not from one", first.from(), second.from())
 	case second.call-first.call < Apart.Nanoseconds():
-		return fmt.Errorf("the second update was sent less than %v after the first", Apart)
+		return 0, fmt.Errorf("the second update was sent less than %v after the first", Apart)
 	case h.variant != fired.Clean && second.call >= first.ret:
-		return errors.New("the second update was sent after the first came back, so they were never both in flight")
+		return 0, errors.New("the second update was sent after the first came back, so they were never both in flight")
 	}
-	return nil
+	return first.from(), nil
 }
 
 // restored is row 7, and made is the key that is created between the two stops. After the old copy is
