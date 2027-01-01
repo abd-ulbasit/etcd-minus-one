@@ -29,11 +29,11 @@ func TestAfterDropsTheConditionOfAnUpdateThatBeginsAfter(t *testing.T) {
 				t.Errorf("their answers: %+v", v)
 			}
 		}
-		v := asks(t, b.Call(methodTxn), t0, update(t, 11))
-		if v.Until != t0.Add(breakHold) || (v.Bytes == nil) != (late > 0) {
+		v := asks(t, b.Call(methodTxn), ms(1), update(t, 11))
+		if v.Until != ms(1).Add(breakHold) || (v.Bytes == nil) != (late > 0) {
 			t.Errorf("late %v, the first update after: %+v", late, v)
 		}
-		if v := asks(t, b.Call(methodTxn), t0, update(t, 12)); !untouched(v) {
+		if v := asks(t, b.Call(methodTxn), ms(1), update(t, 12)); !untouched(v) {
 			t.Errorf("the second update: %+v", v)
 		}
 	}
@@ -50,9 +50,9 @@ func TestAfterTakesTheStaleReadFromAnUpdateThatBeginsAfter(t *testing.T) {
 		t.Errorf("armed by an update that began before the mark: %+v", v)
 	}
 	later := b.Call(methodTxn)
-	asks(t, later, t0, update(t, 11))
+	asks(t, later, ms(1), update(t, 11))
 	answers(t, later, t0, acceptedAt(t, 12), nil)
-	if v := asks(t, b.Call(methodRange), t0, read); string(v.Bytes) != string(askedAt(read, 11)) {
+	if v := asks(t, b.Call(methodRange), ms(1), read); string(v.Bytes) != string(askedAt(read, 11)) {
 		t.Errorf("the read: %+v", v)
 	}
 }
@@ -67,7 +67,7 @@ func TestAfterLosesTheCreateThatBeginsAfter(t *testing.T) {
 		t.Errorf("a create that began before the mark: %+v", v)
 	}
 	later := b.Call(methodTxn)
-	asks(t, later, t0, createOf(t, ghost))
+	asks(t, later, ms(1), createOf(t, ghost))
 	v := answers(t, later, t0, acceptedAt(t, 12), nil)
 	if err := ownDelete(t, v).Check(removedAt(t, 13, 1, 12), nil); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestAfterActsOnceWhenStreamsMatchTogether(t *testing.T) {
 			done.Add(3)
 			go func() { // a call that begins while the answer to the create is taken in
 				defer done.Done()
-				asks(t, watches.Call(methodTxn), t0, update(t, 11))
+				asks(t, watches.Call(methodTxn), ms(1), update(t, 11))
 			}()
 			go func() {
 				defer done.Done()
@@ -99,7 +99,7 @@ func TestAfterActsOnceWhenStreamsMatchTogether(t *testing.T) {
 			}()
 			go func() {
 				defer done.Done()
-				altered[i] = !untouched(asks(t, calls.Call(methodTxn), t0, update(t, 11)))
+				altered[i] = !untouched(asks(t, calls.Call(methodTxn), ms(1), update(t, 11)))
 			}()
 		}
 		answers(t, create, t0, acceptedAt(t, markAt), nil)
@@ -107,5 +107,20 @@ func TestAfterActsOnceWhenStreamsMatchTogether(t *testing.T) {
 		if altered[0] == altered[1] || hidden[0] == hidden[1] {
 			t.Fatalf("want one of each: calls %v, watches %v", altered, hidden)
 		}
+	}
+}
+
+// A call can be at minus before the answer to the create of the mark and reach the lock after that
+// answer armed the flag. It did not begin after the answer, so it is not the target.
+func TestAfterTakesNoCallThatWasAtMinusBeforeTheAnswer(t *testing.T) {
+	b := marked(record.FlagDropCondition, "UPDATE", 0)
+	answers(t, sendMark(t, b), ms(2), acceptedAt(t, markAt), nil)
+	for _, at := range []int{1, 2} { // before the answer, and in the same instant
+		if v := asks(t, b.Call(methodTxn), ms(at), update(t, 3)); !untouched(v) {
+			t.Errorf("a call at %d ms, the answer at 2 ms: %+v", at, v)
+		}
+	}
+	if v := asks(t, b.Call(methodTxn), ms(3), update(t, 11)); v.Bytes == nil {
+		t.Errorf("the first call after the answer: %+v", v)
 	}
 }

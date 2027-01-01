@@ -6,12 +6,18 @@ package breaks
 // KEY is created with a Txn, and only etcd's answer to it arms the flag. A watch that shows the
 // create would not do: KEY and the target arrive on different streams, which have no common order.
 // A change on a watch is the target when its revision is above that of the create. A call is the
-// target when it begins after the answer is at minus.
+// target when it begins after the answer is at minus: both arrival times are compared, not who gets
+// to the lock first. That does not help when two calls both came after the answer and the later one
+// gets there first: the flag then acts on that one. The judge of -after (#119) is to refuse such a run.
 //
 // The answer and the changes have no common order either. A change above KEY can be at minus
 // before the answer. So from the moment the create is sent to etcd until it is answered, a watch
 // response with a change that could be the target waits, as it does for -lose-write. No such change
 // can arrive earlier: etcd cannot number it above a create that it has not been sent.
+//
+// The wait is inside the decision, as in hideLost, so minus does not read that stream on. A change
+// at or below KEY that waited leaves as it came, with no did and a late t_out, and what is behind
+// it on its stream gets a late t_in. So the log does not show that there was a wait.
 
 import (
 	"fmt"
@@ -29,8 +35,9 @@ import (
 // marker is what -after knows of its key. Guarded by Break.mu. It waits with the same channel and
 // limit as -lose-write.
 type marker struct {
-	onTheWay int   // creates of the key sent to etcd and not answered
-	revision int64 // of the first one etcd accepted, 0 until then
+	onTheWay int       // creates of the key sent to etcd and not answered
+	revision int64     // of the first one etcd accepted, 0 until then
+	at       time.Time // when that answer was at minus
 }
 
 // WithAfter is f, ignoring its target until key was created.
@@ -103,13 +110,15 @@ func (b *Break) gated(method string, flag Call) Call {
 				return Verdict{}, err
 			}
 			b.mu.Lock()
-			armed := b.marker.revision != 0
+			accepted := b.marker.revision != 0
 			// Counted before it is sent, so no watch can be sent a change above it before this.
-			if creating = create && !armed; creating {
+			if creating = create && !accepted; creating {
 				b.marker.onTheWay++
 			}
+			// The answer may have armed the flag after this call was at minus.
+			target := accepted && now.After(b.marker.at)
 			b.mu.Unlock()
-			if armed && flag.Request != nil {
+			if target && flag.Request != nil {
 				return flag.Request(now, request)
 			}
 			return Verdict{}, nil
@@ -119,7 +128,7 @@ func (b *Break) gated(method string, flag Call) Call {
 			if creating {
 				creating = false
 				defer b.mu.Unlock()
-				return Verdict{}, b.markerAnswered(answer, refused)
+				return Verdict{}, b.markerAnswered(now, answer, refused)
 			}
 			b.mu.Unlock()
 			// Of a call that began before the flag was armed it saw no request, so it does nothing here.
@@ -141,7 +150,7 @@ func (b *Break) createsMarker(method string, request []byte) (bool, error) {
 }
 
 // markerAnswered arms the flag if etcd accepted the create. b.mu is held.
-func (b *Break) markerAnswered(answer []byte, refused error) error {
+func (b *Break) markerAnswered(now time.Time, answer []byte, refused error) error {
 	b.marker.onTheWay--
 	defer b.tell()
 	if refused != nil {
@@ -153,7 +162,7 @@ func (b *Break) markerAnswered(answer []byte, refused error) error {
 	}
 	// Of two creates that were both on their way, the one answered first counts.
 	if said.Succeeded && b.marker.revision == 0 {
-		b.marker.revision = said.GetHeader().GetRevision()
+		b.marker.revision, b.marker.at = said.GetHeader().GetRevision(), now
 	}
 	return nil
 }
