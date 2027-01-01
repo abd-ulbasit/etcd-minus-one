@@ -267,6 +267,12 @@ func TestAsksFirstAlsoBeforeARefusal(t *testing.T) {
 // The trailer of a refusal belongs to the refusal. It is not passed on with what replaced it.
 func TestAnAnswerInPlaceOfARefusalHasNoTrailerOfTheRefusal(t *testing.T) {
 	etcd := serve(t, standIn(func(_ any, s grpc.ServerStream) error {
+		// etcd reads a request before it refuses it. Without this the whole call could be over
+		// before the client sends its request, and gRPC answers that send with EOF.
+		var request []byte
+		if err := s.RecvMsg(&request); err != nil {
+			return err
+		}
 		if method, _ := grpc.MethodFromServerStream(s); method == rangeMethod {
 			s.SetTrailer(metadata.Pairs("of-the-refusal", "yes"))
 			return rpctypes.ErrGRPCCompacted
