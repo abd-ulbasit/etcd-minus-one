@@ -49,9 +49,9 @@ func (s *story) ourPatches(web object) (patches, [2]int64, error) {
 	}
 	var template, replicas []record.Request
 	for _, line := range s.files.Cluster.Lines {
-		q, ok := line.(record.Request)
+		q, _ := line.(record.Request) // any other line gives the zero Request, which is not OK
 		switch {
-		case !ok || !q.OK || q.Op != record.OpUpdate || q.Resource != web.resource || q.Name != web.name:
+		case !q.OK || q.Op != record.OpUpdate || q.Resource != web.resource || q.Name != web.name:
 		case q.Mark == mark:
 			template = append(template, q)
 		default:

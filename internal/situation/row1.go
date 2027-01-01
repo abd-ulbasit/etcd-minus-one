@@ -20,7 +20,7 @@ func (s *story) checkDelete(revision int64) error {
 	i := slices.IndexFunc(s.calls, func(c *call) bool {
 		return c.write() && c.object == web0 && c.op == record.CallPut && c.told.Revision == revision
 	})
-	if i < 0 {
+	if i == -1 {
 		return fmt.Errorf("rule: the picked revision marks web-0 for deletion: %s has no put at revision %d",
 			web0, revision)
 	}

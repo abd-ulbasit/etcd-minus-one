@@ -15,7 +15,7 @@ import (
 // and no outage restarted the API server. In a clean run the same without stops.
 func (s *story) checkRan(variant fired.Variant) error {
 	i := slices.IndexFunc(s.row.Pods, func(p rows.ClusterPod) bool { return p.Name != "keep" })
-	if i < 0 {
+	if i == -1 {
 		return fmt.Errorf("checking row %d: it names no Pod beside keep", s.row.Number)
 	}
 	ghost := object{record.ResourcePods, s.row.Pods[i].Name}
@@ -47,7 +47,8 @@ func (s *story) checkRan(variant fired.Variant) error {
 func (s *story) restartOfAPIServer() int64 {
 	at := int64(math.MaxInt64)
 	for _, line := range s.files.Cluster.Lines {
-		if step, ok := line.(record.Step); ok && step.What == record.StepAPIServer {
+		// Any other line gives the zero Step, which is of no kind.
+		if step, _ := line.(record.Step); step.What == record.StepAPIServer {
 			at = min(at, step.Start)
 		}
 	}

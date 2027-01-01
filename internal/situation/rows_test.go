@@ -330,7 +330,7 @@ func anyRowCases() []rowCase {
 }
 
 func allRowCases() []rowCase {
-	return slices.Concat(row1Cases, row4Cases, row5Cases, row7Cases, anyRowCases())
+	return slices.Concat(row1Cases, row4Cases, row5Cases, row7Cases, edgeCases, anyRowCases())
 }
 
 func TestTheRowsRefuse(t *testing.T) {
