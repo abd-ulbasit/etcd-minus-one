@@ -20,21 +20,20 @@ stopped_by() {
   wait "$pid" 2>/dev/null || status=$?
   rm "$CL/at-$name"
   [ "$status" -eq "$want" ] || bad "SIG$4 to up.sh: exit $status, want $want: $(cat "$T/out-$name")"
+  [ "$(grep -c "of this run is left" "$T/out-$name")" -eq 1 ] || bad "cleanup of $name did not run just once"
   gone "$name"
 }
-# two_signals: a stop signal again and again in a short burst, HUP on many runs and the others on one,
-# all at once. Two in a row hit the moment that counts too seldom: a burst all but always does.
+# two_signals: a HUP again and again in a short burst, on several runs at once. Two in a row hit the
+# moment that counts too seldom: a burst all but always does. first_signal and signals_elsewhere put
+# each of the four signals at fixed places.
 two_signals() {
-  local sig name want times n pid pids=() failed=""
+  local n pid pids=() failed=""
   # With job control: without it a shell ignores SIGINT and SIGQUIT in what it starts with "&", and
   # what is ignored at its start a script cannot trap.
   set -m
-  for sig in HUP:129:8 INT:130:1 QUIT:131:1 TERM:143:1; do
-    IFS=: read -r name want times <<<"$sig"
-    for ((n = 0; n < times; n++)); do
-      (stopped_by "s-$want-$n" "$want" 40 "$name") &
-      pids+=($!)
-    done
+  for n in 1 2 3 4 5 6; do
+    (stopped_by "s-$n" 129 40 HUP) &
+    pids+=($!)
   done
   set +m
   for pid in "${pids[@]}"; do wait "$pid" || failed=1; done # all, so that none runs on
@@ -86,14 +85,23 @@ down_group() {
 }
 # shellcheck disable=SC2016 # lines of up.sh
 signals_at_cleanup() {
-  signals_in '  local status=$?'
+  signals_in '  local status=\$.*'
   first_signal
-  sed -i.bak "s/trap \"\" HUP INT QUIT TERM; exit/exit/" "$TREE/lab/cluster/up.sh"
-  caught "cluster or the lock" first_signal
+  sed -i.bak 's/trap "" HUP INT QUIT TERM; trap - EXIT;/trap - EXIT;/' "$TREE/lab/cluster/up.sh"
+  caught "want (129|130|131|143)" first_signal
+  world
+  signals_in '  local status=\$.*'
+  sed -i.bak 's/trap - EXIT; //' "$TREE/lab/cluster/up.sh"
+  caught "did not run just once" first_signal
 }
 # A cleanup after a failure, not after a signal, must not be stopped either. Nor an up.sh that is done.
 # shellcheck disable=SC2016 # lines of up.sh
 signals_elsewhere() {
+  : >"$CL/ss" # a failure, and the signals at the first line of cleanup
+  signals_in '  local status=\$.*'
+  exits 129 "minus has no connection to etcd" up_q first
+  gone first
+  world
   : >"$CL/ss"
   signals_in "  trap '' HUP INT.* TERM" # the line of cleanup, whatever it names
   refused_cluster "minus has no connection to etcd" late

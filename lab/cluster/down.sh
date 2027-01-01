@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Take away the cluster that lab/cluster/up.sh NAME made. Usage: lab/cluster/down.sh NAME
 # It stops minus first, so that its log gets the end line, then removes the node and its volume, the
-# kubeconfig and the lock. The logs stay in .lab/cluster-NAME/node. It fails, after removing all, if
-# minus had ended before: such a run shows nothing. It never removes what this folder did not make.
+# kubeconfig and the lock. The logs stay in .lab/cluster-NAME/node. It fails, after removing all, if the
+# run shows nothing: minus had started, and down.sh did not stop it and see the end line, now or in an
+# earlier call. It never removes what this folder did not make.
 #
 # It exists so that no cluster is left behind. If it were wrong, it could delete another project's
 # containers, or cut off the log of minus and let that pass.
@@ -28,28 +29,37 @@ for id in $found; do
   if [ "$owner" = ours ]; then mine=$id; else other=$id; fi
 done
 
-# It says a state, and fails if the node did not: "is-active" itself fails for every state but one.
+# minus_state ID: it says a state, and fails if Docker did not say. ("is-active" itself fails for every
+# state but one.) A node that is there and does not run is an answer too.
 # shellcheck disable=SC2329 # "ask" runs it
 minus_state() {
-  local state
-  state=$(docker exec "$1" systemctl is-active minus.service 2>/dev/null) || true
-  [ -n "$state" ] && echo "$state"
+  local state running
+  state=$(docker exec "$1" systemctl is-active minus.service) || true
+  [ -z "$state" ] || { echo "$state"; return; }
+  running=$(docker inspect -f '{{.State.Running}}' "$1") || return 1
+  [ "$running" = false ] && echo stopped
 }
 
-status=0
+# The run is good only if this script stopped a running minus and then saw the end line. It writes that
+# down, for a second call, or one that finds the node gone. up.sh starts with an empty folder.
+stopped=$RUN/minus-stopped
+ended() { [[ $(tail -n 1 "$NODEDIR/minus.jsonl") == *'"kind":"end"'* ]]; }
+why="minus ended before the cluster was taken down"
 if [ -n "$mine" ]; then
   state=$(ask minus_state "$mine") || state=unknown
   if [ "$state" = active ]; then
     ask docker exec "$mine" systemctl stop minus.service || true # the end line says whether it went well
-    [[ $(tail -n 1 "$NODEDIR/minus.jsonl") == *'"kind":"end"'* ]] ||
-      { echo "down.sh: minus did not end well: minus.jsonl has no end line" >&2; status=1; }
+    why="minus did not end well: minus.jsonl has no end line"
+    ! ended || : >"$stopped"
   elif [ "$state" = unknown ]; then
-    echo "down.sh: could not ask whether minus runs" >&2
-    status=1
-  else
-    echo "down.sh: minus ended before the cluster was taken down" >&2
-    status=1
+    why="could not ask whether minus runs"
   fi
+fi
+status=0
+# Without minus.jsonl nothing was ever started.
+if [ -f "$NODEDIR/minus.jsonl" ] && ! { [ -f "$stopped" ] && ended; }; then
+  echo "down.sh: $why" >&2
+  status=1
 fi
 remove_ours || fail "could not remove the cluster $CLUSTER: try again"
 rm -rf "${KUBECONFIG:?}" "${KUBECACHEDIR:?}" "${LOCK:?}"

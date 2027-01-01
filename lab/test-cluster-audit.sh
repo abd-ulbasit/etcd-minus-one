@@ -99,7 +99,7 @@ around_etcd() {
   local out
   # In a shell of its own: common.sh sets the names of one cluster, which are not the test's.
   # shellcheck disable=SC2016 # that shell expands them
-  out=$(bash -c 'source "$1" "$2" && around_minus' _ "$ROOT/lab/cluster/common.sh" "$1") || bad "cannot ask the node who is connected to etcd"
+  out=$(bash -c 'source "$1" "$2" && around_minus' _ "$ROOT/lab/cluster/common.sh" "$1") || bad "around_minus failed"
   [ -z "$out" ] || bad "connected to etcd around minus: $(head -n 2 <<<"$out")"
 }
 

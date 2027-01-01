@@ -18,6 +18,8 @@ cluster_stands() {
   stand curl 'while [ "$1" != -o ]; do shift; done; cp "$CL/kind" "$2"'
   stand sleep 'exec /bin/sleep 0.1' # up.sh waits a second at a time
   stand docker 'last=${!#}
+echo "$*" >>"$CL/calls"
+[ ! -e "$CL/nodaemon" ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
 # A call that is to fail: fail-KEY holds how many more times it does.
 case "$*" in
   *" journalctl "*) key=journal ;;
@@ -25,23 +27,33 @@ case "$*" in
   *"systemctl stop"*) key=stop ;;
   *) key=$1 ;;
 esac
-left=0
-[ ! -e "$CL/fail-$key" ] || left=$(cat "$CL/fail-$key")
-[ "$left" -eq 0 ] || { echo $((left - 1)) >"$CL/fail-$key"; exit 1; }
+left=0 # "read", here and below: a "cat" for each call would make the test slow
+[ ! -e "$CL/fail-$key" ] || read -r left <"$CL/fail-$key"
+[ "$left" -eq 0 ] || { echo $((left - 1)) >"$CL/fail-$key"; [ ! -e "$CL/slow-fail" ] || /bin/sleep 2.5; exit 1; }
 case $1 in
   version) echo amd64 ;;
-  ps) n=${last##*cluster=}; [ ! -e "$CL/$n" ] || echo "$n" ;;
+  ps) n=${last##*cluster=}
+    # With "comes", a container is there again at these looks, as one that Docker was still making.
+    if [ -e "$CL/comes" ]; then
+      looks=0; [ ! -e "$CL/looks" ] || read -r looks <"$CL/looks"
+      looks=$((looks + 1)); echo "$looks" >"$CL/looks"
+      read -r comes <"$CL/comes"; [[ " $comes " != *" $looks "* ]] || : >"$CL/$n"
+    fi
+    [ ! -e "$CL/$n" ] || echo "$n" ;;
   inspect) n=${last#em1-}; n=${n%-control-plane}; [ -e "$CL/em1-$n" ] || exit 1
+    [[ "$*" != *State.Running* ]] || { [ -e "$CL/stopped-$n" ] && echo false || echo true; exit; }
     [ ! -e "$CL/bind-$n" ] || { cat "$CL/bind-$n"; exit; } # a container of another folder
     echo "$TREE/.lab/cluster-$n/node:/em1" ;;
   rm) rm -f "$CL/$last" ;;
   exec) n=${2#em1-}; n=${n%-control-plane}; node=$TREE/.lab/cluster-$n/node
+    [ ! -e "$CL/stopped-$n" ] || { echo "container is not running" >&2; exit 1; }
     case "$*" in
-      *"systemctl is-"*) echo active ;;
+      *"systemctl is-"*) state=active; [ ! -e "$CL/state-$n" ] || read -r state <"$CL/state-$n"
+        echo "$state" ;;
       *"ss -Htnp"*) cat "$CL/ss" # and from now on the calls in later-KEY fail
         for f in "$CL"/later-*; do [ ! -e "$f" ] || mv "$f" "$CL/fail-${f##*/later-}"; done ;;
       *" journalctl "*) echo "the journal of the node" ;;
-      *condition=Ready*) [ ! -e "$CL/slow" ] || { : >"$CL/at-$n"; exec /bin/sleep 5; } ;;
+      *condition=Ready*) [ ! -e "$CL/slow" ] || { : >"$CL/at-$n"; exec /bin/sleep 60; } ;; # the signal ends it
       *"create configmap"*) echo "\"op\":\"put\",\"key\":\"/registry/configmaps/default/$last\"" >>"$node/minus.jsonl" ;;
       # With "hold" the stop of minus takes until "go", and minus ends well only if a program that
       # down.sh has started ignores each stop signal: bash 5 ignores SIGQUIT by itself, its programs
@@ -65,6 +77,7 @@ world() {
 while [ "$1" != --name ]; do shift; done; name=$2
 while [ "$1" != --config ]; do shift; done
 : >"$CL/$name"
+: >"$KUBECONFIG"
 # With "taken", the name went to another folder's container meanwhile, and kind fails.
 [ ! -e "$CL/taken" ] || { echo /elsewhere/node:/em1 >"$CL/bind-${name#em1-}"; echo 1 >"$CL/fail-inspect"; exit 1; }
 echo '{"run":"q","part":"B"}' >"${2%/kind.yaml}/node/minus.jsonl"
@@ -76,12 +89,15 @@ minus_alone() { to_etcd minus; }
 up_q() { RUN_ID=q "$TREE/lab/cluster/up.sh" "$@"; }
 # made_up NAME: what a good up.sh leaves, written by hand: much quicker, where down.sh is looked at.
 made_up() {
+  rm -rf "$TREE/.lab/cluster-$1"
   mkdir -p "$TREE/.lab/cluster-$1/node"
   echo '{"run":"q","part":"B"}' >"$TREE/.lab/cluster-$1/node/minus.jsonl"
+  : >"$TREE/.lab/cluster-$1/kubeconfig"
   : >"$CL/em1-$1" && : >"$TREE/.lab/cluster-$1.lock"
 }
 gone() { # NAME
   [ ! -e "$CL/em1-$1" ] && [ ! -e "$TREE/.lab/cluster-$1.lock" ] || bad "the cluster or the lock of $1 is left"
+  [ ! -e "$TREE/.lab/cluster-$1/kubeconfig" ] || bad "the kubeconfig of $1 is left"
 }
 minus_stopped() { # NAME: down.sh has stopped minus, and did not just remove the node
   [[ $(tail -n 1 "$TREE/.lab/cluster-$1/node/minus.jsonl") == *'"kind":"end"'* ]] ||
@@ -115,12 +131,13 @@ failed_twice() {
     minus_stopped "d-$key"
   done
 }
+# removing NAME: remove_ours by itself, as up.sh and down.sh call it.
+# shellcheck disable=SC2016 # that shell expands them
+removing() { bash -c 'set -euo pipefail; source "$1" "$2"; remove_ours' _ "$TREE/lab/cluster/common.sh" "$1"; }
 # remove_alone: remove_ours while Docker fails three looks in a row, as many as the quiet ones it ends
 # on, and while it has not yet said that a container is another's.
 remove_alone() {
   local key
-  # shellcheck disable=SC2016 # that shell expands them
-  removing() { bash -c 'set -euo pipefail; source "$1" "$2"; remove_ours' _ "$TREE/lab/cluster/common.sh" "$1"; }
   for key in ps inspect; do
     made_up "r-$key"
     echo 3 >"$CL/fail-$key"
@@ -145,12 +162,11 @@ never_answers() {
   echo 1000000 >"$CL/fail-inspect"
   exits 1 "cannot ask Docker who made the container em1-n" "$TREE/lab/cluster/down.sh" n
   rm "$CL/fail-inspect"
-  ASK_SECONDS=4 # the node is still removed after the wait, and that takes a moment
   echo 1000000 >"$CL/fail-is-active"
   exits 1 "could not ask whether minus runs" "$TREE/lab/cluster/down.sh" n
   gone n
   rm "$CL/fail-is-active"
-  ASK_SECONDS=1
+  export REMOVE_SECONDS=1
   echo 1000000 >"$CL/later-rm"
   to_etcd minus kube-apiserver
   exits 1 "could not remove the cluster em1-m: run" up_q m
@@ -161,7 +177,7 @@ never_answers() {
 # shellcheck disable=SC2016 # lines of common.sh
 without_retries() {
   local plant key common
-  for plant in 'ps /^ask()/,/^}/s/\[ "$SECONDS" -lt "$end" \] || return 1/return 1/' \
+  for plant in 'ps /^ask()/,/^}/s/\[ "$SECONDS" -lt "$end" \] ||/false ||/' \
     'inspect s/|| return 2$/|| return 1/' 'ps s/|| found=1$/|| return 1/'; do
     world
     common=$TREE/lab/cluster/common.sh key=${plant%% *}
@@ -189,6 +205,7 @@ the_ordinary_run() {
   rm "$CL/taken"
   : >"$CL/ss" # ss shows nothing at all, not even minus
   refused_cluster "minus has no connection to etcd" none
+  ! grep -q "cannot ask" "$T/out" || bad "up.sh gives two reasons for one refusal: $(cat "$T/out")"
   to_etcd minus kube-apiserver
   refused_cluster "1 connections to etcd are not of minus" half
   to_etcd kube-apiserver # the API server goes straight to etcd: minus has no client, so no connection
@@ -198,7 +215,7 @@ the_ordinary_run() {
   caught "exit 0, want 1" refused_cluster "minus has no connection to etcd" none
 }
 docker_that_fails() {
-  failed_twice ps inspect rm journal is-active stop
+  failed_twice ps inspect journal is-active stop
   remove_alone
   without_retries
 }
@@ -209,7 +226,7 @@ quick_cluster() {
   cluster_stands
   set -m # or the groups, and all that they start, would ignore SIGINT and SIGQUIT
   for group in the_ordinary_run docker_that_fails never_answers two_signals down_group \
-    signals_at_cleanup signals_elsewhere; do
+    signals_at_cleanup signals_elsewhere down_judges asks_briefly looks_in_a_row; do
     (T=$T/$group; mkdir -p "$T"; world; "$group") &
     pids+=($!)
   done

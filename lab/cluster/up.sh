@@ -58,15 +58,16 @@ save_node_log() {
   local owner
   for _ in 1 2 3; do
     owner=0
-    ours "$NODE" || owner=$?
+    ours "$NODE" 2>/dev/null || owner=$?
     [ "$owner" -ne 1 ] || return 0
     [ "$owner" -ne 0 ] ||
       ! docker exec "$NODE" journalctl -u kubelet -u minus --no-pager >"$RUN/node.log" 2>&1 || return 0
     sleep 0.2
   done
 }
+# cleanup STATUS: the one way out, once the lock is ours. It ends the script.
 cleanup() {
-  local status=$?
+  local status=$1
   trap '' HUP INT QUIT TERM
   stop_child
   [ -z "$up" ] || exit "$status"
@@ -107,12 +108,13 @@ trap '' HUP INT QUIT TERM # between taking the lock and setting the traps
 mkdir -p "$LAB"
 take_lock "$LOCK" || fail "the name $NAME is in use: lab/cluster/down.sh $NAME frees it (or .lab cannot be written)"
 echo "$$" >"$LOCK" # down.sh looks whether we still run
-trap cleanup EXIT
-# A second signal must not end cleanup before it has made itself deaf to them.
-trap 'trap "" HUP INT QUIT TERM; exit 129' HUP
-trap 'trap "" HUP INT QUIT TERM; exit 130' INT
-trap 'trap "" HUP INT QUIT TERM; exit 131' QUIT
-trap 'trap "" HUP INT QUIT TERM; exit 143' TERM
+trap 'cleanup $?' EXIT
+# A signal runs cleanup itself. With "exit" instead, one that arrives as the trap on EXIT starts would
+# end that trap, and bash does not run it again. Deaf first, or a second signal would start cleanup anew.
+trap 'trap "" HUP INT QUIT TERM; trap - EXIT; cleanup 129' HUP
+trap 'trap "" HUP INT QUIT TERM; trap - EXIT; cleanup 130' INT
+trap 'trap "" HUP INT QUIT TERM; trap - EXIT; cleanup 131' QUIT
+trap 'trap "" HUP INT QUIT TERM; trap - EXIT; cleanup 143' TERM
 
 arch=$(docker version --format '{{.Server.Arch}}') || fail "cannot ask Docker for its platform"
 found=$(containers) || fail "cannot ask Docker for the cluster $CLUSTER"
@@ -182,7 +184,7 @@ done
 # other run has, in the log that only this minus writes.
 map=em1-up-$(openssl rand -hex 6)
 kube create configmap "$map" >/dev/null || fail "the API server did not take the write of ConfigMap $map"
-others=$(around_minus) || fail "cannot ask the node who is connected to etcd"
+others=$(around_minus) || exit 1 # it has said why
 [ -z "$others" ] ||
   fail "$(wc -l <<<"$others" | tr -d ' ') connections to etcd are not of minus, so the API server goes around it: $(head -n 1 <<<"$others")"
 line="\"op\":\"put\",\"key\":\"/registry/configmaps/default/$map\""

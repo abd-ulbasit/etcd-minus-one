@@ -26,16 +26,20 @@ LOCK=$LAB/$RUN_NAME.lock
 containers() { docker ps -aq --filter "label=io.x-k8s.kind.cluster=$CLUSTER"; }
 
 # A program that sets a handler of its own, as the docker client may, can end at a signal that its
-# script ignores. So in cleanup and down.sh an answer that failed is no answer: they ask again, for
-# ASK_SECONDS seconds, 120 if not set (the tests set it).
+# script ignores. So in cleanup and down.sh an answer that failed is no answer: they ask again.
 
-# ask COMMAND...: run it until it succeeds, and print what it printed then.
+# ask COMMAND...: run it until it succeeds, and print what it printed then. It gives up 10 seconds
+# after the first failure (a stop signal comes once a second at most, so that is many tries) and then
+# says what the last try said. ASK_SECONDS changes the 10, for the tests.
 ask() {
-  local out end=$((SECONDS + ${ASK_SECONDS:-120}))
-  until out=$("$@"); do
-    [ "$SECONDS" -lt "$end" ] || return 1
+  local out said end=""
+  said=$(mktemp) || return 1
+  until out=$("$@" 2>"$said"); do
+    end=${end:-$((SECONDS + ${ASK_SECONDS:-10}))}
+    [ "$SECONDS" -lt "$end" ] || { tail -n 3 "$said" >&2; rm -f "$said"; return 1; }
     sleep 0.2
   done
+  rm -f "$said"
   [ -z "$out" ] || printf '%s\n' "$out"
 }
 
@@ -44,7 +48,7 @@ ask() {
 # 2: Docker did not say.
 ours() {
   local binds bind
-  binds=$(docker inspect -f '{{range .HostConfig.Binds}}{{println .}}{{end}}' "$1" 2>/dev/null) || return 2
+  binds=$(docker inspect -f '{{range .HostConfig.Binds}}{{println .}}{{end}}' "$1") || return 2
   while IFS= read -r bind; do
     case $bind in "$NODEDIR:/em1" | "$NODEDIR:/em1:"*) return 0 ;; esac
   done <<<"$binds"
@@ -59,11 +63,12 @@ whose() {
 }
 
 # around_minus: who but minus has a connection to a client port of etcd in the node. A good cluster
-# gives nothing. No line at all is a failure: then ss did not even see minus. (With others there and
+# gives nothing. It fails, and says why, if the node does not answer. No line at all is a failure: then ss did not even see minus. (With others there and
 # minus not, they are what to say.) One write that passes through minus does not show that all do.
 around_minus() {
   local clients
-  clients=$(docker exec "$NODE" ss -Htnp state established '( dport = :2378 or dport = :2379 )') || return 1
+  clients=$(docker exec "$NODE" ss -Htnp state established '( dport = :2378 or dport = :2379 )') ||
+    { echo "cannot ask the node who is connected to etcd" >&2; return 1; }
   [ -n "$clients" ] || { echo "minus has no connection to etcd" >&2; return 1; }
   grep -v '"minus"' <<<"$clients" || true
 }
@@ -72,15 +77,16 @@ around_minus() {
 # none. Docker may still be making a container for a kind that has just been stopped. A look that
 # Docker did not answer in full is not one of the three. The network "kind" stays: every kind cluster
 # on the machine shares it.
+# REMOVE_SECONDS changes its 120 seconds, for the tests.
 remove_ours() {
-  local quiet=0 end=$((SECONDS + ${ASK_SECONDS:-120})) ids id found owner
+  local quiet=0 end=$((SECONDS + ${REMOVE_SECONDS:-120})) ids id found owner
   while [ "$quiet" -lt 3 ]; do
     [ "$SECONDS" -lt "$end" ] || return 1
     found=""
     ids=$(containers) || found=1
     for id in $ids; do
       owner=0
-      ours "$id" || owner=$?
+      ours "$id" 2>/dev/null || owner=$?
       [ "$owner" -ne 1 ] || continue
       found=1
       [ "$owner" -ne 0 ] || docker rm -f -v "$id" >/dev/null || true # the next look says whether it worked
