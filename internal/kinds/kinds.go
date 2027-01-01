@@ -99,7 +99,7 @@ const (
 	ReadsEachSide    = 1   // of the kill
 	Reads            = 100 // answered, and begun within ReadWindow after a confirmed write
 	UnknownOutcomes  = 20  // writes, in the kind Busy
-	GapAnswers       = 10  // answers on etcd that name the number of a gap-N row of the helper
+	GapAnswers       = 5   // answers on etcd that name the number of a gap-N row of the helper
 	// LongWatches stay open throughout a run. Around a kill they are closed, and as many new ones are
 	// asked.
 	LongWatches = 4

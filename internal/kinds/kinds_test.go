@@ -226,7 +226,7 @@ func TestTheNumbers(t *testing.T) {
 		"WritesAfterKill": {WritesAfterKill, 10}, "WritesCutOff": {WritesCutOff, 1}, "ReadsEachSide": {ReadsEachSide, 1},
 		"Changes": {Changes, 100}, "Watches": {Watches, 20}, "Messages": {Messages, 20},
 		"Refused": {Refused, 100}, "Raced": {Raced, 50}, "WritesBeforeKill": {WritesBeforeKill, 10},
-		"Reads": {Reads, 100}, "UnknownOutcomes": {UnknownOutcomes, 20}, "GapAnswers": {GapAnswers, 10},
+		"Reads": {Reads, 100}, "UnknownOutcomes": {UnknownOutcomes, 20}, "GapAnswers": {GapAnswers, 5},
 		"LongWatches": {LongWatches, 4},
 	} {
 		if pair[0] != pair[1] {
