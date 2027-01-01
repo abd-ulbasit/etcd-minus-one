@@ -53,6 +53,8 @@ type AuditEvent struct {
 // AuditAnswer is what a judge takes from the answer. A field that the answer lacks is "" or 0,
 // which no real version, UID or time is.
 type AuditAnswer struct {
+	// Name is that of the object. objectRef has none for a create with a name that Kubernetes makes up.
+	Name    string
 	Version string
 	UID     string
 	Deleted int64 // the deletion time
@@ -223,7 +225,8 @@ func (e *AuditEvent) takeAnswer(raw json.RawMessage) error {
 		return err
 	}
 	var deleted string
-	err = first(take(metadata, "resourceVersion", &e.Answer.Version), take(metadata, "uid", &e.Answer.UID),
+	err = first(take(metadata, "name", &e.Answer.Name),
+		take(metadata, "resourceVersion", &e.Answer.Version), take(metadata, "uid", &e.Answer.UID),
 		take(metadata, "deletionTimestamp", &deleted))
 	if err != nil || deleted == "" {
 		return err
