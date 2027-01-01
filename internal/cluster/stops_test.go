@@ -122,6 +122,48 @@ func TestProgramNames(t *testing.T) {
 	}
 }
 
+// The last round of step 1 shows a difference for the second time, and the
+// restart of the API server begins in it. Its lists after come after the restart and agree with the
+// node, so such a run was once told as right.
+func TestDifferenceInARoundOverARestart(t *testing.T) {
+	stopped := seen{node: func(items record.NodePods) record.NodePods {
+		i := slices.IndexFunc(items, func(p record.NodePod) bool { return p.Name == "web-0" })
+		items[i].Containers = record.Containers{{Name: "pause", State: record.StateExited}}
+		return items
+	}}
+	run := func() *made {
+		m := build(t, row1())
+		for _, second := range []float64{392, 397} {
+			rd := m.roundAt(second)
+			rd.Node.Items = slices.Clone(rd.Node.Items)
+			stopped.in(rd)
+		}
+		return m
+	}
+	if got := run().judge().Steps[0].Agrees; got.Verdict != N {
+		t.Errorf("without the restart in it: %+v", got)
+	}
+	m := run()
+	m.without(402, 467)
+	later := *build(t, row1()).roundAt(462)
+	shift(&later, at(459.4))
+	rd := m.roundAt(397)
+	rd.After, rd.End = later.After, later.End
+	rd.After.Pods.Items = phase("web-0", "Failed")(rd.After.Pods.Items)
+	wantHoles(t, "over the restart", m, fromThenOn(0, "lies partly inside a stop or restart")...)
+}
+
+// The step of a round could be taken from its start or from the reading of its node. The two differ
+// only in a round that a restart begins in before the node is read, and such a run is refused.
+func TestNoRoundBeginsAStepBeforeItsNode(t *testing.T) {
+	m := build(t, row1())
+	m.restarts[0].Start = at(397.5)
+	if rd := m.roundAt(397); rd.Start >= m.restarts[0].Start || rd.Node.Start < m.restarts[0].Start {
+		t.Fatal("the restart does not begin between the start of the round and its node")
+	}
+	wantHoles(t, "between", m, fromThenOn(0, "lies partly inside a stop or restart")...)
+}
+
 // The same holds for the restart of the kubelet and for a stop of etcd.
 func TestRoundPartlyInAStopOfTheKubeletOrEtcd(t *testing.T) {
 	const part = "lies partly inside a stop or restart of ours at "

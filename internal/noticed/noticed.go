@@ -1,7 +1,8 @@
 // Package noticed lists the signals a hidden change raised: warning and error lines in the API
-// server's log, counters in its metrics, and the default alerts that read such a counter. It exists
-// to answer "who noticed?" for a row. If it were wrong, the table would say that nobody is told when
-// somebody is, or point at a signal that healthy runs raise too.
+// server's log, counters in its metrics, and the default alerts that read such a counter. In a whole
+// cluster it also counts the alerts that fired. It exists to answer "who noticed?" for a row. If it
+// were wrong, the table would say that nobody is told when somebody is, or when nothing was measured,
+// or point at a signal that healthy runs raise too.
 //
 // What is left out, so that no report may claim more:
 //   - A signal that the twins, or the clean runs, raise in as many runs as the breaks, or in more. It
@@ -12,8 +13,9 @@
 //     reading before the restart is lost.
 //   - In the log only lines with a klog header count. The lines below such a line, and a panic,
 //     which Go prints without a header, are not looked at.
-//   - Alerts are found by searching the text of the chart. An alert that reads a recording rule,
-//     which in turn reads the metric, is not found.
+//   - Of the alerts that fired, only those of the loaded rules can be seen.
+//   - Alerts that name a metric are found by searching the text of the chart. An alert that reads
+//     a recording rule, which in turn reads the metric, is not found.
 package noticed
 
 import (

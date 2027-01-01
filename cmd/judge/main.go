@@ -31,6 +31,7 @@ const defaultEndpoint = "127.0.0.1:21791"
 type options struct {
 	endpoint, dataDir, expect, save, load, runID string
 	row, variant, etcdCommand                    string // empty if not given
+	clusterRow                                   string // empty if not given
 }
 
 // recorder makes the traffic. It is a parameter so that a test can hand run a history written by hand.
@@ -81,7 +82,8 @@ func parse(args []string, out io.Writer) (options, error) {
 		{&o.endpoint, "endpoint", "address of etcd, or of minus in front of it (default " + defaultEndpoint + ")"},
 		{&o.dataDir, "data-dir", "etcd's data folder, which must start empty"},
 		{&o.row, "row", "the row of the table whose traffic to make; without it, row 1 judged by -expect"},
-		{&o.variant, "variant", "with -row: break, twin or clean"},
+		{&o.clusterRow, "cluster-row", "like -row, for a row of a whole cluster: 1, 4, 5 or 7"},
+		{&o.variant, "variant", "with -row or -cluster-row: break, twin or clean"},
 		{&o.etcdCommand, "etcd-command", "row 7: the command that is lab/etcd.sh of this run; run by sh"},
 		{&o.expect, "expect", "without -row: the verdict to exit 0 on: pass (default), Ordered, Unique, " +
 			"Bookmarkable, Reliable or linearization"},
