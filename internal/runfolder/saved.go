@@ -24,7 +24,8 @@ func (f *Folder) readSaved(dir string) {
 		return
 	}
 	saved, err := storejudge.Load(plain)
-	if err == nil {
+	// Of another run: only its ID is kept, for Read to refuse.
+	if err == nil && saved.ID == f.ID {
 		f.Saved, err = storejudge.JudgeSaved(plain)
 	}
 	if err != nil {

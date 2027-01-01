@@ -1,4 +1,4 @@
-// Package agree gives one verdict per run folder, and says whether nine runs agree.
+// Package agree gives one verdict per run folder, and says whether the nine runs of a row agree.
 //
 // It exists so that a person never has to read the files of a run and decide what they show.
 // The other judge packages each look at one kind of file. This one checks that the files belong
@@ -6,36 +6,6 @@
 // were wrong, a run with nothing in it, a mix of two runs, or one run counted twice could fill
 // a row of the table.
 package agree
-
-import (
-	"time"
-
-	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
-	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
-)
-
-// Row is one promise as the judge wants it run. It comes from this code and never from a run
-// folder, so that a typo in a script cannot pass.
-type Row struct {
-	Number int
-	Target string        // TYPE:KEY of the flag
-	Late   time.Duration // the delay of the twin
-	Broken string        // the name etcd's checker must give the break
-}
-
-// rows holds docs/PRD.md, "The nine promises". Only row 1 is built.
-var rows = []Row{
-	{Number: 1, Target: record.EventDelete + ":/registry/configmaps/default/ghost", Late: 2 * time.Second,
-		Broken: "Reliable"},
-}
-
-func (r Row) want(v fired.Variant) fired.Want {
-	want := fired.Want{Variant: v, Target: r.Target}
-	if v == fired.Twin {
-		want.Late = r.Late
-	}
-	return want
-}
 
 // The exit codes of cmd/verdict.
 const (

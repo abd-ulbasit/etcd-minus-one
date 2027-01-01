@@ -47,7 +47,7 @@ func startProxy(t *testing.T, etcd string, flag *breaks.Flag) (*proxy, error) {
 	t.Helper()
 	// Far more room than a story of a few dozen messages needs, so that minus never waits for us.
 	p := &proxy{lines: make(chan []byte, 10000)}
-	run := record.Run{ID: "replay", Part: record.PartA, Commit: "unknown", Setting: &record.Setting{}}
+	run := record.Run{ID: "replay", Part: record.PartA, Commit: "unknown", Format: record.Format2, Setting: &record.Setting{}}
 	out, err := record.NewWriter(p, record.MinusFile, run)
 	if err != nil {
 		return nil, err
@@ -79,6 +79,12 @@ func (p *proxy) keep(line []byte) error {
 	if err := json.Unmarshal(line, &l); err != nil {
 		return fmt.Errorf("reading the log line %s: %w", line, err)
 	}
+	// The log also says when each key was created. A story does not, and events are compared whole.
+	for _, events := range []record.Events{l.EventsIn, l.EventsOut} {
+		for i := range events {
+			events[i].Created = record.Number{}
+		}
+	}
 	p.read = append(p.read, l)
 	return nil
 }
@@ -86,18 +92,33 @@ func (p *proxy) keep(line []byte) error {
 // await reads the log until it has count lines about an answer that carried this change. Then
 // minus has decided about it, so what the test does next cannot overtake that decision.
 func (p *proxy) await(event record.Event, count int) error {
+	_, err := p.awaitLines(count, func(l logLine) bool { return slices.Contains(l.EventsIn, event) })
+	if err != nil {
+		return fmt.Errorf("waiting for line %d of minus's log about %+v: %w", count, event, err)
+	}
+	return nil
+}
+
+// awaitLines reads the log until it has count lines that match, and returns them.
+func (p *proxy) awaitLines(count int, matches func(logLine) bool) ([]logLine, error) {
 	deadline := time.After(guard)
 	for {
-		if len(p.with(event)) >= count {
-			return nil
+		var found []logLine
+		for _, l := range p.read {
+			if matches(l) {
+				found = append(found, l)
+			}
+		}
+		if len(found) >= count {
+			return found, nil
 		}
 		select {
 		case line := <-p.lines:
 			if err := p.keep(line); err != nil {
-				return err
+				return nil, err
 			}
 		case <-deadline:
-			return fmt.Errorf("waiting for line %d of minus's log about %+v: it never came", count, event)
+			return nil, fmt.Errorf("%d lines came and no more", len(found))
 		}
 	}
 }

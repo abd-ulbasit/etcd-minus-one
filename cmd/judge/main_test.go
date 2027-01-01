@@ -27,6 +27,8 @@ func TestRunRefusesBadFlagsBeforeItDoesAnything(t *testing.T) {
 		{options{expect: "pass", save: "out"}, "-run"},
 		{options{expect: "pass", load: "in", save: "out", runID: "1"}, "-load"},
 		{options{expect: "pass", load: "no-such-folder"}, "no-such-folder"},
+		{options{expect: "pass", load: "in", endpoint: "nowhere:1"}, "would be ignored"},
+		{options{expect: "pass", load: "in", dataDir: "d"}, "would be ignored"},
 		{options{expect: "pass", runID: "1"}, "-run"},
 		{options{expect: "pass", load: "in", runID: "1"}, "-run"},
 	} {
@@ -57,20 +59,21 @@ type fake struct {
 	stored  []model.EtcdRequest
 }
 
-func (f *fake) record(string, string) ([]report.ClientReport, []model.EtcdRequest, error) {
+func (f *fake) record(string, string, plan) ([]report.ClientReport, []model.EtcdRequest, error) {
 	return f.reports, f.stored, nil
 }
 
 func (f *fake) responses() *[]model.WatchResponse { return &f.reports[1].Watch[0].Responses }
 
+func header(revision int64) *pb.ResponseHeader { return &pb.ResponseHeader{Revision: revision} }
+
 func history() *fake {
-	header := func(revision int64) *pb.ResponseHeader { return &pb.ResponseHeader{Revision: revision} }
 	h := model.NewAppendableHistory(identity.NewIDProvider())
 	h.AppendRange(keep, "", 0, 0, false, 1, 2, &clientv3.GetResponse{Header: header(1)}, nil)
 	h.AppendPut(keep, "v1", 3, 4, &clientv3.PutResponse{Header: header(2)}, nil)
 	h.AppendPut(ghost, "v1", 5, 6, &clientv3.PutResponse{Header: header(3)}, nil)
 	h.AppendDelete(ghost, 7, 8, &clientv3.DeleteResponse{Header: header(4), Deleted: 1}, nil)
-	h.AppendPut(keep, "v2", 9, 10, &clientv3.PutResponse{Header: header(5)}, nil)
+	h.AppendPut(keep, lastValue, 9, 10, &clientv3.PutResponse{Header: header(5)}, nil)
 	h.AppendRange(ghost, "", 2, 0, false, 11, 12, &clientv3.GetResponse{Header: header(5)}, nil)
 	f := &fake{}
 	writer := report.ClientReport{ClientID: 1, KeyValue: h.History.Operations()}
@@ -128,7 +131,7 @@ func TestRunFailsWhenItCannotRecordOrSave(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Errorf("want the error from saving, got %v", err)
 	}
-	broken := func(string, string) ([]report.ClientReport, []model.EtcdRequest, error) {
+	broken := func(string, string, plan) ([]report.ClientReport, []model.EtcdRequest, error) {
 		return nil, nil, errors.New("no etcd")
 	}
 	if err := run(options{expect: "pass"}, broken); err == nil || !strings.Contains(err.Error(), "no etcd") {
@@ -145,7 +148,7 @@ func TestRunRefusesTrafficWithoutItsShape(t *testing.T) {
 		damage func(*fake)
 		want   string
 	}{
-		"no write after the delete": {func(f *fake) { f.stored = f.stored[:3] }, "after the delete"},
+		"no write after the delete": {func(f *fake) { f.stored = f.stored[:3] }, "after the row's part"},
 		"ghost is never deleted":    {func(f *fake) { f.stored = slices.Delete(f.stored, 2, 3) }, "deleted 0 times"},
 		"ghost deleted twice": {func(f *fake) {
 			f.stored = append(f.stored, f.stored[1], f.stored[2])
@@ -177,39 +180,13 @@ func TestCaughtUpSaysWhyTheWatchStopped(t *testing.T) {
 	over, cancel := context.WithCancel(context.Background())
 	cancel()
 	for range 100 {
-		err := caughtUp(over, ask, closed, 5)
+		err := (&follower{ask: ask, responses: closed}).until(over, 5, 5)
 		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "never caught up with revision 5") {
 			t.Fatalf("time is over: got %v", err)
 		}
 	}
-	err := caughtUp(context.Background(), ask, closed, 5)
+	err := (&follower{ask: ask, responses: closed}).until(context.Background(), 5, 5)
 	if err == nil || !strings.Contains(err.Error(), "closed without an error before revision 5") {
 		t.Errorf("closed by itself: got %v", err)
-	}
-}
-
-func TestCaughtUpWaitsForAProgressMessageThatCoversTheLastWrite(t *testing.T) {
-	progress := func(revision int64) clientv3.WatchResponse {
-		return clientv3.WatchResponse{Header: &pb.ResponseHeader{Revision: revision}}
-	}
-	events := progress(9)
-	events.Events = []*clientv3.Event{{}}
-	ask := func(context.Context) error { return nil }
-	for name, c := range map[string]struct {
-		responses []clientv3.WatchResponse
-		ok        bool
-	}{
-		"events only":    {[]clientv3.WatchResponse{events}, false},
-		"progress early": {[]clientv3.WatchResponse{progress(4)}, false},
-		"progress there": {[]clientv3.WatchResponse{progress(4), progress(5)}, true},
-	} {
-		responses := make(chan clientv3.WatchResponse, len(c.responses))
-		for _, response := range c.responses {
-			responses <- response
-		}
-		close(responses)
-		if err := caughtUp(context.Background(), ask, responses, 5); (err == nil) != c.ok {
-			t.Errorf("%s: got %v, want ok=%v", name, err, c.ok)
-		}
 	}
 }

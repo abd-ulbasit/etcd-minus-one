@@ -83,14 +83,11 @@ func writeAt(seconds float64) func(record.Write) bool {
 
 func theRestart(record.Restart) bool { return true }
 
-// Every line of this table is run as written, and again in format 2.
-func edited(e edit, v2 bool) record.Observation {
-	o := good()
+// edited is the good run with this edit, which is made to the draft, see finish.
+func edited(e edit) record.Observation {
+	o := draft()
 	e(&o)
-	if v2 {
-		o = inFormat2(o)
-	}
-	return o
+	return finish(o, 42.35, 211)
 }
 
 // verdicts are the three answers in the order of the questions.
@@ -114,15 +111,13 @@ type row struct {
 func check(t *testing.T, rows []row) {
 	for _, c := range rows {
 		t.Run(c.name, func(t *testing.T) {
-			for _, v2 := range []bool{false, true} {
-				report := Judge(edited(c.edit, v2))
-				if got := judged(report); got != c.want {
-					t.Errorf("format 2 %v: got %v, want %v\n%+v", v2, got, c.want, report)
-				}
-				for _, r := range []Result{report.Confirmed, report.Agreement, report.InOrder} {
-					if (r.Verdict == Yes) != (r.Reason == "") {
-						t.Errorf("a yes has no reason and every other answer has one: %+v", r)
-					}
+			report := Judge(edited(c.edit))
+			if got := judged(report); got != c.want {
+				t.Errorf("got %v, want %v\n%+v", got, c.want, report)
+			}
+			for _, r := range []Result{report.Confirmed, report.Agreement, report.InOrder} {
+				if (r.Verdict == Yes) != (r.Reason == "") {
+					t.Errorf("a yes has no reason and every other answer has one: %+v", r)
 				}
 			}
 		})
@@ -249,8 +244,7 @@ func TestStalledAndWrong(t *testing.T) {
 
 // The list before the second watch is right, so only the OPEN itself can show the deleted ghost.
 func TestTheOpenAfterTheRestart(t *testing.T) {
-	o := good()
-	change(eventAt(223), func(w *record.Watch) { w.Objects = state{keep: "13", ghost: "11"}.list() })(&o)
+	o := edited(change(eventAt(223), func(w *record.Watch) { w.Objects = state{keep: "13", ghost: "11"}.list() }))
 	report := Judge(o)
 	if got, want := judged(report), (verdicts{No, No, Yes}); got != want {
 		t.Errorf("got %v, want %v", got, want)

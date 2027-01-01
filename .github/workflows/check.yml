@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+    # Only these: a run against another branch tests other files, and scripts/tested-tree.sh would take it
+    # for a run against main once the pull request is pointed there.
+    branches: [main]
     # ready_for_review: a draft that is marked ready runs every job.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -20,21 +23,36 @@ concurrency:
 # Until the run of a pull request marked ready exists, the skipped jobs of its draft run are what GitHub
 # has, and they pass. The job "gate" fails whenever a job did not run and pass. It only stops a merge
 # once the ruleset of main requires it.
+# A commit of main skips the jobs that a pull request passed on exactly the same files
+# (scripts/tested-tree.sh). It always runs the mutation tests: main tries every package, a pull request
+# only those it can reach.
+# Not more than eight jobs of this repository should run at once (issue 25). A pull request has seven at
+# most: check, specs and then baseline in its place, five of mutants, and rows in the place of check.
+# That leaves one for the mutation tests of main, or for rows.yml on a pull request, which runs one job
+# at a time there. A commit of main that has to run everything takes two more, for some minutes.
+# Nothing here can hold two pull requests to one limit.
 jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # tested-tree.sh reads the run of the pull request
+      pull-requests: read
     outputs:
-      specs: ${{ steps.draft.outputs.specs }}
-      baseline: ${{ steps.draft.outputs.baseline }}
+      check: ${{ steps.main.outputs.check }}
+      specs: ${{ steps.draft.outputs.specs || steps.main.outputs.specs }}
+      baseline: ${{ steps.draft.outputs.baseline || steps.main.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
-      row1: ${{ steps.draft.outputs.row1 }}
+      rows: ${{ steps.draft.outputs.rows || steps.main.outputs.rows }}
+      tested: ${{ steps.main.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # the merge base is needed
-      # Only a draft asks. Otherwise the step is left out, nothing is said, and every job runs.
+      # Only a draft asks this, and only a commit of main asks the next. Otherwise both are left out,
+      # nothing is said, and every job runs.
       - id: draft
         if: github.event.pull_request.draft == true
         env:
@@ -42,9 +60,17 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         shell: bash # with pipefail, so that a failure of the script is not lost in the pipe
         run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+      - id: main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: scripts/tested-tree.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
   check:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15 # judging the 81 runs takes about 2 of them, and their download depends on the server
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,7 +101,9 @@ jobs:
           key: quint-${{ runner.os }}-${{ hashFiles('specs/package-lock.json') }}
       - run: make specs
   baseline:
-    needs: changes
+    # After specs, the shortest job, only to keep the number of jobs at once down. It also runs when
+    # specs failed or was skipped.
+    needs: [changes, specs]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -88,21 +116,18 @@ jobs:
           go-version-file: go.mod
       - run: make baseline
   mutants:
-    # After specs, the shortest job, only to keep the number of jobs at once down: see max-parallel.
-    # It also runs when specs failed or was skipped.
-    needs: [changes, specs]
+    needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # "fuzz" tries a fixed number of inputs. That took 11 minutes on one machine and more than 20 on
+    # another, half as fast: https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/53143983827
+    timeout-minutes: 40
     strategy:
-      # Not more than five jobs of this repository run at once (issue 25). A pull request can start
-      # row1.yml too, which then runs one job at a time. So this workflow keeps to four: check,
-      # baseline and two of these, which start when specs is done, and later row1 in the place of
-      # check. Nothing here can hold two pull requests to one limit.
-      max-parallel: 2
+      # On main one at a time: nobody waits for it, and the next pull request needs the room.
+      max-parallel: ${{ github.event_name == 'push' && 1 || 5 }}
       fail-fast: false
       matrix:
-        part: ["part 1 6", "part 2 6", "part 3 6", "part 4 6", "part 5 6", "part 6 6", "fuzz"]
+        part: ["part 1 10", "part 2 10", "part 3 10", "part 4 10", "part 5 10", "part 6 10", "part 7 10", "part 8 10", "part 9 10", "part 10 10", "fuzz"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,14 +141,15 @@ jobs:
           # On a pull request a part tries only the packages that the change can reach, and says so
           # when there is none. Everywhere else it tries all of its packages.
           AFFECTED: ${{ github.event_name == 'pull_request' && matrix.part != 'fuzz' && format('affected {0} {1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
-  # Row 1 end to end, too short to count: it notices a minus that no longer breaks anything.
-  row1:
+  # All nine rows end to end, break and twin, too short to count: it notices a minus that no longer
+  # breaks anything, or that does more than hold a change in a twin.
+  rows:
     # After check, which keeps the number of jobs at once down. When check failed this job is
     # skipped: gate is red anyway.
     needs: [changes, check]
-    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.rows != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,24 +158,25 @@ jobs:
         with:
           go-version-file: go.mod
       # Its own limit, under that of the job, so that a hang still leaves time for the upload.
-      - run: make row1-quick
-        timeout-minutes: 8
+      - run: make rows-quick ROWS="1 2 3 4 5 6 7 8 9"
+        timeout-minutes: 12
       # lab/collect.sh may have refused a run for a secret: remove such files before the upload.
       - id: scrub
         if: failure()
-        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+        run: scripts/scrub.sh .lab/rows-raw .lab/rows-verdicts .lab/rows-*/*.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && steps.scrub.outcome == 'success'
         with:
-          name: row1-quick-failed
+          name: rows-quick-failed
           path: |
-            .lab/row1/
-            .lab/row1-raw/
-            .lab/row1-*/*.log
+            .lab/rows/
+            .lab/rows-verdicts/
+            .lab/rows-raw/
+            .lab/rows-*/*.log
           include-hidden-files: true # .lab starts with a dot
           retention-days: 14
   gate:
-    needs: [changes, check, specs, baseline, mutants, row1]
+    needs: [changes, check, specs, baseline, mutants, rows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -159,4 +186,5 @@ jobs:
           persist-credentials: false
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          TESTED: ${{ needs.changes.outputs.tested }}
         run: scripts/gate.sh $RESULTS

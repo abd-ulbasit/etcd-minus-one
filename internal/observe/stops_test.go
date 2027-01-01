@@ -33,11 +33,14 @@ func TestWhatStopsARun(t *testing.T) {
 			}
 		}
 	}
-	// afterDelete fails the first request of this kind that follows the delete: the second client's.
-	afterDelete := func(on string) func(*cluster) {
+	// afterDelete fails a request of this kind that follows the delete, after skip good ones: the list
+	// right after the delete, or what the second client asks.
+	afterDelete := func(on string, skip int) func(*cluster) {
 		return func(c *cluster) {
 			c.fault = func(what string, _ int, w http.ResponseWriter, _ *http.Request) bool {
-				if what != on || !slices.Contains(c.seen(), "DELETE ghost") {
+				seen := c.seen()
+				deleted := slices.Index(seen, "DELETE ghost")
+				if what != on || deleted < 0 || count(seen[deleted:], on) != skip+1 {
 					return false
 				}
 				w.WriteHeader(http.StatusInternalServerError)
@@ -71,8 +74,9 @@ func TestWhatStopsARun(t *testing.T) {
 		"a get before the delete":      {long, fail("GET keep", 2), "", "get keep"},
 		"the delete":                   {long, fail("DELETE ghost", 0), "", "delete ghost"},
 		"the update":                   {long, fail("PATCH keep", 0), "", "update keep"},
-		"the second client's get":      {long, afterDelete("GET ghost"), "", "second client: get ghost"},
-		"the second client's list":     {long, afterDelete("LIST"), "", "second client: list"},
+		"the list after the delete":    {long, afterDelete("LIST", 0), "", "list"},
+		"the second client's get":      {long, afterDelete("GET ghost", 0), "", "second client: get ghost"},
+		"the second client's list":     {long, afterDelete("LIST", 1), "", "second client: list"},
 		"the second client's watch":    {long, fail("WATCH", 1), "", "second client: watch from version"},
 		"watch 3 ends early":           {long, endWatch(2), "", "watch 3 ended"},
 		"watch 3 never ends":           {impatient(short), watchThreeStays, "", "watch 3 did not end"},
@@ -96,13 +100,17 @@ func TestWhatStopsARun(t *testing.T) {
 				command = c.restartCommand()
 			}
 			done := make(chan error, 1)
-			go func() { done <- c.Run(context.Background(), cs.schedule, command) }()
+			go func() { done <- c.Run(context.Background(), cs.schedule, Work{RestartCommand: command}) }()
 			err := wait(t, done)
 			if err == nil || !strings.Contains(err.Error(), cs.says) {
 				t.Errorf("error %v, want %q in it", err, cs.says)
 			}
 		})
 	}
+}
+
+func count(all []string, one string) int {
+	return len(all) - len(slices.DeleteFunc(slices.Clone(all), func(s string) bool { return s == one }))
 }
 
 func limited(s Schedule) Schedule {
@@ -148,7 +156,7 @@ func TestACancelledRunIsAnError(t *testing.T) {
 	c := newCluster(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- c.Run(ctx, long, c.restartCommand()) }()
+	go func() { done <- c.Run(ctx, long, Work{RestartCommand: c.restartCommand()}) }()
 	awaitText(t, c.obsPath, `"op":"update"`)
 	cancel()
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), "canceled") {

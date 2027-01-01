@@ -27,7 +27,7 @@ func (s *Stream) double(now time.Time, response []byte, matched []bool, count in
 
 // twice returns response with a copy of each marked event directly behind it.
 func twice(response []byte, marked []bool) ([]byte, error) {
-	fields, events, err := split(response)
+	fields, events, err := split(response, eventsField)
 	if err != nil {
 		return nil, err
 	}

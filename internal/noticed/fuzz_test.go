@@ -10,7 +10,7 @@ func FuzzReadLog(f *testing.F) {
 	f.Add(before + "E1223 13:00:01.000000   1 a.go:1] x 12\n" + after)
 	f.Add("W0229 23:59:59.999999 1 ] \n\n\tmore")
 	f.Fuzz(func(t *testing.T, text string) {
-		window := window{deleted.UnixMicro(), restarted.UnixMicro()}
+		window := Window{Change: "delete", From: deleted.UnixMicro(), To: restarted.UnixMicro()}
 		set := Set{}
 		if err := addLogLines(set, window, strings.NewReader(text)); err != nil {
 			return

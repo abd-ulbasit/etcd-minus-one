@@ -1,7 +1,8 @@
 # etcd minus one: what we are building
 
-Status: accepted by the owner on 2026-12-23. Being built, one milestone at a time.
-Three points of milestone 3 were changed later, with the owner's yes: see [Decisions](#decisions).
+Status: accepted by the owner on 2026-12-23. Milestones 0 to 2 are built. Milestone 3 is being built since 2027-01-01:
+see decision 10 [below](#decisions). Milestones 4 and 5 stay in the plan. They are not started, and each needs a new yes.
+Three points of milestone 3 and two of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
 ## In one minute
@@ -49,6 +50,10 @@ who wants to know what Kubernetes really relies on.
 | [KEP-2340](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache), [KEP-4988](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/4988-snapshottable-api-server-cache) | Explain one of these failures, and add the self-check seen above | Measure both |
 | [KEP-6404](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/6404-apiserver-write-throughput) | Answers every get from the cache too. On by default since [v1.38.0](https://github.com/kubernetes/kubernetes/releases/tag/v1.38.0) (December 2026). In v1.37 a plain get asks etcd | Our runs use v1.37.0, and the table will say so. From v1.38 on a get may show the same wrong answer as a list. We have not tried it |
 | [Sieve](https://github.com/sieve-project/sieve) | Shows controllers stale or missing data to find controller bugs | Break the store, not the controller's view |
+| [Partial histories](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s11-sun.pdf) (2021) | Names three ways in which a part of a cluster sees the store wrongly: too old, back in time, or with events missing. Six of its seven authors also wrote the Sieve paper | It takes the store itself as sound. We break the store |
+| [Kubernetes issue 123072](https://github.com/kubernetes/kubernetes/issues/123072), fixed by [etcd 17555](https://github.com/etcd-io/etcd/pull/17555) (2024) | A real bug in etcd lost watch events in real clusters. Objects deleted more than 24 hours before were still in one API server's cache | One promise, row 1 below, broken by heavy load. We hide one chosen change, with a legal twin, and write down how long it lasts, what heals it and whether a default alert notices |
+| [etcd issue 23189](https://github.com/etcd-io/etcd/issues/23189), [Kubernetes issue 145239](https://github.com/kubernetes/kubernetes/issues/145239) (December 2026) | etcd can say "you are up to date" before older events. In a test that forces the timing, a list then answered with status 200 and without 22 objects that etcd held: row 4 below | One promise, inside a test program. We do it between real programs and record how long it lasts and who notices |
+| [etcd's recovery guide](https://etcd.io/docs/v3.6/op-guide/recovery/), [etcd issue 16028](https://github.com/etcd-io/etcd/issues/16028) | Say that restoring an old copy takes the store back in time, that caches in Kubernetes may then stay wrong, and how to avoid it: row 7 below | They warn. We put an older copy of etcd's files back, without the cure, and record what follows |
 | [Holt](https://arxiv.org/abs/2612.15270) (2026) | Proves properties of etcd's own code. That turned up a "you are up to date" message that reached a new watch too early: row 4 below | We make no claim about etcd's code |
 | [f8n](https://github.com/melgenek/f8n), [t4](https://github.com/t4db/t4), [kube-foundationdb](https://github.com/railgrid/kube-foundationdb) | Other stores for Kubernetes that run etcd's robustness tests on themselves | They test the store, not what Kubernetes does when it fails. We do this for kine |
 
@@ -126,7 +131,8 @@ The API server restart ends both watches, so question 3 stops there. Questions 1
 new watch, and clean runs and twins must be right there too. In the break and the twin of row 7 etcd is stopped
 twice. After each stop the client only tries a get and a list, until both succeed, for at most 60 seconds. A failed try is not an
 answer. The pair that succeeds is judged like any other. The time is written down. All questions must be yes on every
-clean run and every legal twin. A break only counts if the log shows that the flag did its work.
+clean run and every legal twin. Only for a "no" on kine is there another rule: decision 7 [below](#decisions).
+A break only counts if the log shows that the flag did its work.
 
 ### In a whole cluster
 
@@ -222,11 +228,11 @@ Neither proves that etcd or Kubernetes is correct, and we never write that they 
 
 | You | Claude |
 |---|---|
-| Before each row, write what you expect: what people see, whether it heals, who notices | Builds `minus`, the runs and the tables |
+| Read the table and ask about each row: what people see, whether it heals, who notices. Predicting a row before reading it is up to you | Builds `minus`, the runs and the tables |
 | Read each promise and its twin. Is the twin really legal? | Shows the etcd document or source line behind each promise |
 | Read the model line by line, remove one condition yourself, predict, run it | Writes the model and explains any line you ask about |
 | Explain each surprise in [the notebook](NOTEBOOK.md) in your own words | Shows the request log and the API server code behind it |
-| Find the planted mistake, once per milestone | Has a separate session hide it, and reveals it after your answer |
+| If you like, find the planted mistake, once per milestone | Has a separate session hide it, and reveals it after your answer |
 
 **What you will learn:** how the API server really uses etcd, what a watch is and why Kubernetes depends on it,
 optimistic locking, compaction, how to say exactly what a system promises, and how to check it.
@@ -260,6 +266,22 @@ Taken by the owner on 2026-12-25, for milestone 3. Each one asks for less than t
 4. **One real node instead of several.** None of the four rows needs a second one, and each one more costs memory.
 5. **No watch of our own is judged in a cluster, and there is no second client.** Other programs write the same objects. So milestone 3 does not show missed watch events directly, and its results say so.
 6. **What the node runs counts from 3 minutes after the last request, stop or restart, and a difference between it and the lists needs two rounds in a row.** Programs in a cluster retry at growing intervals, and the kubelet starts a container before it reports it.
+
+Taken by the owner on 2026-12-26, for milestone 4. The first takes back a rule for kine that stays as it is for etcd. The second
+takes something out of the count of broken promises, on kine only.
+
+7. **A "no" on kine is a result.** On etcd a clean run in which a question is answered no is thrown away, because it means that something of ours is wrong. On kine it could also mean that kine did not keep a promise, and that is what milestone 4 asks. So there the run counts, and the "no" is written down. One such run is not enough to call a promise of kine broken: that needs more runs to compare with, without `minus` and on etcd. If etcd gives the same "no" there, the cause is ours, and kine is not blamed for it. How many runs that takes is written in the design of milestone 4, before the first run that counts.
+8. **On kine, two kinds of failure get a line of their own, beside the nine promises.** On etcd nothing changes. One is an old answer that has every write confirmed before it was asked, but does not match the history at the revision it names. A read from cleaned-up history that is answered instead of refused is not of this kind: it breaks promise 8. The other is a "you are up to date" that is true, but older than what the watch already has. Counting either as one of the nine could accuse kine of the wrong thing. etcd's checker calls the second kind Bookmarkable, its name for a broken promise 4 too, so the result says which of the two it was. How often each kind was seen is always written down, also when it is never.
+
+Taken by the owner on 2026-12-26, for all milestones.
+
+9. **The owner makes no predictions.** Nothing waits for them, and results are told and published as soon as they are there. The notebook and the hunt for a planted mistake are optional and hold nothing up. Pages with results still say so at the top, for readers who want to predict first. Decision 10 limits this last sentence to the pages there were on 2027-01-01.
+
+Written down on 2027-01-01. The quoted words are the owner's. What they mean for this project is our reading.
+
+10. **Work goes on with milestone 3, and stops again after it.** On 2026-12-26 the owner had decided to stop after milestone 2 for now. That was not the stop rule [above](#risks-and-when-to-stop). On 2027-01-01 the owner wrote "Continue with these three projects", and this is one of the three. No milestone was named. We read it as a yes to milestone 3 alone, so milestones 4 and 5 are not started without a new one.
+
+    The last sentence of decision 9 changes: the owner wants no predictions, so a page that is new from here on does not speak of them. `docs/TABLE.md` is an older page. It keeps its line, also when the table of milestone 3 is added to it.
 
 ## Evidence
 

@@ -1,6 +1,7 @@
 package questions
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,13 +12,58 @@ import (
 
 var didTo = map[string]string{record.OpCreate: "created", record.OpUpdate: "updated", record.OpDelete: "deleted"}
 
-// findSteps finds the row's steps in the file: its first write of ghost is the change that the run
-// is about, and the end of its last step is what the second client has to wait for.
-func (r *run) findSteps() error {
-	ghosts := slices.DeleteFunc(slices.Clone(r.writes), func(w record.Write) bool { return w.Name != ghost })
+// stepOps is what each step does to ghost. The other steps write nothing.
+var stepOps = map[rows.Step][]string{
+	rows.Create: {record.OpCreate}, rows.Update: {record.OpUpdate}, rows.Delete: {record.OpDelete},
+	rows.TwoUpdates: {record.OpUpdate, record.OpUpdate},
+}
+
+// stepWrites is the writes of ghost that are steps of the row, in the order they have in writes. The
+// first is the row's change: what the run is about, and where its times start.
+func stepWrites(writes []record.Write, row rows.Row) []record.Write {
+	ghosts := slices.DeleteFunc(slices.Clone(writes), func(w record.Write) bool { return w.Name != ghost })
 	// A row that does not create ghost as a step needs it there before: that create is setup.
-	if !slices.Contains(r.row.Steps, rows.Create) {
+	if !slices.Contains(row.Steps, rows.Create) && len(ghosts) > 0 {
 		ghosts = ghosts[1:]
+	}
+	return ghosts
+}
+
+// Change finds the row's change in a file. It refuses a file in which ghost is written otherwise than
+// the row has it: with one write more, we could not say which one the run was about.
+func Change(o record.Observation, row rows.Row) (record.Write, error) {
+	writes := o.Writes()
+	slices.SortStableFunc(writes, func(a, b record.Write) int { return cmp.Compare(a.Start, b.Start) })
+	ghosts := stepWrites(writes, row)
+	var ops []string
+	for _, step := range row.Steps {
+		ops = append(ops, stepOps[step]...)
+	}
+	for i, op := range ops {
+		if i >= len(ghosts) {
+			return record.Write{}, fmt.Errorf("ghost was never %s", didTo[op])
+		}
+		if w := ghosts[i]; w.Op != op {
+			return record.Write{}, fmt.Errorf("ghost was %s at %d, where the row has it %s", didTo[w.Op], w.Start, didTo[op])
+		}
+	}
+	switch {
+	case len(ops) == 0:
+		return record.Write{}, fmt.Errorf("row %d has no step that changes ghost", row.Number)
+	case len(ghosts) > len(ops):
+		w := ghosts[len(ops)]
+		return record.Write{}, fmt.Errorf("ghost was %s at %d, after the last write that row %d has",
+			didTo[w.Op], w.Start, row.Number)
+	}
+	return ghosts[0], nil
+}
+
+// findSteps finds the row's steps in the file: the first is the row's change, and the end of the last
+// one is what the second client has to wait for.
+func (r *run) findSteps() error {
+	ghosts := stepWrites(r.writes, r.row)
+	if len(ghosts) > 0 {
+		r.change = ghosts[0] // the steps below refuse a file in which it is the wrong one
 	}
 	for _, step := range r.row.Steps {
 		var err error
@@ -35,8 +81,7 @@ func (r *run) findSteps() error {
 		case rows.Get:
 			err = r.getAfter()
 		case rows.PageOne:
-			// The row is about page two, and nothing here looks for either page yet.
-			err = fmt.Errorf("row %d: pages are not judged yet", r.row.Number)
+			// checkPages looks for both pages, once the rounds are known.
 		default:
 			err = fmt.Errorf("row %d has the step %q, which is not looked for", r.row.Number, step)
 		}
@@ -55,7 +100,7 @@ func (r *run) findSteps() error {
 }
 
 // take wants the next write of ghost to be of this kind: one that is passed over would move the row's
-// change, which is the first one found here, to a later write.
+// change, the first of them, to another write than the one that is judged.
 func (r *run) take(ghosts *[]record.Write, op string) (record.Write, error) {
 	i := slices.IndexFunc(*ghosts, func(w record.Write) bool { return w.Op == op })
 	if i < 0 {
@@ -66,9 +111,6 @@ func (r *run) take(ghosts *[]record.Write, op string) (record.Write, error) {
 		return record.Write{}, fmt.Errorf("ghost was %s at %d, where the row has it %s", didTo[w.Op], w.Start, didTo[op])
 	}
 	*ghosts = (*ghosts)[1:]
-	if r.change.Op == "" {
-		r.change = w
-	}
 	r.lastStep = max(r.lastStep, w.End)
 	return w, nil
 }

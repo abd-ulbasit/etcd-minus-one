@@ -3,8 +3,6 @@ package observe
 import (
 	"context"
 	"fmt"
-	"os"
-	"os/exec"
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -20,12 +18,18 @@ type Schedule struct {
 	After        time.Duration // of rounds after the restart
 	RestartLimit time.Duration // for the restart command
 	CloseLimit   time.Duration // for the first watch to end, after the restart command
+	Gap          time.Duration // row 5: from one patch to the other
+	Retry        time.Duration // row 7: between two tries after etcd was stopped
+	OutageLimit  time.Duration // row 7: from the stop until a get and a list succeed
+	ToldLimit    time.Duration // row 7: for watch 1 to be told of an update
 }
 
 // DefaultSchedule is the run of docs/milestones/1.md, with the given time from delete to restart.
 func DefaultSchedule(wait time.Duration) Schedule {
 	return Schedule{Round: time.Second, Quiet: 35 * time.Second, Dense: time.Minute, Sparse: 10 * time.Second,
-		Wait: wait, After: time.Minute, RestartLimit: 3 * time.Minute, CloseLimit: 30 * time.Second}
+		Wait: wait, After: time.Minute, RestartLimit: 3 * time.Minute, CloseLimit: 30 * time.Second,
+		// The 60 seconds of an outage are from the PRD.
+		Gap: 500 * time.Millisecond, Retry: 500 * time.Millisecond, OutageLimit: time.Minute, ToldLimit: 30 * time.Second}
 }
 
 // phase is a stretch of time with rounds at one distance.
@@ -34,13 +38,13 @@ type phase struct {
 	every time.Duration
 }
 
-// afterDelete says how to read from the delete to the restart: close at first, then less often.
-func (s Schedule) afterDelete(deleted time.Time) []phase {
-	return []phase{{deleted.Add(min(s.Dense, s.Wait)), s.Round}, {deleted.Add(s.Wait), s.Sparse}}
+// afterStep says how to read from the row's last step to the restart: close at first, then less
+// often.
+func (s Schedule) afterStep(stepped time.Time) []phase {
+	return []phase{{stepped.Add(min(s.Dense, s.Wait)), s.Round}, {stepped.Add(s.Wait), s.Sparse}}
 }
 
-// Run is run B: create, watch, the row's step, a second client, wait, restart, look again.
-// restartCommand is run by sh and must return only when the new API server is ready.
+// Run is run B: create, watch, the row's steps, a second client, wait, restart, look again.
 //
 // Rounds are numbered from 1. What is read outside the rounds, such as the list a watch starts
 // from and the gets of the second client, has round 0, so that it does not look like a round with
@@ -48,58 +52,63 @@ func (s Schedule) afterDelete(deleted time.Time) []phase {
 //
 // Any failure ends the run with an error, and then the caller must not end the files. One Client
 // runs one Run.
-func (c *Client) Run(parent context.Context, s Schedule, restartCommand string) error {
+func (c *Client) Run(parent context.Context, s Schedule, w Work) error {
+	if err := w.Check(); err != nil {
+		return err
+	}
 	// Whatever fails beside the steps cancels ctx with its reason, which stops the steps.
 	ctx, fail := context.WithCancelCause(parent)
 	defer fail(nil)
-	r := &run{client: c, schedule: s, fail: fail, stopMetrics: func() {}}
-	return r.finish(ctx, r.steps(ctx, restartCommand))
+	r := &run{client: c, schedule: s, work: w, plan: plans[w.row()], fail: fail, stopMetrics: func() {}}
+	return r.finish(ctx, r.steps(ctx))
 }
 
-func (r *run) steps(ctx context.Context, restartCommand string) error {
-	first, err := r.begin(ctx)
-	if err != nil {
+func (r *run) steps(ctx context.Context) error {
+	if err := r.begin(ctx); err != nil {
 		return err
 	}
-	if err := r.rowSteps(ctx); err != nil {
+	if err := r.plan.steps(r, ctx); err != nil {
 		return err
 	}
 	stepped := time.Now()
+	if r.plan.listAtOnce {
+		if _, err := r.client.List(ctx, 0); err != nil {
+			return err
+		}
+	}
 	second, err := r.secondClient(ctx)
 	if err != nil {
 		return fmt.Errorf("second client: %w", err)
 	}
 	// The two watches that the restart has to end.
-	watches := []*watching{first, second}
+	watches := []*watching{r.first, second}
 	if err := r.wait(ctx, watches, stepped); err != nil {
 		return err
 	}
-	if err := r.restart(ctx, watches, restartCommand); err != nil {
+	if err := r.restart(ctx, watches); err != nil {
 		return err
 	}
 	return r.lookAgain(ctx)
 }
 
-// begin creates the two objects, opens the first watch and stays quiet.
-func (r *run) begin(ctx context.Context) (*watching, error) {
+// begin creates the objects that are there before the steps, opens the first watch and stays quiet.
+func (r *run) begin(ctx context.Context) error {
 	if err := r.startMetrics(ctx); err != nil {
-		return nil, err
+		return err
 	}
-	for _, name := range []string{Keep, Ghost} {
-		if err := r.client.Create(ctx, name); err != nil {
-			return nil, err
+	if err := r.client.Create(ctx, Keep); err != nil {
+		return err
+	}
+	if r.plan.ghostFirst {
+		if err := r.client.Create(ctx, Ghost); err != nil {
+			return err
 		}
 	}
-	watch, err := r.openWatch(ctx, 1)
-	if err != nil {
-		return nil, err
+	var err error
+	if r.first, err = r.openWatch(ctx, 1); err != nil {
+		return err
 	}
-	return watch, r.rounds(ctx, []*watching{watch}, r.schedule.Quiet, r.schedule.Round)
-}
-
-// rowSteps does what the row is about. Row 1, the only row so far, deletes ghost.
-func (r *run) rowSteps(ctx context.Context) error {
-	return r.client.Delete(ctx, Ghost)
+	return r.rounds(ctx, []*watching{r.first}, r.schedule.Quiet, r.schedule.Round)
 }
 
 // secondClient reads once after the row's steps, and watches from what it listed: watch 3. It is
@@ -114,13 +123,15 @@ func (r *run) secondClient(ctx context.Context) (*watching, error) {
 	return r.openWatch(ctx, 3)
 }
 
-// wait makes the later message, the last write, and then only reads until it is time to restart.
+// wait makes the later messages, the last writes, and then only reads until it is time to restart.
 func (r *run) wait(ctx context.Context, watches []*watching, stepped time.Time) error {
-	if err := r.client.Update(ctx, Keep); err != nil {
-		return err
+	for range r.plan.later {
+		if err := r.client.Update(ctx, Keep); err != nil {
+			return err
+		}
 	}
-	for i, p := range r.schedule.afterDelete(stepped) {
-		// The first phase reads its round even when the update left no time for it.
+	for i, p := range r.schedule.afterStep(stepped) {
+		// The first phase reads its round even when the updates left no time for it.
 		if left := time.Until(p.until); i == 0 || left > 0 {
 			if err := r.rounds(ctx, watches, left, p.every); err != nil {
 				return err
@@ -132,7 +143,7 @@ func (r *run) wait(ctx context.Context, watches []*watching, stepped time.Time) 
 
 // restart runs the command and writes when it began and when it returned. No request is in flight
 // meanwhile, but for the watches, which the restart has to end.
-func (r *run) restart(ctx context.Context, watches []*watching, command string) error {
+func (r *run) restart(ctx context.Context, watches []*watching) error {
 	r.stopMetrics()
 	// One last reading: the counters start at 0 again, and what grew since the last one would be lost.
 	if err := r.client.scrape(ctx); err != nil {
@@ -143,14 +154,11 @@ func (r *run) restart(ctx context.Context, watches []*watching, command string) 
 	}
 	limited, cancel := context.WithTimeout(ctx, r.schedule.RestartLimit)
 	defer cancel()
-	cmd := exec.CommandContext(limited, "sh", "-c", command)
-	// A file and not a pipe: a server the command leaves behind would hold a pipe open.
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	start := r.client.config.Clock.Now()
-	err := cmd.Run()
+	err := r.command(limited, r.work.RestartCommand)
 	ready := r.client.config.Clock.Now()
 	if err != nil {
-		return fmt.Errorf("restart command %q: %w", command, err)
+		return fmt.Errorf("restart command %q: %w", r.work.RestartCommand, err)
 	}
 	if err := r.client.config.Observations.Add(record.Restart{Start: start, Ready: ready}); err != nil {
 		return err

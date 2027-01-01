@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-all='check specs baseline mutants row1'
+all='check specs baseline mutants rows'
 failed=0
 # expect 'JOB...' [PATH...]: the jobs, in this order, for this list of changed files.
 expect() {
@@ -22,25 +22,26 @@ expect "$all" .github/workflows/check.yml
 expect 'check specs' specs/watch.qnt
 expect 'check specs' specs/stories/x.json
 expect 'check specs' specs/README.md
-expect 'check baseline mutants row1' internal/agree/run.go
-expect 'check baseline mutants row1' internal/new/README.md
-expect 'check baseline mutants row1' go.mod
-expect 'check baseline mutants row1' go.sum
-expect 'check baseline row1' cmd/minus/main.go
-expect 'check baseline row1' lab/run.sh
+expect 'check baseline mutants rows' internal/agree/run.go
+expect 'check baseline mutants rows' internal/new/README.md
+expect 'check baseline mutants rows' go.mod
+expect 'check baseline mutants rows' go.sum
+expect 'check baseline rows' cmd/minus/main.go
+expect 'check baseline rows' lab/run.sh
 expect 'check baseline' contract/requests.txt
 expect 'check mutants' scripts/mutants.sh
 expect 'check mutants' scripts/mutants-allowed.txt
 expect 'check mutants' scripts/mutants-test.sh
-# The nine runs have a workflow of their own, and make check tests its script.
-expect 'check' .github/workflows/row1.yml
+# The evidence runs have a workflow of their own, and make check tests it and its scripts.
+expect 'check' .github/workflows/rows.yml
 expect 'check' scripts/short-runs.sh
 expect 'check' scripts/short-runs-test.sh
-expect 'check' scripts/short-runs-row1.yml
+expect 'check' scripts/short-runs-rows.yml
+expect 'check' scripts/agree-rows.sh
+expect 'check' scripts/held.sh
+expect 'check' scripts/held-test.sh
 expect 'check' scripts/scrub.sh
 expect 'check' scripts/scrub-test.sh
-expect 'check' scripts/evidence.sh
-expect 'check' scripts/evidence-test.sh
 expect 'check' docs/PRD.md
 expect 'check' docs/evidence/run/a.log
 expect 'check' README.md
@@ -75,12 +76,12 @@ mkdir -p "$tmp/specs" "$tmp/internal/a" "$tmp/docs"
 echo 'module Watch' >"$tmp/specs/watch.qnt"
 echo 'package a' >"$tmp/internal/a/a.go"
 base=$(commit base)
-# outputs 'specs baseline mutants row1' HEAD: the four answers for the change from base to HEAD.
+# outputs 'specs baseline mutants rows' HEAD: the four answers for the change from base to HEAD.
 outputs() {
   local got
   got=$(cd "$tmp" && "$root/scripts/affected-outputs.sh" "$base" "$2" 2>/dev/null | tr '\n' ' ')
   # shellcheck disable=SC2086 # the four words are four arguments
-  [ "$got" = "$(printf 'specs=%s baseline=%s mutants=%s row1=%s ' $1)" ] && return
+  [ "$got" = "$(printf 'specs=%s baseline=%s mutants=%s rows=%s ' $1)" ] && return
   echo "affected-test.sh: line ${BASH_LINENO[0]}: want $1, got $got" >&2
   failed=1
 }
@@ -117,60 +118,80 @@ for bad in skipped failure cancelled ''; do
   ! gate success "$bad" success || { echo "affected-test.sh: gate.sh passed with a job '$bad'" >&2 && failed=1; }
 done
 ! gate || { echo "affected-test.sh: gate.sh passed with no job at all" >&2 && failed=1; }
+# On main four jobs may be left out, and only when tested-tree.sh said so.
+TESTED=true gate success skipped skipped skipped success skipped ||
+  { echo "affected-test.sh: gate.sh failed though four tested jobs were skipped" >&2 && failed=1; }
+for bad in 'success skipped skipped skipped success success' 'skipped skipped skipped skipped skipped success' \
+  'success skipped skipped skipped failure skipped' 'success skipped skipped skipped failure success' \
+  'success success success'; do
+  # shellcheck disable=SC2086 # one word for each job
+  ! TESTED=true gate $bad || { echo "affected-test.sh: gate.sh passed a tested commit with $bad" >&2 && failed=1; }
+done
+! TESTED=false gate success skipped skipped skipped success skipped ||
+  { echo "affected-test.sh: gate.sh let jobs be skipped that were not tested" >&2 && failed=1; }
 
 # What the workflow does with these cannot be run here, so its lines must be exactly these: what starts
 # it, which jobs wait for which, when each runs, what it runs, where the answers come from, which
-# commit is checked out, what a pull request leaves untried, and how many jobs run at once. row1.yml runs one job at a time on a pull request, so this workflow may run
-# four: check, baseline and two of mutants, which wait for specs, then row1 in the place of check.
+# commit is checked out, what a pull request leaves untried, what main need not run again, and how many
+# jobs run at once: seven on a pull request, so that the mutation tests of main or rows.yml can run one
+# beside it.
 want=$(
   cat <<'END'
+    branches: [main]
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-      specs: ${{ steps.draft.outputs.specs }}
-      baseline: ${{ steps.draft.outputs.baseline }}
+      check: ${{ steps.main.outputs.check }}
+      specs: ${{ steps.draft.outputs.specs || steps.main.outputs.specs }}
+      baseline: ${{ steps.draft.outputs.baseline || steps.main.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
-      row1: ${{ steps.draft.outputs.row1 }}
+      rows: ${{ steps.draft.outputs.rows || steps.main.outputs.rows }}
+      tested: ${{ steps.main.outputs.tested }}
           fetch-depth: 0 # the merge base is needed
         if: github.event.pull_request.draft == true
         run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+        if: github.event_name == 'push'
+        run: scripts/tested-tree.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check != 'false') }}
       - run: make check
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.specs != 'false') }}
       - run: make specs
-    needs: changes
+    needs: [changes, specs]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline != 'false') }}
       - run: make baseline
-    needs: [changes, specs]
+    needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
-      max-parallel: 2
+      max-parallel: ${{ github.event_name == 'push' && 1 || 5 }}
       matrix:
           fetch-depth: 0 # "affected" compares the head of a pull request with its base
       - run: make mutants PART="${{ matrix.part }} $AFFECTED"
           AFFECTED: ${{ github.event_name == 'pull_request' && matrix.part != 'fuzz' && format('affected {0} {1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
     needs: [changes, check]
-    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
-      - run: make row1-quick
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.rows != 'false') }}
+      - run: make rows-quick ROWS="1 2 3 4 5 6 7 8 9"
       - id: scrub
         if: failure()
-        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+        run: scripts/scrub.sh .lab/rows-raw .lab/rows-verdicts .lab/rows-*/*.log
         if: failure() && steps.scrub.outcome == 'success'
-    needs: [changes, check, specs, baseline, mutants, row1]
+    needs: [changes, check, specs, baseline, mutants, rows]
     if: always()
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          TESTED: ${{ needs.changes.outputs.tested }}
         run: scripts/gate.sh $RESULTS
 END
 )
-# The whole of the job row1, without comments and action versions: which commit it runs, how long it
+# The whole of the job rows, without comments and action versions: which commit it runs, how long it
 # may take, and what it uploads. A path too many there would publish the keys of the lab.
-want_row1=$(
+want_rows=$(
   cat <<'END'
-  row1:
+  rows:
     needs: [changes, check]
-    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.row1 != 'false') }}
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.rows != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@PINNED
         with:
@@ -178,39 +199,40 @@ want_row1=$(
       - uses: actions/setup-go@PINNED
         with:
           go-version-file: go.mod
-      - run: make row1-quick
-        timeout-minutes: 8
+      - run: make rows-quick ROWS="1 2 3 4 5 6 7 8 9"
+        timeout-minutes: 12
       - id: scrub
         if: failure()
-        run: scripts/scrub.sh .lab/row1-raw .lab/row1-*/*.log
+        run: scripts/scrub.sh .lab/rows-raw .lab/rows-verdicts .lab/rows-*/*.log
       - uses: actions/upload-artifact@PINNED
         if: failure() && steps.scrub.outcome == 'success'
         with:
-          name: row1-quick-failed
+          name: rows-quick-failed
           path: |
-            .lab/row1/
-            .lab/row1-raw/
-            .lab/row1-*/*.log
+            .lab/rows/
+            .lab/rows-verdicts/
+            .lab/rows-raw/
+            .lab/rows-*/*.log
           include-hidden-files: true # .lab starts with a dot
           retention-days: 14
 END
 )
-# row1_job FILE: the job row1 of the workflow.
-row1_job() {
-  awk '/^  [^ #]/ { on = /^  row1:/ } on' "$1" | grep -vE '^ *(#|$)' | sed -E 's/@[0-9a-f]{40} *#.*$/@PINNED/'
+# rows_job FILE: the job rows of the workflow.
+rows_job() {
+  awk '/^  [^ #]/ { on = /^  rows:/ } on' "$1" | grep -vE '^ *(#|$)' | sed -E 's/@[0-9a-f]{40} *#.*$/@PINNED/'
 }
 # workflow_problems FILE: print what is wrong with the workflow.
 workflow_problems() {
   local got parts n i jobs needed
-  got=$(grep -E '(needs|if|RESULTS|include|exclude|types|branches|group|cancel-in-progress|ref|repository|matrix|max-parallel|AFFECTED|fetch-depth):|outputs\.|scripts/(affected|gate|scrub)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
+  got=$(grep -E '(needs|if|RESULTS|TESTED|include|exclude|types|branches|branches-ignore|paths|paths-ignore|group|cancel-in-progress|ref|repository|matrix|max-parallel|AFFECTED|fetch-depth):|outputs\.|scripts/(affected|gate|scrub|tested)|id: scrub|run: make ' "$1" | grep -vE '^ *#')
   if [ "$got" != "$want" ]; then
     echo 'not the expected lines (< expected, > in the file):'
     diff <(echo "$want") <(echo "$got") || true
   fi
-  got=$(row1_job "$1")
-  if [ "$got" != "$want_row1" ]; then
-    echo 'the job row1 is not the expected one (< expected, > in the file):'
-    diff <(echo "$want_row1") <(echo "$got") || true
+  got=$(rows_job "$1")
+  if [ "$got" != "$want_rows" ]; then
+    echo 'the job rows is not the expected one (< expected, > in the file):'
+    diff <(echo "$want_rows") <(echo "$got") || true
   fi
   # A part that is missing from the matrix is a package that is never mutated, and nothing is red.
   parts=$(sed -n 's/^ *part: \[\(.*\)\]$/\1/p' "$1" | tr ',' '\n' | sed 's/^ *"//; s/"$//' | LC_ALL=C sort)
@@ -237,36 +259,52 @@ plant() {
   echo "affected-test.sh: line ${BASH_LINENO[0]}: a planted mistake in check.yml was not seen" >&2
   failed=1
 }
-plant 'the matrix' sed 's/"part 2 6", //'
-plant 'the matrix' sed 's/, "part 6 6"//'
-plant 'the matrix' sed 's/"part 3 6",/"part 2 6",/'
+plant 'the matrix' sed 's/"part 2 10", //'
+plant 'the matrix' sed 's/, "part 10 10"//'
+plant 'the matrix' sed 's/"part 3 10",/"part 2 10",/'
 plant 'the matrix' sed 's/, "fuzz"//'
-plant 'the matrix' sed 's/"part 1 6", "part 2 6", "part 3 6", "part 4 6", "part 5 6", "part 6 6", //'
+plant 'the matrix' sed 's/"part 1 10", "part 2 10", "part 3 10", "part 4 10", "part 5 10", "part 6 10", "part 7 10", "part 8 10", "part 9 10", "part 10 10", //'
 plant 'expected lines' sed 's/^      fail-fast: false$/        exclude: [{part: fuzz}]/'
 plant 'expected lines' sed 's/PART="[^"]*"/PART=fuzz/'
 plant 'gate needs' awk '{ print } END { print "  extra:\n    runs-on: ubuntu-latest" }'
 plant 'expected lines' sed "s/needs.check.result == 'success' \&\& //"
-plant 'expected lines' sed 's/make row1-quick/make help/'
-plant 'gate needs' sed 's/, row1\]/]/'
+plant 'expected lines' sed 's/make rows-quick ROWS="[^"]*"/make help/'
+plant 'gate needs' sed 's/, rows\]/]/'
 plant 'expected lines' sed "s/ \&\& steps.scrub.outcome == 'success'//"
 # The checkout of another commit would check that one, in any of the jobs.
 plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          ref: main" }'
 plant 'expected lines' awk '{ print } /persist-credentials: false/ { print "          repository: somebody/fork" }'
 plant 'expected lines' sed 's/^    types: .*/    types: [labeled]/'
-plant 'expected lines' sed 's/max-parallel: 2$/max-parallel: 3/'
+plant 'expected lines' sed 's/ && 1 || 5 }}$/ \&\& 1 || 9 }}/'
 plant 'expected lines' sed 's/needs: \[changes, specs\]$/needs: changes/'
+# main skips a job only for what tested-tree.sh said, and never the mutation tests.
+plant 'expected lines' sed 's/^      mutants: .*/      mutants: "false"/'
+plant 'expected lines' sed "s/^        if: github.event_name == 'push'/        if: always()/"
+plant 'expected lines' sed 's/^      tested: .*/      tested: true/'
+plant 'expected lines' sed 's/^          TESTED: .*/          TESTED: true/'
+# shellcheck disable=SC2016 # the name of the variable as the workflow writes it
+plant 'expected lines' sed 's/"\$GITHUB_SHA" |/HEAD |/'
+plant 'expected lines' sed "s/outputs.check != 'false'/outputs.check == 'true'/"
 plant 'expected lines' sed '/^    branches: /d'
+# A run against another branch than main would pass for one that tested the files of main.
+plant 'expected lines' awk '/^  pull_request:/ { on = 1 } on && /^    branches: / { on = 0; next } { print }'
+plant 'expected lines' awk '{ print } /^  push:/ { print "    paths-ignore: [docs/**]" }'
+plant 'expected lines' awk '{ print } /^  pull_request:/ { print "    paths-ignore: [docs/**]" }'
 plant 'expected lines' sed '/^concurrency:/,/^  cancel-in-progress: /d'
 plant 'expected lines' awk '{ print } /^  baseline:/ { print "    strategy:\n      matrix:\n        n: [1, 2, 3]" }'
 plant 'expected lines' sed 's/make check$/make vet/'
 plant 'expected lines' sed 's/make specs$/& || true/'
 plant 'expected lines' sed 's/make baseline$/make help/'
-plant 'the job row1' awk '/^  row1:/ { on = 1 } { print } on && /persist-credentials: false/ { print "          ref: main" }'
-plant 'the job row1' sed '/^        timeout-minutes: 8$/d'
-plant 'the job row1' sed 's|^            .lab/row1-raw/$|            .lab/|'
-plant 'the job row1' sed 's|^            .lab/row1-\*/\*.log$|            .lab/row1-*/|'
-plant 'the job row1' sed '/^            .lab\/row1-raw\/$/d'
-plant 'the job row1' sed '/include-hidden-files/d'
+plant 'the job rows' awk '/^  rows:/ { on = 1 } { print } on && /persist-credentials: false/ { print "          ref: main" }'
+plant 'the job rows' sed 's/ 8 9"$/ 8"/'
+plant 'the job rows' sed 's/make rows-quick/make rows/'
+plant 'the job rows' sed '/^        timeout-minutes: 12$/d'
+plant 'the job rows' sed 's|^            .lab/rows-raw/$|            .lab/|'
+plant 'the job rows' sed 's|^            .lab/rows-\*/\*.log$|            .lab/rows-*/|'
+plant 'the job rows' sed '/^            .lab\/rows-raw\/$/d'
+plant 'the job rows' sed '/^            .lab\/rows-verdicts\/$/d'
+plant 'the job rows' sed 's| .lab/rows-verdicts .lab| .lab|'
+plant 'the job rows' sed '/include-hidden-files/d'
 # On main everything is tried, and a pull request needs its history to say what it reaches.
 plant 'expected lines' sed "s/github.event_name == 'pull_request' \&\& matrix.part/matrix.part/"
 # shellcheck disable=SC2016 # the name of the variable as the workflow writes it
@@ -275,29 +313,33 @@ plant 'expected lines' sed '/fetch-depth: 0 # "affected"/d'
 plant 'expected lines' sed 's/pull_request.base.sha, github/pull_request.head.sha, github/'
 plant 'continue-on-error' sed 's/^    timeout-minutes: 15$/    continue-on-error: true/'
 
-# The job row1 is worth nothing if its target runs no break, so the recipe is pinned too.
+# The job rows is worth nothing if its target runs no break or no twin, so the recipe is pinned too.
 # recipe TARGET FILE: what "make TARGET" runs.
 recipe() { sed -n "/^$1:/,/^\$/ s/^	//p" "$2"; }
-quick='@ROW1_MINUTES=2 lab/row1.sh break twin'
-[ "$(recipe row1-quick Makefile)" = "$quick" ] || { echo "affected-test.sh: make row1-quick must run: $quick" >&2 && failed=1; }
-sed 's/row1.sh break twin$/row1.sh twin/' Makefile >"$tmp/Makefile"
-[ "$(recipe row1-quick "$tmp/Makefile")" != "$quick" ] || { echo "affected-test.sh: a row1-quick without a break was not seen" >&2 && failed=1; }
+# shellcheck disable=SC2016 # make expands these, not the shell
+quick='@ROWS_QUICK=1 ROWS_MINUTES=2 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin)'
+[ "$(recipe rows-quick Makefile)" = "$quick" ] || { echo "affected-test.sh: make rows-quick must run: $quick" >&2 && failed=1; }
+# shellcheck disable=SC2016
+sed '/ROWS_QUICK=1/s/\$(r):break //' Makefile >"$tmp/Makefile"
+[ "$(recipe rows-quick "$tmp/Makefile")" != "$quick" ] || { echo "affected-test.sh: a rows-quick without a break was not seen" >&2 && failed=1; }
 
 # make check is what runs the tests of the scripts, this one too, so what it runs is pinned.
 # checks FILE: what "make check" runs.
 checks() { sed -n 's/^check: \(.*\) ##.*/\1/p' "$1"; }
-all_checks='fmt vet test coverage-test affected-test short-runs-test scrub-test evidence evidence-test shellcheck check-text'
+all_checks='fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test evidence shellcheck check-text'
 [ "$(checks Makefile)" = "$all_checks" ] || { echo "affected-test.sh: make check must run: $all_checks" >&2 && failed=1; }
-for t in short-runs-test scrub-test evidence evidence-test; do
+for t in tested-tree-test short-runs-test held-test scrub-test evidence; do
   sed "/^check:/s/ $t//" Makefile >"$tmp/Makefile"
   [ "$(checks "$tmp/Makefile")" != "$all_checks" ] || { echo "affected-test.sh: a make check without $t was not seen" >&2 && failed=1; }
 done
 
-# The targets that test a script or the text have its name, and run it and nothing else.
-for t in coverage-test affected-test short-runs-test scrub-test evidence evidence-test check-text; do
-  [ "$(recipe "$t" Makefile)" = "scripts/$t.sh" ] || { echo "affected-test.sh: make $t must run scripts/$t.sh" >&2 && failed=1; }
-  sed "s|^\(	\)scripts/$t.sh$|\1-scripts/$t.sh|" Makefile >"$tmp/Makefile"
-  [ "$(recipe "$t" "$tmp/Makefile")" != "scripts/$t.sh" ] || { echo "affected-test.sh: a make $t that ignores a failure was not seen" >&2 && failed=1; }
+# The targets that test a script or the text have its name, and run it and nothing else. "evidence" runs
+# the script of its name too, which is in lab/.
+for script in scripts/{coverage-test,affected-test,tested-tree-test,short-runs-test,held-test,scrub-test,check-text}.sh lab/evidence.sh; do
+  t=${script##*/} t=${t%.sh}
+  [ "$(recipe "$t" Makefile)" = "$script" ] || { echo "affected-test.sh: make $t must run $script" >&2 && failed=1; }
+  sed "s|^\(	\)$script$|\1-$script|" Makefile >"$tmp/Makefile"
+  [ "$(recipe "$t" "$tmp/Makefile")" != "$script" ] || { echo "affected-test.sh: a make $t that ignores a failure was not seen" >&2 && failed=1; }
 done
 
 # A new package under internal/ fails here already, not only in the mutation run.
@@ -313,7 +355,10 @@ scripts/affected.sh
 scripts/check-text.sh
 scripts/coverage-test.sh
 scripts/coverage.sh
-scripts/gate.sh'
+scripts/gate.sh
+scripts/made-row1.sh
+scripts/tested-tree-test.sh
+scripts/tested-tree.sh'
 unknown=$(git ls-files --cached --others --exclude-standard | LC_ALL=C sort |
   scripts/affected.sh 2>&1 >/dev/null | sed 's/^affected.sh: no rule for //')
 printf 'affected-test.sh: no rule knows these files, so a change to one runs every job:\n%s\n' "$unknown"

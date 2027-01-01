@@ -42,6 +42,8 @@ func (p *player) checkLog(late time.Duration, bothOpened bool) error {
 func (p *player) checkFlag(late time.Duration, did map[string]int) error {
 	target := p.event(p.plan.target)
 	switch {
+	case p.plan.early && late == hide:
+		return p.checkOvertook(did)
 	case late < 0:
 		if len(did) != 0 {
 			return fmt.Errorf("minus has no flag, but its log says %v", did)

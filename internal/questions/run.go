@@ -18,7 +18,6 @@ func ours(name string) bool { return name == keep || name == ghost }
 // run is an observation that has no hole: everything the questions need is there.
 type run struct {
 	row      rows.Row
-	v2       bool            // format 2: marks and the second client
 	writes   []record.Write  // of keep and ghost, in the order they started
 	answers  []record.Answer // all of them, also those outside the rounds
 	watches  [4][]record.Watch
@@ -32,6 +31,9 @@ type run struct {
 	lastStep int64           // when the last step of the row had ended
 	later    record.Write    // the next update of keep after that
 	pair     [2]record.Write // the two writes that may overlap, if the row has them
+
+	pageOne record.Answer
+	rest    map[string]record.Object // keep and ghost as every page two has to show them
 }
 
 // readRun refuses a run that cannot be judged, and says why.
@@ -39,10 +41,11 @@ func readRun(o record.Observation, row rows.Row) (*run, error) {
 	if o.Run.Part != record.PartB {
 		return nil, fmt.Errorf("the file is of part %q, not of run B", o.Run.Part)
 	}
-	r := &run{row: row, v2: o.Run.Format == record.Format2}
-	if !r.v2 && row.Number != 1 {
-		return nil, fmt.Errorf("a file of format 1 is judged for row 1 only, not for row %d", row.Number)
+	// The reader refuses such a file. A run that was made by hand is refused here.
+	if o.Run.Format != record.Format2 {
+		return nil, fmt.Errorf("the run is of format %d, not %d", o.Run.Format, record.Format2)
 	}
+	r := &run{row: row}
 	for _, line := range o.Lines {
 		if err := r.add(line); err != nil {
 			return nil, err
@@ -54,7 +57,7 @@ func readRun(o record.Observation, row rows.Row) (*run, error) {
 	r.restart = r.restarts[0]
 	// Each check may rely on the ones before it.
 	for _, check := range []func() error{r.checkWrites, r.checkOutages, r.findSteps, r.checkOverlaps,
-		r.groupRounds, r.checkWatches, r.checkCauses, r.checkRounds, r.checkSecond} {
+		r.groupRounds, r.checkPages, r.checkWatches, r.checkCauses, r.checkRounds, r.checkSecond} {
 		if err := check(); err != nil {
 			return nil, err
 		}
@@ -86,11 +89,9 @@ func (r *run) add(line record.ObservationLine) error {
 
 func (r *run) addAnswer(a record.Answer) error {
 	switch {
-	case !a.OK:
+	// A page two that is refused because its history is gone is an answer.
+	case !a.OK && !Expired(a):
 		return fmt.Errorf("a %s failed at %d: %s", a.How, a.Start, a.Error)
-	// Question 4 is not asked yet, and a page judged as a list would give a false no.
-	case a.How == record.HowPage:
-		return fmt.Errorf("a page at %d: pages are not judged yet", a.Start)
 	case a.End < a.Start:
 		return fmt.Errorf("times go back: a %s ends at %d, before it starts", a.How, a.End)
 	}
@@ -108,7 +109,7 @@ func (r *run) addWrite(w record.Write) error {
 		return nil
 	case w.Op != record.OpDelete && w.Version == "":
 		return fmt.Errorf("the %s of %s has no version", w.Op, w.Name)
-	case r.v2 && w.Op != record.OpDelete && w.Mark == "":
+	case w.Op != record.OpDelete && w.Mark == "":
 		return fmt.Errorf("the %s of %s has no mark", w.Op, w.Name)
 	}
 	r.writes = append(r.writes, w)
@@ -130,10 +131,10 @@ func (r *run) checkObjects(a record.Answer) error {
 	return r.checkMarked(a.Objects)
 }
 
-// checkMarked wants the marks of format 2: an object without them was not looked at.
+// checkMarked wants marks: an object without them was not looked at.
 func (r *run) checkMarked(objects record.Objects) error {
 	for _, object := range objects {
-		if r.v2 && ours(object.Name) && object.Marks == nil {
+		if ours(object.Name) && object.Marks == nil {
 			return fmt.Errorf("%s is shown at version %s without its marks", object.Name, object.Version)
 		}
 	}

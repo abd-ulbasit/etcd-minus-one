@@ -9,6 +9,8 @@ import (
 )
 
 // answersFromEtcd reads etcd's answers, decides about each and queues it. It never waits for a held one.
+// A decision itself may wait, shortly, for -lose-write or -after (package breaks): the t_in behind it is
+// then late.
 func (s *stream) answersFromEtcd(queue chan<- message) {
 	defer close(queue)
 	var heldUntil time.Time // when the last of the held answers is due

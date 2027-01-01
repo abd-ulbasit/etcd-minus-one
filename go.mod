@@ -1,6 +1,6 @@
 module github.com/abd-ulbasit/etcd-minus-one
 
-go 1.26.2
+go 1.26.12
 
 require (
 	github.com/anishathalye/porcupine v1.1.0

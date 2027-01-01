@@ -34,13 +34,19 @@ func (r *run) wrong(a record.Answer) string {
 }
 
 // Wrong is the rule of question 1 for one get or list, given the writes of the run. It returns
-// what the answer shows of keep or ghost that it must not, or "". Marks count only for writes that
-// have one, so a file of format 1 is judged by its versions. It is exported so that package agree
-// does not state the rule a second time.
+// what the answer shows of keep or ghost that it must not, or "". It is exported so that package
+// agree does not state the rule a second time.
 func Wrong(writes []record.Write, a record.Answer) string {
 	names := []string{keep, ghost}
-	if a.How == record.HowGet {
+	switch a.How {
+	case record.HowGet:
 		names = []string{a.Name}
+	case record.HowPage:
+		// A page is a part of the list. Page one is judged for the objects it shows, and page two,
+		// which shows the past, by question 4 alone.
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return a.Page != 1 || objectNamed(a.Objects, name).Version == ""
+		})
 	}
 	for _, name := range names {
 		// A get of another object is not judged.
@@ -55,17 +61,22 @@ func Wrong(writes []record.Write, a record.Answer) string {
 
 // wrongShown judges what one answer or OPEN shows of one object.
 func wrongShown(writes []record.Write, objects record.Objects, name string, start, end int64) string {
-	object := record.Object{Name: name} // not there: no version
-	if i := slices.IndexFunc(objects, func(o record.Object) bool { return o.Name == name }); i >= 0 {
-		object = objects[i]
-	}
+	object := objectNamed(objects, name)
 	if !allowed(writes, name, object.Version, start, end) {
 		return told(name, object.Version)
 	}
 	if object.Version == "" {
 		return ""
 	}
-	return wrongMarks(writes, object, start, end)
+	return WrongMarks(writes, object, start, end)
+}
+
+// objectNamed is what these objects show of name. One that is not there has no version.
+func objectNamed(objects record.Objects, name string) record.Object {
+	if i := slices.IndexFunc(objects, func(o record.Object) bool { return o.Name == name }); i >= 0 {
+		return objects[i]
+	}
+	return record.Object{Name: name}
 }
 
 // allowed says whether an answer asked for at start, and here at end, may show this version of the
@@ -98,11 +109,15 @@ func followed(writes []record.Write, w record.Write, ends func(record.Write) boo
 	})
 }
 
-// wrongMarks is the rule of the marks for an object that is shown. It has the mark of its last
-// confirmed create and of every update confirmed since. It may have the mark of any write that had
-// begun, but none from before a confirmed delete. An answer may also overlap a delete and the create
-// after it: then the version tells which of the two objects is shown.
-func wrongMarks(writes []record.Write, object record.Object, start, end int64) string {
+// WrongMarks is the rule of the marks for an object that is shown, given the writes of the run. It
+// returns what is wrong, or "". It is exported so that package cluster does not state the rule a
+// second time.
+//
+// The object has the mark of its last confirmed create and of every update confirmed since. It may
+// have the mark of any write that had begun, but none from before a confirmed delete. An answer may
+// also overlap a delete and the create after it: then the version tells which of the two objects is
+// shown.
+func WrongMarks(writes []record.Write, object record.Object, start, end int64) string {
 	deleted := func(v record.Write) bool { return v.Op == record.OpDelete && v.End < start }
 	// After a later create had begun, the object shown may be the new one. It is not if its version is
 	// of a write from before that create.

@@ -13,11 +13,10 @@ var fits = map[string][]string{
 	"Compact": {CallCompact}, "Txn": {CallRange, CallPut, CallDelete},
 }
 
-// writeCall gives one message of this method to the writer of format 2.
+// writeCall gives one message of this method to the writer.
 func writeCall(t *testing.T, method, dir string, call Call) error {
 	t.Helper()
 	first, _ := logOfEveryKind()
-	first.Format = Format2
 	w, err := NewWriter(&bytes.Buffer{}, MinusFile, first)
 	if err != nil {
 		t.Fatal(err)

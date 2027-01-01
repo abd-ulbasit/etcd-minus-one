@@ -57,6 +57,11 @@ func shiftLog(f *folder, by time.Duration) {
 			f.logB.Lines[i] = l
 		case record.Close:
 			l.T += by.Microseconds()
+			if l.Ending != nil {
+				end := *l.Ending
+				end.TIn += by.Microseconds()
+				l.Ending = &end
+			}
 			f.logB.Lines[i] = l
 		}
 	}

@@ -23,13 +23,13 @@ func TestSkipTwinNeedsALaterMessage(t *testing.T) {
 			add(sentAt(watchID(answer(1, 5, 8, 7, keepPut), 1), 8))), waited},
 		{"progress ahead of the delete", 1, Twin, both(drop(1, 4), replace(1, 2, answer(1, 2, 2, 5))), waited},
 		{"a change of the same revision", 1, Twin,
-			later(answer(1, 4, 5.1, 4, record.Event{Type: record.EventPut, Key: keep, Revision: 5})), waited},
+			later(answer(1, 4, 5.1, 4, change2(record.EventPut, keep, 5, 2))), waited},
 		{"behind a delete that is not marked held", 1, Twin, both(drop(1, 4), did(2, 2, ""),
 			add(sentAt(answer(2, 3, 6.5, 6, keepPut), 7.001))), waited},
 		{"never sent", 1, Twin, both(change(1, 4, unsent), add(closedAt(1, 7.5))), waited},
-		{"a mark of row 3", 1, Break, both(format2, did(1, 4, record.DidDoubled)), "another row's flag"},
-		{"a mark of row 9", 1, Twin, both(format2, did(1, 4, record.DidAltered)), "another row's flag"},
-		{"a mark of row 2", 1, Clean, both(format2, did(1, 3, record.DidSwapped)), "another row's flag"},
+		{"a mark of row 3", 1, Break, both(did(1, 4, record.DidDoubled)), "another row's flag"},
+		{"a mark of row 9", 1, Twin, both(did(1, 4, record.DidAltered)), "another row's flag"},
+		{"a mark of row 2", 1, Clean, both(did(1, 3, record.DidSwapped)), "another row's flag"},
 		{"held for 1.9 seconds", 1, Twin, both(sent(1, 3, 6.9), sent(1, 4, 6.9)), "the first watch"},
 		{"held for 3.1 seconds", 1, Twin, both(sent(1, 3, 8.1), sent(1, 4, 8.1)), "sent less than 3s"},
 	})
@@ -48,7 +48,7 @@ func TestCleanRunsOfTheRows(t *testing.T) {
 	}
 	refusesRows(t, []planted{
 		{"the update never sent", 2, Clean,
-			both(add(ended(1, 6)), change(1, 3, unsent), change(1, 4, unsent)), "got the change"},
+			both(add(closedAt(1, 6)), change(1, 3, unsent), change(1, 4, unsent)), "got the change"},
 		{"no update, only the create", 2, Clean, both(drop(1, 4), drop(1, 3)), "the target was seen"},
 		{"no create, only an update", 3, Clean, replace(1, 2, answer(1, 2, 2, 5, updated)),
 			"the target was seen"},
@@ -63,7 +63,9 @@ func TestCheckRowRefuses(t *testing.T) {
 		rule    string
 	}{
 		"an unknown variant":            {2, "row", record.Format2, "break, twin or clean"},
-		"format 1":                      {2, Clean, 0, "in format 2"},
+		"no format":                     {2, Clean, 0, "format 0, not 2"},
+		"no format, row 1":              {1, Clean, 0, "format 0, not 2"},
+		"format 3":                      {2, Clean, 3, "format 3, not 2"},
 		"another row's flag and target": {3, Break, record.Format2, "flag, target and delay"},
 	} {
 		l := swapBreak()

@@ -178,13 +178,10 @@ func TestSameSignalsWithAndWithoutBuckets(t *testing.T) {
 		}
 	}
 
-	observation := record.Observation{Lines: []record.ObservationLine{
-		record.Write{Start: at(0), End: at(1), Op: record.OpDelete, Name: "ghost", OK: true},
-		record.Restart{Start: at(60), Ready: at(70)},
-	}}
+	window := noticed.Window{Change: record.OpDelete, From: at(0), To: at(60)}
 	log := "I1223 12:59:00.000000 1 a.go:1] up\nI1223 13:02:00.000000 1 a.go:1] down\n"
 	signals := func(lines []record.Metric) noticed.Set {
-		set, err := noticed.Signals(observation, record.Metrics{Lines: lines}, strings.NewReader(log))
+		set, err := noticed.Signals("", window, record.Metrics{Lines: lines}, strings.NewReader(log))
 		if err != nil {
 			t.Fatal(err)
 		}

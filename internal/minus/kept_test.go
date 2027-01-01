@@ -220,7 +220,7 @@ func keepAll() breaks.Step {
 // When the stream is over while an answer is kept, its line says that it never left.
 func TestAnAnswerStillKeptAtTheEndIsLoggedAsNeverSent(t *testing.T) {
 	sent := [][]byte{response(t), response(t)}
-	// The log is of format 2, so each put needs the revision at which its key was made.
+	// The log refuses a put without the revision at which its key was made.
 	p, _ := startWith(t, Options{Etcd: answers(t, nil, sent...), Break: watches(keepAll), limit: roomy})
 	got, end := receive(call(context.Background(), t, p.addr, rawWatch, nil))
 	if len(got) != 0 || end != io.EOF {

@@ -21,7 +21,9 @@ import (
 	"go.etcd.io/etcd/tests/v3/robustness/report"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
 
@@ -45,6 +47,7 @@ type folder struct {
 	log1, log2     string
 	savedRun       storejudge.Run
 	events         func([]model.WatchEvent) []model.WatchEvent // what the watch of run A got
+	damage         func([]report.ClientReport)                 // done to the history of run A, or nil
 	restartSecond  float64
 }
 
@@ -67,8 +70,8 @@ func good(variant fired.Variant, id string) *folder {
 // minusLog is what minus would write: two watches, the delete of ghost, a later change of keep
 // and a history clean-up every 5 minutes.
 func minusLog(variant fired.Variant, id, part string) record.Log {
-	deleted := record.Event{Type: record.EventDelete, Key: ghostKey, Revision: 5}
-	later := record.Event{Type: record.EventPut, Key: keepKey, Revision: 6}
+	deleted := changed4(record.EventDelete, ghostKey, 5, 0)
+	later := changed4(record.EventPut, keepKey, 6, 2)
 	message := func(pos int, t float64, events ...record.Event) record.Message {
 		return record.Message{Stream: 1, Dir: record.DirResponse, Pos: pos, TIn: at(t), TOut: at(t) + 10,
 			HashIn: "aa", HashOut: "aa", WatchResponse: &record.WatchResponse{Revision: events[0].Revision,
@@ -89,25 +92,32 @@ func minusLog(variant fired.Variant, id, part string) record.Log {
 	for i, t := range []float64{310, 610, 910} {
 		lines = append(lines, compaction(i+2, t)...)
 	}
-	return record.Log{Run: record.Run{ID: id, Part: part, Commit: commit, Setting: setting}, Lines: lines}
+	run := record.Run{ID: id, Part: part, Commit: commit, Format: record.Format2, Setting: setting}
+	return record.Log{Run: run, Lines: lines}
 }
 
+// compaction is compacted, only quicker: answered at once and over a tenth of a second later.
 func compaction(stream int, t float64) []record.LogLine {
-	message := func(dir string) record.Message {
-		return record.Message{Stream: stream, Dir: dir, Pos: 1, TIn: at(t), TOut: at(t) + 10, HashIn: "aa", HashOut: "aa"}
-	}
-	return []record.LogLine{record.Open{Stream: stream, Method: "/etcdserverpb.KV/Compact", T: at(t)},
-		message(record.DirRequest), message(record.DirResponse),
-		record.Close{Stream: stream, Status: "OK", T: at(t + 0.1)}}
+	lines := compacted(stream, t)
+	response := lines[2].(record.Message)
+	response.TIn, response.TOut = at(t), at(t)+10
+	lines[2], lines[3] = response, closeLine(stream, t+0.1, "OK")
+	return lines
 }
+
+// marks is what an object shows at each version of the good run: a mark for each write up to it.
+var marks = map[string][]string{"10": {"w10"}, "11": {"w11"}, "13": {"w10", "w13"}}
+
+// marksAt is never nil: an object without marks would not be in the format.
+func marksAt(version string) []string { return append([]string{}, marks[version]...) }
 
 func objects(keepVersion, ghostVersion string) record.Objects {
 	found := record.Objects{}
 	if keepVersion != "" {
-		found = append(found, record.Object{Name: "keep", Version: keepVersion})
+		found = append(found, record.Object{Name: "keep", Version: keepVersion, Marks: marksAt(keepVersion)})
 	}
 	if ghostVersion != "" {
-		found = append(found, record.Object{Name: "ghost", Version: ghostVersion})
+		found = append(found, record.Object{Name: "ghost", Version: ghostVersion, Marks: marksAt(ghostVersion)})
 	}
 	return found
 }
@@ -130,7 +140,11 @@ func roundAt(number int, t float64, keepVersion, gotGhost, listedGhost string) [
 }
 
 func write(op, name, version string, from, to float64) record.Write {
-	return record.Write{Start: at(from), End: at(to), Op: op, Name: name, OK: true, Version: version}
+	w := record.Write{Start: at(from), End: at(to), Op: op, Name: name, OK: true, Version: version}
+	if op != record.OpDelete {
+		w.Mark = "w" + version
+	}
+	return w
 }
 
 func event(watch int, typ, name, version string, t float64) record.Watch {
@@ -169,21 +183,25 @@ func observation(variant fired.Variant, id string, restart float64) record.Obser
 		// This list overlaps the update and already shows it, which is allowed.
 		lines = append(lines, listAt(0, 40.6, objects("13", "")))
 	}
+	// The second client opens after the delete, when keep is all there is, and gets the update.
+	lines = append(lines, record.Watch{T: at(40.2), Watch: 3, Type: record.TypeOpen, Version: "12", Objects: objects("10", "")},
+		event(3, record.TypeModified, "keep", "13", 41))
 	for t := 45.0; t < restart-5; t += 25 {
 		round(t, "13", "", stale)
 	}
 	lines = append(lines, record.Restart{Start: at(restart), Ready: at(restart + 10)},
-		event(1, record.TypeClosed, "", "", restart+1),
+		event(1, record.TypeClosed, "", "", restart+1), event(3, record.TypeClosed, "", "", restart+1),
 		record.Watch{T: at(restart + 13), Watch: 2, Type: record.TypeOpen, Version: "13", Objects: objects("13", "")})
 	round(restart+35, "13", "", "")
 	round(restart+50, "13", "", "")
 	lines = append(lines, event(2, record.TypeClosed, "", "", restart+60))
-	return record.Observation{Run: record.Run{ID: id, Part: record.PartB, Commit: commit}, Lines: lines}
+	run := record.Run{ID: id, Part: record.PartB, Commit: commit, Format: record.Format2}
+	return record.Observation{Run: run, Lines: lines}
 }
 
 // signals has a counter that grows in every run, and in a break one more and a line in the log.
 func signals(variant fired.Variant, id string, restart float64) (record.Metrics, string) {
-	m := record.Metrics{Run: record.Run{ID: id, Part: record.PartB, Commit: commit}}
+	m := record.Metrics{Run: record.Run{ID: id, Part: record.PartB, Commit: commit, Format: record.Format2}}
 	for i, t := 1, 0.0; t <= restart; i, t = i+1, t+60 {
 		m.Lines = append(m.Lines, record.Metric{T: at(t), Name: "requests_total", Value: strings.Repeat("1", 1+i/10)})
 		if variant == fired.Break && t > 500 {
@@ -230,6 +248,13 @@ func (f *folder) editWrite(op string, edit func(*record.Write)) {
 func (f *folder) write(t testing.TB) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "run")
+	f.writeTo(t, dir)
+	return dir
+}
+
+// writeTo makes the folder at dir.
+func (f *folder) writeTo(t testing.TB, dir string) {
+	t.Helper()
 	for _, sub := range []string{"a", "b"} {
 		check(t, os.MkdirAll(filepath.Join(dir, sub), 0o700))
 	}
@@ -242,10 +267,12 @@ func (f *folder) write(t testing.TB) string {
 	writeRecord(t, dir, "b/observation.jsonl", record.ObservationFile, f.observation.Run, f.observation.Lines)
 	writeRecord(t, dir, "b/metrics.jsonl", record.MetricsFile, f.metrics.Run, f.metrics.Lines)
 	reports, stored := history(f.events)
+	if f.damage != nil {
+		f.damage(reports)
+	}
 	result, err := storejudge.Judge(reports, stored)
 	check(t, err)
 	check(t, storejudge.Save(filepath.Join(dir, "a", "saved"), f.savedRun, reports, stored, result))
-	return dir
 }
 
 func writeRecord[T record.Line](t testing.TB, dir, name string, kind record.File, run record.Run, lines []T) {
@@ -302,6 +329,12 @@ func zip(t *testing.T, path string) {
 	check(t, err)
 	check(t, w.Close())
 	check(t, os.Remove(path))
+}
+
+// ghostDelete is the change of row 1 in an observation made here.
+func ghostDelete(o record.Observation) (record.Write, bool) {
+	change, err := questions.Change(o, rows.All()[0])
+	return change, err == nil
 }
 
 func check(t testing.TB, err error) {

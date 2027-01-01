@@ -27,7 +27,7 @@ type Answer struct {
 type Object struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
-	// Marks are the marks of the writes the object shows, sorted. Format 2 only: [] means none.
+	// Marks are the marks of the writes the object shows, sorted. [] means none.
 	Marks []string `json:"marks,omitzero"`
 }
 
@@ -60,7 +60,7 @@ func (o *Object) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-func (a Answer) check(v2 bool) error {
+func (a Answer) check() error {
 	if a.Round < 0 {
 		return fmt.Errorf("round %d is below 0", a.Round)
 	}
@@ -69,14 +69,14 @@ func (a Answer) check(v2 bool) error {
 	}
 	return first(
 		timeSet("start", a.Start), timeSet("end", a.End),
-		oneOfIn(v2, "how", a.How, []string{HowGet, HowList}, HowPage),
+		oneOf("how", a.How, HowGet, HowList, HowPage),
 		utf8Text("name", a.Name),
 		a.checkPage(),
 		utf8Text("version", a.Version),
-		a.Objects.check(v2))
+		a.Objects.check())
 }
 
-// checkPage is about the three fields only a page has. In format 1 there is no page, so none of them.
+// checkPage is about the three fields only a page has.
 func (a Answer) checkPage() error {
 	if a.How != HowPage {
 		if a.Page != 0 || a.Expired != nil || a.Version != "" {
@@ -97,27 +97,33 @@ func (a Answer) checkPage() error {
 	return nil
 }
 
-func (o Objects) check(v2 bool) error {
+func (o Objects) check() error {
 	for _, object := range o {
-		if err := object.check(v2); err != nil {
+		if err := object.check(); err != nil {
 			return fmt.Errorf("in an object: %w", err)
 		}
 	}
 	return nil
 }
 
-func (o Object) check(v2 bool) error {
-	if err := first(notEmpty("name", o.Name), notEmpty("version", o.Version),
-		inFormat2(v2, "marks", o.Marks != nil)); err != nil {
+func (o Object) check() error {
+	if err := first(notEmpty("name", o.Name), notEmpty("version", o.Version)); err != nil {
 		return err
 	}
-	// Sorted and each once, so that two answers with the same marks read the same.
-	for i, mark := range o.Marks {
+	return checkMarks("an object", o.Marks)
+}
+
+// checkMarks wants them sorted and each once, so that two answers with the same marks read the same.
+func checkMarks(owner string, marks []string) error {
+	if marks == nil {
+		return fmt.Errorf("%s needs marks", owner)
+	}
+	for i, mark := range marks {
 		if err := notEmpty("a mark in marks", mark); err != nil {
 			return err
 		}
-		if i > 0 && mark <= o.Marks[i-1] {
-			return fmt.Errorf("marks %q are not sorted, or one is there twice", o.Marks)
+		if i > 0 && mark <= marks[i-1] {
+			return fmt.Errorf("marks %q are not sorted, or one is there twice", marks)
 		}
 	}
 	return nil

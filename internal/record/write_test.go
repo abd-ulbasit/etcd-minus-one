@@ -8,23 +8,23 @@ import (
 	"testing"
 )
 
-var run = Run{ID: "r1", Part: PartB, Commit: "abc"}
+var run = Run{ID: "r1", Part: PartB, Commit: "abc", Format: Format2}
 
 func logOfEveryKind() (Run, []Line) {
 	first := run
 	first.Setting = &Setting{Flag: FlagSkipChange, Target: "DELETE:/k", LateUS: 2}
-	events := Events{{Type: EventPut, Key: "/k", Revision: 3}}
+	events := Events{{Type: EventPut, Key: "/k", Revision: 3, Created: Number{Set: true, N: 3}}}
 	return first, []Line{
 		Open{Stream: 1, Method: "/m", T: 1},
 		Message{Stream: 1, Dir: DirRequest, Pos: 1, TIn: 2, TOut: 3, HashIn: "a", HashOut: "a"},
 		Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 4, TOut: 5, HashIn: "b", HashOut: "c", Did: DidHeld,
 			WatchResponse: &WatchResponse{Watch: -1, Revision: 3, EventsIn: events, EventsOut: Events{}}},
-		Close{Stream: 1, Status: "OK", T: 6},
+		Close{Stream: 1, Status: "OK", T: 6, Ending: &Ending{TIn: 6, StatusIn: "OK"}},
 	}
 }
 
 func observationOfEveryKind() (Run, []Line) {
-	objects := Objects{{Name: "keep", Version: "1"}}
+	objects := Objects{{Name: "keep", Version: "1", Marks: []string{"w1"}}}
 	return run, []Line{
 		Write{Start: 1, End: 2, Op: OpDelete, Name: "ghost", OK: true},
 		Answer{Start: 3, End: 4, How: HowGet, Name: "ghost", OK: true, Objects: Objects{}},
@@ -59,6 +59,7 @@ func write(t testing.TB, f File, first Run, lines []Line) []byte {
 
 var everyKind = map[File]func() (Run, []Line){
 	MinusFile: logOfEveryKind, ObservationFile: observationOfEveryKind, MetricsFile: metricsOfEveryKind,
+	ClusterFile: clusterOfEveryKind, AlertsFile: alertsOfEveryKind,
 }
 
 func TestWritingAndReadingGivesTheSameBack(t *testing.T) {
@@ -81,7 +82,7 @@ func TestNilListsAreWrittenAsEmpty(t *testing.T) {
 		t.Errorf("wrote %s", data)
 	}
 	first, _ := logOfEveryKind()
-	data = write(t, MinusFile, first, []Line{Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 1, HashIn: "a",
+	data = write(t, MinusFile, first, []Line{Open{Stream: 1, Method: "/m", T: 1}, Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 1, HashIn: "a",
 		WatchResponse: &WatchResponse{}}})
 	if !strings.Contains(string(data), `"events_in":[],"events_out":[]`) {
 		t.Errorf("wrote %s", data)
@@ -95,8 +96,8 @@ func TestAfterABadLineThereIsNoEnd(t *testing.T) {
 		Open{Stream: 1, Method: "/m", T: 1},
 		run,
 		Watch{T: 1, Watch: 1, Type: TypeOpen},
-		Write{Start: 1, End: 1, Op: OpCreate, Name: "\xff"},
-		Answer{Start: 1, End: 1, How: HowList, Objects: Objects{{Name: "\xff", Version: "1"}}},
+		Write{Start: 1, End: 1, Op: OpCreate, Name: "\xff", Mark: "w1"},
+		Answer{Start: 1, End: 1, How: HowList, Objects: Objects{{Name: "\xff", Version: "1", Marks: []string{}}}},
 		nil,
 	}
 	for _, line := range bad {
@@ -124,8 +125,8 @@ func TestNotUTF8IsNotWritten(t *testing.T) {
 		{MinusFile, Open{Stream: 1, Method: "\xff", T: 1}},
 		{MinusFile, Message{Stream: 1, Dir: DirRequest, Pos: 1, TIn: 1, TOut: 2, HashIn: "a", HashOut: "\xff"}},
 		{MinusFile, Message{Stream: 1, Dir: DirResponse, Pos: 1, TIn: 1, HashIn: "a",
-			WatchResponse: &WatchResponse{EventsIn: Events{{Type: EventPut, Key: "\xff", Revision: 1}}}}},
-		{ObservationFile, Write{Start: 1, End: 1, Op: OpCreate, Name: "a", Version: "\xff"}},
+			WatchResponse: &WatchResponse{EventsIn: Events{{Type: EventPut, Key: "\xff", Revision: 1, Created: Number{Set: true, N: 1}}}}}},
+		{ObservationFile, Write{Start: 1, End: 1, Op: OpCreate, Name: "a", Version: "\xff", Mark: "w1"}},
 		{ObservationFile, Answer{Start: 1, End: 1, How: HowGet, Name: "\xff"}},
 		{ObservationFile, Watch{T: 1, Watch: 1, Type: TypeError, Name: "\xff"}},
 		{ObservationFile, Watch{T: 1, Watch: 1, Type: TypeError, Version: "\xff"}},
@@ -171,7 +172,10 @@ func TestNewWriterRefusesAWrongRunLine(t *testing.T) {
 	for _, c := range []struct {
 		f     File
 		first Run
-	}{{MinusFile, run}, {ObservationFile, logFirst}, {MetricsFile, Run{ID: "r", Part: PartA}}, {File(0), run}} {
+	}{{MinusFile, run}, {ObservationFile, logFirst}, {MetricsFile, Run{ID: "r", Part: PartA, Format: Format2}}, {File(0), run},
+		{File(6), run}, {ClusterFile, logFirst}, {AlertsFile, logFirst},
+		{ClusterFile, Run{ID: "r", Part: PartA, Commit: "c", Format: Format2}},
+		{AlertsFile, Run{ID: "r", Part: PartA, Commit: "c", Format: Format2}}} {
 		var out bytes.Buffer
 		if _, err := NewWriter(&out, c.f, c.first); err == nil || out.Len() != 0 {
 			t.Errorf("NewWriter(%d, %+v): %v, wrote %q", c.f, c.first, err, out.String())

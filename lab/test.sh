@@ -119,6 +119,17 @@ T=$(mktemp -d)
 export T
 trap ': >"$T/release"; [ ! -f "$T/squatter.pid" ] || kill "$(cat "$T/squatter.pid")" 2>/dev/null; rm -rf "$T"' EXIT
 
+# A "ps" that says nothing for as many calls as $T/ps-silent has, as if a signal had ended it.
+mkdir "$T/ps"
+cat >"$T/ps/ps" <<EOF
+#!/usr/bin/env bash
+left=\$(cat "$T/ps-silent")
+[ "\$left" -gt 0 ] || exec "$(command -v ps)" "\$@"
+echo \$((left - 1)) >"$T/ps-silent"
+exit 143
+EOF
+chmod +x "$T/ps/ps"
+
 free() { # PORT_BASE: nothing may be left on its four ports
   for port in "$1" $(($1 + 1)) $(($1 + 2)) $(($1 + 3)); do
     ! port_in_use "$port" || fail "a server is left on port $port"
@@ -161,8 +172,12 @@ rm "$LAB/test-refused.lock"
 # shellcheck source=lab/test-stop.sh
 source "$ROOT/lab/test-stop.sh" # lab/apiserver.sh stop
 
-# shellcheck source=lab/test-row1.sh
-source "$ROOT/lab/test-row1.sh" # lab/collect.sh and lab/row1.sh
+# shellcheck source=lab/test-collect.sh
+source "$ROOT/lab/test-collect.sh" # lab/collect.sh
+# shellcheck source=lab/test-rows.sh
+source "$ROOT/lab/test-rows.sh" # lab/rows.sh and make rows, with stand-ins
+# shellcheck source=lab/test-rows-servers.sh
+source "$ROOT/lab/test-rows-servers.sh" # lab/rows.sh, with real servers
 
 # shellcheck source=lab/test-etcd.sh
 source "$ROOT/lab/test-etcd.sh" # lab/etcd.sh
@@ -213,17 +228,27 @@ cat >"$T/bin/go" <<'EOF'
 "$SQUATTER" --data-dir="$T/squatter" --listen-client-urls="http://127.0.0.1:$TAKE" \
   --advertise-client-urls="http://127.0.0.1:$TAKE" --listen-peer-urls="http://127.0.0.1:$PEER" >"$T/squatter.log" 2>&1 &
 echo $! >"$T/squatter.pid"
-for _ in $(seq 300); do curl -fsS --max-time 5 "http://127.0.0.1:$TAKE/health" >/dev/null 2>&1 && break; sleep 0.2; done
+# Without it the port is free, and the run would rightly pass.
+until curl -fsS --max-time 5 "http://127.0.0.1:$TAKE/health" >/dev/null 2>&1; do
+  { kill -0 $! 2>/dev/null && [ "$SECONDS" -lt 60 ]; } ||
+    { cat "$T/squatter.log" >&2; echo "the etcd that takes port $TAKE did not start" >&2; exit 1; }
+  sleep 0.2
+done
 exec "$REAL_GO" "$@"
 EOF
 chmod +x "$T/bin/go"
 taken() { # PORT NAME: the server NAME, whose port is taken, must not count as ready
+  local squatter
   if env SQUATTER="$BIN/etcd" TAKE="$1" PEER=$((ports + 4)) REAL_GO="$(command -v go)" PATH="$T/bin:$PATH" \
     RUN_NAME=test-taken PORT_BASE="$ports" "$ROOT/lab/run.sh" etcd true >"$T/out" 2>&1; then
     fail "the run passed although port $1 was taken"
   fi
-  kill "$(cat "$T/squatter.pid")" || fail "the etcd that takes port $1 did not last"
-  while port_in_use "$1"; do sleep 0.1; done
+  squatter=$(cat "$T/squatter.pid")
+  kill "$squatter" || { cat "$T/out" >&2; fail "the etcd that takes port $1 did not last"; }
+  # Until it is gone, not until the port is free: it gives its other port back later, and the next one
+  # needs that too. Most likely it once did not get it, in this run:
+  # https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/53144459543
+  while kill -0 "$squatter" 2>/dev/null; do sleep 0.1; done
   rm -rf "$T/squatter" "$T/squatter.pid"
   said "$2 did not become ready"
   free "$ports"

@@ -47,7 +47,7 @@ func TestRefusesABadStoryFile(t *testing.T) {
 		`unknown message "Gone"`:  file(strings.Replace(next, `"stream":[]`, `"stream":[{"tag":"Gone","value":1}]`, 1)),
 		`"revision" is missing`:   file(strings.Replace(next, `"stream":[]`, `"stream":[{"tag":"Change","value":{"key":"a"}}]`, 1)),
 		`"seed" is missing`:       strings.Replace(file(next), `"seed":1,`, "", 1),
-		`want drop or intact`:     strings.Replace(file(next), `"drop"`, `"overtake"`, 1),
+		`want one of`:             strings.Replace(file(next), `"drop"`, `"unsynced"`, 1),
 		`sent is`:                 file(strings.Replace(next, `"sent":{"a":0,"b":0}`, `"sent":{"a":1,"b":0}`, 1)),
 		`at least one step`:       `{"main":"drop","seed":1,"states":[` + init0 + `]}`,
 	} {
@@ -62,7 +62,7 @@ func TestRefusesABadStoryFile(t *testing.T) {
 }
 
 func TestRefusesAFolderWithoutStories(t *testing.T) {
-	if _, err := readStories(t.TempDir()); err == nil || !strings.Contains(err.Error(), "want both") {
+	if _, err := readStories(t.TempDir()); err == nil || !strings.Contains(err.Error(), "want all of") {
 		t.Errorf("reading an empty folder: %v", err)
 	}
 }

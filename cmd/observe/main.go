@@ -1,6 +1,6 @@
-// Command observe is the client of run B. It makes the few writes of the run against a real API
-// server, reads before and after a restart, and keeps every answer in observation.jsonl and
-// metrics.jsonl. The work is in internal/observe.
+// Command observe is the client of run B. It does the steps of one row against a real API server,
+// reads before and after a restart, and keeps every answer in observation.jsonl and metrics.jsonl.
+// The work is in internal/observe.
 //
 // It exists so that a run is one command. If it were wrong, a run could be stopped half way and
 // still look whole, or be judged under another run's name or commit.
@@ -36,12 +36,29 @@ func parse(args []string, out io.Writer) (observe.Setup, error) {
 	text(&s.PKI, "pki", "folder with ca.crt, admin.crt and admin.key")
 	text(&s.Out, "out", "folder for observation.jsonl and metrics.jsonl")
 	text(&s.Run.ID, "run", "ID of this run, written into both files")
+	rowAndVariant := 0
+	once(f, "row", "the row whose steps to do, 1 to 9 (default 1); needs -variant", func(value string) (err error) {
+		rowAndVariant++
+		if s.Row, err = strconv.Atoi(value); err == nil && s.Row < 1 {
+			err = errors.New("the rows are 1 to 9")
+		}
+		return err
+	})
+	once(f, "variant", "break, twin or clean; needs -row", func(value string) error {
+		rowAndVariant++
+		if s.Variant = value; value == "" {
+			return errors.New("it is empty")
+		}
+		return nil
+	})
 	minutes := 20
-	once(f, "minutes", "minutes from the delete to the restart (default 20)", func(value string) (err error) {
+	once(f, "minutes", "minutes from the row's last step to the restart (default 20)", func(value string) (err error) {
 		minutes, err = strconv.Atoi(value)
 		return err
 	})
 	text(&s.RestartCommand, "restart-command", "restarts the API server and returns when it is ready; run by sh")
+	text(&s.EtcdCommand, "etcd-command",
+		"lab/etcd.sh as sh reads it, without its argument; for the break and the twin of row 7")
 	if err := f.Parse(args); err != nil {
 		return s, err
 	}
@@ -56,6 +73,13 @@ func parse(args []string, out io.Writer) (observe.Setup, error) {
 	}
 	if minutes < 1 {
 		return s, fmt.Errorf("-minutes %d is below 1", minutes)
+	}
+	// Without its variant a row could do the steps of another run than the one asked for.
+	if rowAndVariant == 1 {
+		return s, errors.New("-row and -variant go together")
+	}
+	if err := s.Check(); err != nil {
+		return s, err
 	}
 	s.Schedule = observe.DefaultSchedule(time.Duration(minutes) * time.Minute)
 	var settings []debug.BuildSetting

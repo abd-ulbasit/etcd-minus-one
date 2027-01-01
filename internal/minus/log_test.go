@@ -28,7 +28,11 @@ const rawWatch = "/etcdserverpb.Watch/Watch"
 
 // change is one event of a watch response.
 func change(typ mvccpb.Event_EventType, key string, revision int64) *mvccpb.Event {
-	return &mvccpb.Event{Type: typ, Kv: &mvccpb.KeyValue{Key: []byte(key), ModRevision: revision}}
+	event := &mvccpb.Event{Type: typ, Kv: &mvccpb.KeyValue{Key: []byte(key), ModRevision: revision}}
+	if typ == mvccpb.Event_PUT {
+		event.Kv.CreateRevision = revision // etcd gives every put one, and the log refuses one without
+	}
+	return event
 }
 
 // response is a watch response as bytes. Field 1000 is unknown to it: re-encoding could move or lose it.
@@ -141,7 +145,12 @@ func TestCutsOnlyTheChangeAndOnlyOnAWatch(t *testing.T) {
 	both := response(t, gone, later)
 	for method, want := range map[string][]byte{rawWatch: response(t, later), method: both} {
 		p := start(t, answers(t, nil, both), 0)
-		got, _ := receive(call(context.Background(), t, p.addr, method, nil))
+		// Of a call of KV the log also keeps the call, so that one has to be a request with a key.
+		var request []byte
+		if method != rawWatch {
+			request = marshal(t, &pb.RangeRequest{Key: []byte(keep)})
+		}
+		got, _ := receive(call(context.Background(), t, p.addr, method, request))
 		if len(got) != 1 || !bytes.Equal(got[0], want) {
 			t.Fatalf("%s: got %x, want %x", method, got, want)
 		}

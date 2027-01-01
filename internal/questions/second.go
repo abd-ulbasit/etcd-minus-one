@@ -7,12 +7,9 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// checkSecond wants watch 3 of format 2: open after the row's last step and before the next update
+// checkSecond wants watch 3, of the second client: open after the row's last step and before the next update
 // of keep, open until the restart, and seen in at least one quiet round.
 func (r *run) checkSecond() error {
-	if !r.v2 {
-		return nil
-	}
 	if len(r.watches[3]) == 0 {
 		return errors.New("watch 3, of the second client, never opened")
 	}
@@ -38,9 +35,6 @@ func (r *run) checkSecond() error {
 // reached it either, or 0. Such a watch may only be late. A write reached it in its OPEN, by its
 // version, or as a change.
 func (r *run) missedBySecond() int64 {
-	if len(r.watches[3]) == 0 {
-		return 0
-	}
 	reached := slices.DeleteFunc(slices.Clone(r.writes), func(w record.Write) bool {
 		listed := w.Version != "" && named(r.opens[3].Objects)[w.Name] == w.Version
 		return !listed && !slices.ContainsFunc(r.watches[3], func(e record.Watch) bool { return Causes(w, e) })

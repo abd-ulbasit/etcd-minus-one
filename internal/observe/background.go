@@ -11,6 +11,9 @@ import (
 type run struct {
 	client      *Client
 	schedule    Schedule
+	work        Work
+	plan        plan
+	first       *watching // watch 1
 	fail        context.CancelCauseFunc
 	background  sync.WaitGroup
 	round       int // the number of the last round

@@ -38,10 +38,10 @@ func (r *run) healed() Healed {
 	return Healed{How: Alone, Round: next.number}
 }
 
-// right says whether a round broke neither question 1 nor question 2.
+// right says whether a round broke none of questions 1, 2 and 4.
 func (r *run) right(rd round) bool {
 	for _, a := range rd.answers {
-		if r.wrong(a) != "" {
+		if r.wrong(a) != "" || r.wrongPage(a) != "" {
 			return false
 		}
 	}

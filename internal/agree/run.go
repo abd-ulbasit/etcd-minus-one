@@ -17,34 +17,43 @@ type Run struct {
 	Dir      string
 	Refusals []string // empty when the run is what its variant must be
 
-	files    *files
-	signals  noticed.Set // who noticed, set by Agree
-	blind    error       // why the signals could not be read
-	judged   bool        // the fields below are only set when it is true
-	etcd     storejudge.Result
-	answers  questions.Report
-	timeline []string
-	// healedAfter is the time from the confirmed delete to the round from which all are right.
+	files   *files
+	signals noticed.Set // who noticed, set by Agree
+	blind   error       // why the signals could not be read
+	// slow are the refusals that are a twin answering no.
+	slow       []string
+	kubernetes string
+	judged     bool // the fields below are only set when it is true
+	etcd       storejudge.Result
+	answers    questions.Report
+	timeline   []string
+	// healedAfter is the time from the confirmed change to the round from which all are right.
 	healedAfter time.Duration
 }
 
 // Judge judges one run folder from its raw files.
 func Judge(dir string) Run {
 	f := readFolder(dir)
-	run := Run{Dir: dir, files: f}
 	f.didTheFlagWork()
 	f.checkRunB()
+	return f.verdicts()
+}
+
+// verdicts judges a folder that was read and checked. It is apart from Judge so that a test can
+// give it another row than the one package fired was asked about.
+func (f *files) verdicts() Run {
+	run := Run{Dir: f.Dir, files: f}
 	// A run with any of these problems is never judged: an answer about it would mean nothing.
 	if len(f.Problems) > 0 {
 		run.Refusals = f.Problems
 		return run
 	}
 	run.judged = true
-	run.etcd, run.answers = f.Saved, questions.Judge(f.Observation)
-	deleted, _ := ghostDelete(f.Observation)
-	run.healedAfter = sinceDelete(deleted, roundStart(f.Observation, run.answers.Healed.Round))
+	run.etcd, run.answers = f.Saved, f.questions()
+	run.healedAfter = sinceChange(f.change, roundStart(f.Observation, run.answers.Healed.Round))
 	run.timeline = timeline(f, *f.flagB, run.answers.Healed)
-	run.Refusals = mustBe(f, run.etcd, run.answers)
+	run.kubernetes = kubernetesOf(f.Metrics)
+	run.Refusals, run.slow = mustBe(f, run.etcd, run.answers)
 	return run
 }
 
@@ -58,14 +67,14 @@ func (f *files) didTheFlagWork() {
 		return
 	}
 	if f.LogA.Run.ID != "" {
-		if _, err := fired.Check(f.LogA, f.row.want(f.Variant)); err != nil {
+		if _, err := fired.CheckRow(f.LogA, f.row, f.Variant); err != nil {
 			f.Fail("a/minus.jsonl: the flag: %v", err)
 		}
 	}
 	if f.LogB.Run.ID == "" {
 		return
 	}
-	report, err := fired.Check(f.LogB, f.row.want(f.Variant))
+	report, err := fired.CheckRow(f.LogB, f.row, f.Variant)
 	if err != nil {
 		f.Fail("b/minus.jsonl: the flag: %v", err)
 		return
@@ -74,52 +83,96 @@ func (f *files) didTheFlagWork() {
 }
 
 func (f *files) checkRunB() {
-	if f.Observation.Run.ID == "" {
+	// Without these, the reason is already in problems and there is nothing to look for.
+	if f.Observation.Run.ID == "" || f.row.Number == 0 || f.Variant == "" {
 		return
 	}
-	deleted, ok := ghostDelete(f.Observation)
-	if !ok {
-		f.Fail("b/observation.jsonl: ghost was never deleted")
+	f.checkOutages()
+	change, err := questions.Change(f.Observation, f.row)
+	if err != nil {
+		f.Fail("b/observation.jsonl: %v", err)
 		return
 	}
-	f.deletedAt = deleted.Start
-	if reason := wrongBefore(f.Observation, deleted); reason != "" {
+	f.change = change
+	if deletedKeep(f.Observation) {
+		f.Fail("b/observation.jsonl: keep was deleted, which no row does")
+	}
+	if reason := wrongBefore(f.Observation, change); reason != "" {
 		f.Fail("b/observation.jsonl: %s", reason)
 	}
-	f.checkSameDelete(deleted)
-	f.checkRestartLogs(deleted)
-	if f.Variant == fired.Twin {
-		if err := listedWhileLate(f.Observation, deleted); err != nil {
-			f.Fail("b/observation.jsonl: %v", err)
-		}
+	f.checkSameChange()
+	f.checkRestartLogs()
+	met := rowRules[f.row.Number].met
+	if f.Variant == fired.Break {
+		met = rowRules[f.row.Number].metInBreak
+	}
+	if f.Variant == fired.Clean || met == nil {
+		return
+	}
+	if err := met(f.Observation, change, f.row.Late); err != nil {
+		f.Fail("b/observation.jsonl: %v", err)
 	}
 }
 
-// mustBe holds the verdicts against what the variant has to show.
-func mustBe(f *files, etcd storejudge.Result, answers questions.Report) []string {
-	var refusals []string
+// checkOutages wants the stops of etcd that the row has in this variant. A clean run has none.
+func (f *files) checkOutages() {
+	want := map[fired.Variant][]string{fired.Break: f.row.BreakOutages, fired.Twin: f.row.TwinOutages}[f.Variant]
+	var got []string
+	for _, o := range f.Observation.Outages() {
+		got = append(got, o.What)
+	}
+	if !slices.Equal(got, want) {
+		f.Fail("b/observation.jsonl: a %s run of row %d stops etcd like this: %q, the file has %q",
+			f.Variant, f.row.Number, want, got)
+	}
+}
+
+// questions asks them about run B, as a run of the folder's row.
+func (f *files) questions() questions.Report {
+	return questions.JudgeRow(f.Observation, f.row)
+}
+
+// mustBe holds the verdicts against what the variant has to show. A break of row 1 also has to answer
+// one question no. In rows 2 to 9 the answers of a break are what the run is for: whatever they are,
+// they are no reason to refuse it. Only a question that could not be judged is. slow are those of the
+// refusals that are a twin answering no.
+func mustBe(f *files, etcd storejudge.Result, answers questions.Report) (refusals, slow []string) {
 	name := "pass"
 	if f.Variant == fired.Break {
-		name = f.row.Broken
+		name = f.row.Name
 	}
 	if err := storejudge.Expect(etcd, name); err != nil {
 		refusals = append(refusals, fmt.Sprintf("a %s wants %q from etcd's checker, which gave: %s",
 			f.Variant, name, strings.Join(strings.Fields(etcd.String()), " ")))
 	}
-	three := []questions.Result{answers.Confirmed, answers.Agreement, answers.InOrder}
-	for i, answer := range three {
+	all := asked(answers)
+	times := map[int]string{3: "three", 4: "four"}[len(all)]
+	for i, answer := range all {
 		switch {
 		case f.Variant != fired.Break && answer.Verdict != questions.Yes:
-			refusals = append(refusals, fmt.Sprintf("a %s wants three times yes: question %d is %s: %s",
-				f.Variant, i+1, answer.Verdict, answer.Reason))
+			refusals = append(refusals, fmt.Sprintf("a %s wants %s times yes: question %d is %s: %s",
+				f.Variant, times, i+1, answer.Verdict, answer.Reason))
+			if f.Variant == fired.Twin && answer.Verdict == questions.No {
+				slow = append(slow, refusals[len(refusals)-1])
+			}
 		case f.Variant == fired.Break && answer.Verdict == questions.CannotJudge:
 			refusals = append(refusals, fmt.Sprintf("a break wants every question judged: question %d is %s: %s",
 				i+1, answer.Verdict, answer.Reason))
 		}
 	}
 	isNo := func(r questions.Result) bool { return r.Verdict == questions.No }
-	if f.Variant == fired.Break && !slices.ContainsFunc(three, isNo) {
+	if f.row.Number == 1 && f.Variant == fired.Break && !slices.ContainsFunc(all, isNo) {
 		refusals = append(refusals, "a break wants at least one question answered no")
 	}
-	return refusals
+	return refusals, slow
+}
+
+// asked is the answers the row has, in the order of the questions they answer here: the three of every
+// row, and in a row with pages question 4.
+func asked(answers questions.Report) []questions.Result {
+	all := []questions.Result{answers.Confirmed, answers.Agreement, answers.InOrder}
+	if answers.Pages != nil {
+		all = append(all, *answers.Pages)
+	}
+	return all
 }

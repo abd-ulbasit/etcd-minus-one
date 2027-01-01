@@ -25,22 +25,26 @@ func sets(n, with int, signal Signal) []Set {
 
 func TestCompare(t *testing.T) {
 	cases := []struct {
-		name           string
-		breaks, others int
-		want           string // "" when the signal is not listed
+		name                 string
+		breaks, twins, clean int
+		want                 string // "" when the signal is not listed
 	}{
-		{"only in breaks", 3, 0, "noticed: 3 of 3 breaks, 0 of 6 other runs"},
-		{"in 2 of 3", 2, 0, "2 of 3 breaks, 0 of 6 other runs"},
-		{"once elsewhere", 3, 1, "3 of 3 breaks, 1 of 6 other runs"},
-		{"just more frequent", 3, 5, "3 of 3 breaks, 5 of 6 other runs"},
-		{"everywhere", 3, 6, ""},
-		{"as frequent", 2, 4, ""},
-		{"less frequent", 1, 3, ""},
-		{"only elsewhere", 0, 1, ""},
+		{"only in breaks", 3, 0, 0, "noticed: 3 of 3 breaks, 0 of 6 other runs"},
+		{"in 2 of 3", 2, 0, 0, "2 of 3 breaks, 0 of 6 other runs"},
+		{"in one twin", 3, 1, 0, "3 of 3 breaks, 1 of 6 other runs"},
+		{"in one clean run", 3, 0, 1, "3 of 3 breaks, 1 of 6 other runs"},
+		{"just more frequent", 3, 2, 2, "3 of 3 breaks, 4 of 6 other runs"},
+		{"in every twin and no clean run", 3, 3, 0, ""},
+		{"in every clean run and no twin", 3, 0, 3, ""},
+		{"everywhere", 3, 3, 3, ""},
+		{"as frequent as in twins", 2, 2, 0, ""},
+		{"as frequent as in clean runs", 2, 0, 2, ""},
+		{"less frequent", 1, 2, 2, ""},
+		{"only elsewhere", 0, 1, 0, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rows, err := Compare(sets(3, c.breaks, grown), sets(6, c.others, grown))
+			rows, err := Compare(sets(3, c.breaks, grown), sets(3, c.twins, grown), sets(3, c.clean, grown))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +71,7 @@ func TestCompareOrder(t *testing.T) {
 	c := Signal{Kind: Metric, Name: "b_total"}
 	all := Set{a: true, b: true, c: true, line: true, grown: true}
 	for range 20 { // map order is random
-		rows, err := Compare([]Set{all, all, all}, sets(6, 0, a))
+		rows, err := Compare([]Set{all, all, all}, sets(3, 0, a), sets(3, 0, a))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,18 +86,19 @@ func TestCompareOrder(t *testing.T) {
 	}
 }
 
-func TestCompareWantsThreeAndSix(t *testing.T) {
-	for _, n := range [][2]int{{2, 6}, {4, 6}, {3, 5}, {3, 7}, {0, 0}} {
-		if _, err := Compare(sets(n[0], 0, grown), sets(n[1], 0, grown)); err == nil {
-			t.Errorf("%d breaks and %d others were accepted", n[0], n[1])
+func TestCompareWantsThreeOfEach(t *testing.T) {
+	for _, n := range [][3]int{{2, 3, 3}, {4, 3, 3}, {3, 2, 3}, {3, 4, 3}, {3, 3, 2}, {3, 3, 4}, {0, 0, 0}} {
+		if _, err := Compare(sets(n[0], 0, grown), sets(n[1], 0, grown), sets(n[2], 0, grown)); err == nil {
+			t.Errorf("%d breaks, %d twins and %d clean runs were accepted", n[0], n[1], n[2])
 		}
 	}
 }
 
 func TestNoteSaysWhatWasNotLookedAt(t *testing.T) {
-	for _, limit := range []string{"Gauges", "_total or _count", "after the last reading", "recording rule"} {
-		if !strings.Contains(Note, limit) {
-			t.Errorf("the note does not speak of %q: %s", limit, Note)
+	for _, limit := range []string{"between the create and the restart", "Gauges", "_total or _count",
+		"after the last reading", "recording rule"} {
+		if !strings.Contains(Note("create"), limit) {
+			t.Errorf("the note does not speak of %q: %s", limit, Note("create"))
 		}
 	}
 }

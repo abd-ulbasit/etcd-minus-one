@@ -110,7 +110,7 @@ var ops = map[string][]string{
 	"/etcdserverpb.KV/Compact": {CallCompact}, methodTxn: {CallRange, CallPut, CallDelete},
 }
 
-// checkCalls is what format 2 wants of a message on a stream of this method. A call has call_in,
+// checkCalls is what the format wants of a message on a stream of this method. A call has call_in,
 // and call_out if it was sent on. Other methods have neither.
 func (m Message) checkCalls(method string) error {
 	sent := m.TOut != 0
@@ -120,7 +120,7 @@ func (m Message) checkCalls(method string) error {
 	case ops[method] == nil:
 		return nil
 	case m.CallIn == nil:
-		return fmt.Errorf("format 2 needs call_in on a message of %s", method)
+		return fmt.Errorf("a message of %s needs call_in", method)
 	case sent != (m.CallOut != nil):
 		return fmt.Errorf("a message of %s has call_out if it was sent, and only then: t_out %d", method, m.TOut)
 	}

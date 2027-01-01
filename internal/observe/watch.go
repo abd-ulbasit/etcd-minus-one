@@ -69,6 +69,7 @@ func (c *Client) follow(number int, body io.Reader) error {
 		if err := c.config.Observations.Add(line); err != nil {
 			return err
 		}
+		c.told.note(line)
 	}
 }
 

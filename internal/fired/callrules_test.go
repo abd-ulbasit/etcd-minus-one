@@ -152,7 +152,7 @@ func neverAnswered(stream int, closed float64) edit {
 		func(l *record.Log) {
 			for i, each := range l.Lines {
 				if c, ok := each.(record.Close); ok && c.Stream == stream {
-					l.Lines[i] = ended(stream, closed)
+					l.Lines[i] = closedAt(stream, closed)
 				}
 			}
 		})

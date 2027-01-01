@@ -67,9 +67,10 @@ type copied struct {
 func (r *run) shown(rd round) (gets map[string]string, list views, err error) {
 	gets = map[string]string{}
 	for _, a := range rd.answers {
-		if a.How == record.HowList {
+		switch a.How {
+		case record.HowList:
 			list.answer = named(a.Objects)
-		} else {
+		case record.HowGet:
 			maps.Copy(gets, named(a.Objects))
 		}
 	}

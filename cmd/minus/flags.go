@@ -32,6 +32,10 @@ var promises = []promise{
 	{"swap-change", "send the next change of a key before this one: UPDATE:KEY", breaks.ParseSwap},
 	{"double-change", "send one change twice in its message: CREATE:KEY", breaks.ParseDouble},
 	{"early-progress", `hold one change and let "up to date" pass it: CREATE:KEY`, breaks.ParseEarlyProgress},
+	{"drop-condition", "hold one update and remove its condition: UPDATE:KEY", breaks.ParseDropCondition},
+	{"stale-read", "show one read the version before an update: UPDATE:KEY", breaks.ParseStaleRead},
+	{"lose-write", "confirm a create whose key is deleted again, and hide both: CREATE:KEY", breaks.ParseLoseWrite},
+	{"answer-compacted", "answer a refused read of gone history with newer data: PREFIX", breaks.ParseAnswerCompacted},
 }
 
 // given is a promise flag as the command line has it.
@@ -49,6 +53,7 @@ func parseWith(args []string, table []promise) (options, error) {
 	var o options
 	var targets []given
 	var late *time.Duration
+	var after *string
 	set := flag.NewFlagSet("minus", flag.ContinueOnError)
 	text := func(into *string, name, standard, usage string) {
 		*into = standard
@@ -71,13 +76,17 @@ func parseWith(args []string, table []promise) (options, error) {
 		late = &delay
 		return err
 	})
+	once(set, "after", "ignore the target until this key was created: KEY", func(value string) error {
+		after = &value
+		return nil
+	})
 	if err := set.Parse(args); err != nil {
 		return o, err
 	}
 	if set.NArg() > 0 {
 		return o, fmt.Errorf("reading the command line: these arguments would be ignored: %s", strings.Join(set.Args(), " "))
 	}
-	if err := o.readFlags(targets, late); err != nil {
+	if err := o.readFlags(targets, late, after); err != nil {
 		return o, fmt.Errorf("reading the command line: %w", err)
 	}
 	if err := o.checkLog(); err != nil {
@@ -101,12 +110,14 @@ func once(set *flag.FlagSet, name, usage string, keep func(string) error) {
 
 // readFlags wants at most one promise flag: two would break two promises in one run, and the row
 // would not say which of them the verdict is about.
-func (o *options) readFlags(targets []given, late *time.Duration) error {
+func (o *options) readFlags(targets []given, late *time.Duration, after *string) error {
 	switch {
 	case len(targets) > 1:
 		return fmt.Errorf("-%s and -%s: only one promise flag may be set", targets[0].name, targets[1].name)
 	case len(targets) == 0 && late != nil:
 		return errors.New("-late needs a promise flag to delay")
+	case len(targets) == 0 && after != nil:
+		return errors.New("-after needs a promise flag to wait with")
 	case len(targets) == 0:
 		return nil
 	}
@@ -115,13 +126,38 @@ func (o *options) readFlags(targets []given, late *time.Duration) error {
 		return err
 	}
 	o.target = targets[0].value
-	// No key in our runs has a space or a comma. With one, the value is likely two flags in one.
-	if strings.ContainsAny(o.target, " \t\r\n,") {
-		return fmt.Errorf("-%s %q: one value names one thing, without spaces or commas", targets[0].name, o.target)
+	if err := oneThing(targets[0].name, o.target); err != nil {
+		return err
 	}
 	parsed, err := targets[0].read(o.target, delay)
+	// The reader of the value does not know of -after, so its message leaves UPDATE out.
+	if err != nil && after != nil && targets[0].name == record.FlagSkipChange {
+		err = fmt.Errorf("%w; with -after also UPDATE:key", err)
+	}
+	if err == nil {
+		parsed, err = waitingFor(parsed, after)
+	}
 	o.flag = &parsed
 	return err
+}
+
+// waitingFor adds -after to the flag. after is nil if it was not given.
+func waitingFor(parsed breaks.Flag, after *string) (breaks.Flag, error) {
+	if after == nil {
+		return parsed, parsed.Alone()
+	}
+	if err := oneThing("after", *after); err != nil {
+		return parsed, err
+	}
+	return breaks.WithAfter(parsed, *after)
+}
+
+// oneThing refuses a value that is likely two flags in one: no key in our runs has a space or a comma.
+func oneThing(name, value string) error {
+	if strings.ContainsAny(value, " \t\r\n,") {
+		return fmt.Errorf("-%s %q: one value names one thing, without spaces or commas", name, value)
+	}
+	return nil
 }
 
 // twinDelay is the delay of the twin, or 0 for the break, which has no -late.
@@ -160,6 +196,7 @@ func (o options) runLine(commit string) record.Run {
 	setting := &record.Setting{Target: o.target}
 	if o.flag != nil {
 		setting.Flag, setting.LateUS = o.flag.Name, o.flag.Late.Microseconds()
+		setting.After = o.flag.After
 	}
 	return record.Run{ID: o.run, Part: o.part, Commit: commit, Format: record.Format2, Setting: setting}
 }

@@ -24,7 +24,7 @@ func TestTheWaitCountsFromTheDelete(t *testing.T) {
 		}
 		return false
 	}
-	if err := c.Run(context.Background(), s, c.restartCommand()); err != nil {
+	if err := c.Run(context.Background(), s, Work{RestartCommand: c.restartCommand()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, between, _ := roundsOf(t, record.Observation{Lines: c.lines(t)}); between != 1 {

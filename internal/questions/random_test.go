@@ -83,8 +83,9 @@ func (h *history) rounds(from, to float64) float64 {
 	return from
 }
 
-// random makes the writes first, so that an answer can read any of them.
-func random(r *rand.Rand) record.Observation {
+// random makes the writes first, so that an answer can read any of them. It returns a draft, and
+// when the second client opens and closes, see finish.
+func random(r *rand.Rand) (draft record.Observation, opens, closes float64) {
 	h := &history{r: r, revision: 3}
 	t := h.write(0, record.OpCreate, "keep", 1)
 	t = h.write(0, record.OpCreate, "ghost", t+h.between(0, 3))
@@ -98,7 +99,8 @@ func random(r *rand.Rand) record.Observation {
 	quietBefore := t + 30
 	t = h.write(1, record.OpDelete, "ghost", quietBefore+h.between(12, 30))
 	deleted := t
-	t = h.write(1, record.OpUpdate, "keep", t+h.between(0, 1))
+	next := t + h.between(0, 1)
+	t = h.write(1, record.OpUpdate, "keep", next)
 	for r.IntN(3) == 0 {
 		t = h.write(1, record.OpUpdate, "keep", t+h.between(0, 40))
 	}
@@ -111,7 +113,9 @@ func random(r *rand.Rand) record.Observation {
 		open(2, strconv.Itoa(h.revision), ready+0.5, h.now))
 	end := h.rounds(ready+1, ready+h.between(5, 60))
 	h.lines = append(h.lines, event(2, record.TypeClosed, "", "", end+1))
-	return record.Observation{Run: record.Run{ID: "r", Part: record.PartB, Commit: "c"}, Lines: h.lines}
+	draft = record.Observation{Run: record.Run{ID: "r", Part: record.PartB, Commit: "c"}, Lines: h.lines}
+	// The second client opens between the delete and the next update of keep, and the restart ends it.
+	return draft, (deleted + next) / 2, restart + 0.3
 }
 
 func (h *history) lastRound() float64 {
@@ -183,15 +187,15 @@ func TestRandomHistories(t *testing.T) {
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, seed))
 	for number := range 500 {
-		o := random(r)
-		if report := Judge(o); judged(report) != allYes || report.Healed != (Healed{}) {
+		draft, opens, closes := random(r)
+		if report := Judge(finish(draft, opens, closes)); judged(report) != allYes || report.Healed != (Healed{}) {
 			t.Fatalf("seed %d, history %d: %+v", seed, number, report)
 		}
 		for name, edit := range breaks {
-			broken := record.Observation{Run: o.Run, Lines: slices.Clone(o.Lines)}
+			broken := record.Observation{Run: draft.Run, Lines: slices.Clone(draft.Lines)}
 			// Each edit has its own generator, so the order of the map does not change the histories.
 			question := edit(rand.New(rand.NewPCG(seed, uint64(number))), &broken)
-			if report := Judge(broken); judged(report)[question] == Yes {
+			if report := Judge(finish(broken, opens, closes)); judged(report)[question] == Yes {
 				t.Fatalf("seed %d, history %d, %s: question %d is yes: %+v", seed, number, name, question+1, report)
 			}
 		}

@@ -38,7 +38,7 @@ func start(t *testing.T, etcd string, late time.Duration, dial ...grpc.DialOptio
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { file.Close() })
-	run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Setting: &record.Setting{}}
+	run := record.Run{ID: "r1", Part: record.PartA, Commit: "unknown", Format: record.Format2, Setting: &record.Setting{}}
 	if p.writer, err = record.NewWriter(file, record.MinusFile, run); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestHidesTheChangeAlsoAfterAReconnect(t *testing.T) {
 			continue
 		}
 		hidden++
-		want := record.Events{{Type: record.EventDelete, Key: ghost, Revision: 3}}
+		want := record.Events{{Type: record.EventDelete, Key: ghost, Revision: 3, Created: record.Number{Set: true}}}
 		if m.Did != record.DidHid || m.TOut != 0 || m.HashOut != "" || !slices.Equal(m.EventsIn, want) || len(m.EventsOut) != 0 {
 			t.Errorf("the line of a hidden change: %+v %+v", m, m.WatchResponse)
 		}

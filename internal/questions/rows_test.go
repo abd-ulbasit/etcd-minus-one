@@ -2,6 +2,7 @@ package questions
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -67,13 +68,14 @@ func unchanged(*record.Observation) {}
 func TestEveryRowsGoodRun(t *testing.T) {
 	for number := 1; number <= 9; number++ {
 		report := judgeRow(t, number, play(number))
-		// Row 8 is about page two, and pages are not judged yet (#71).
-		if number == 8 {
-			if judged(report) != cannot || !strings.Contains(report.Confirmed.Reason, "pages are not judged yet") {
-				t.Errorf("row 8: %+v", report)
-			}
-		} else if judged(report) != allYes || report.Healed != (Healed{}) {
+		if judged(report) != allYes || report.Healed != (Healed{}) {
 			t.Errorf("row %d: %+v", number, report)
+		}
+		// Only row 8 has pages, and only it answers question 4.
+		if asked := report.Pages != nil; asked != (number == 8) {
+			t.Errorf("row %d: question 4 asked: %v", number, asked)
+		} else if asked && report.Pages.Verdict != Yes {
+			t.Errorf("row %d: %+v", number, report.Pages)
 		}
 	}
 }
@@ -257,13 +259,22 @@ func TestHoles(t *testing.T) {
 		{"an OPEN without marks", 1, change(eventAt(50.5), func(w *record.Watch) {
 			w.Objects = record.Objects{{Name: "keep", Version: "10"}}
 		}), `the OPEN of watch 3`},
-		{"a page", 8, change(func(a record.Answer) bool { return a.Start == at(80.2) },
-			func(a *record.Answer) { a.How = record.HowPage }), `pages are not judged`},
 	})
-	o := play(2)
-	o.Run.Format = 0
-	if report := judgeRow(t, 2, o); !strings.Contains(report.Confirmed.Reason, "format 1 is judged for row 1 only") {
-		t.Errorf("%+v", report)
+}
+
+// The reader refuses a file that does not name format 2. A run made by hand is refused too, also in
+// row 1.
+func TestARunOfAnotherFormatIsNotJudged(t *testing.T) {
+	for _, number := range []int{1, 2} {
+		for _, format := range []int{0, 1, 3} {
+			o := play(number)
+			o.Run.Format = format
+			report := judgeRow(t, number, o)
+			want := "the run is of format " + strconv.Itoa(format) + ", not 2"
+			if judged(report) != cannot || report.Confirmed.Reason != want {
+				t.Errorf("row %d, format %d: %+v", number, format, report)
+			}
+		}
 	}
 }
 
@@ -296,9 +307,7 @@ func TestMarksOfTheOldObjectBesideANewCreate(t *testing.T) {
 
 // In row 1 ghost is created again after it was deleted. The mark of the old one must be gone.
 func TestMarkFromBeforeADelete(t *testing.T) {
-	o := good()
-	createdAgain(event(1, record.TypeAdded, "ghost", "15", 43.5))(&o)
-	o = inFormat2(o)
+	o := edited(createdAgain(event(1, record.TypeAdded, "ghost", "15", 43.5)))
 	if report := Judge(o); judged(report) != allYes {
 		t.Fatalf("%+v", report)
 	}

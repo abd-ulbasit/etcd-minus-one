@@ -24,7 +24,7 @@ const (
 	keepMarked = `{"kind":"ConfigMap","metadata":{"name":"keep","resourceVersion":"7"},"data":{"w1":"","w2":"","w3":""}}`
 )
 
-// shown is an object without a mark, as format 2 writes it.
+// shown is an object without a mark, as the recording writes it.
 func shown(name, version string) record.Object {
 	return record.Object{Name: name, Version: version, Marks: []string{}}
 }
