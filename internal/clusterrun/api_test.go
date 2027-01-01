@@ -171,3 +171,20 @@ func TestWhatAListAndAGetShow(t *testing.T) {
 		t.Errorf("%d connections for 4 requests", n)
 	}
 }
+
+// A redirect would be a second request that the file does not show.
+func TestARedirectIsNotFollowed(t *testing.T) {
+	f := newFakeWith(t, false)
+	asked := 0
+	f.fault = func(_ string, w http.ResponseWriter) bool {
+		asked++
+		w.Header().Set("Location", "/api/v1/namespaces/default/configmaps")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return true
+	}
+	w, _ := newOut(t)
+	c := f.client(w)
+	if l := c.listPods(context.Background()); l.OK || asked != 1 {
+		t.Errorf("%+v after %d requests", l.Asked, asked)
+	}
+}

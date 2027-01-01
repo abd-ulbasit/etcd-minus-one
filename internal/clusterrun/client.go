@@ -6,9 +6,10 @@
 //
 // It decides nothing about which rounds count. That is internal/cluster.
 //
-// It is plain HTTPS and JSON, so that nothing between the server and the file hides, retries or
-// reorders anything. Everything happens one after the other, so the order in the code is the order
-// of the requests.
+// It is plain HTTPS and JSON, with no client library between the server and the file. One thing is
+// done again by itself: Go sends a GET a second time when the server closed the connection that it
+// reused. The line then has one request, and its times are around both. Everything happens one
+// after the other, so the order in the code is the order of the requests.
 package clusterrun
 
 import (
