@@ -69,17 +69,18 @@ save_node_log() {
 cleanup() {
   local status=$1
   trap '' HUP INT QUIT TERM
+  trap '' PIPE; echo >/dev/null # no message may end this, nor one that failed before: see say
   stop_child
   [ -z "$up" ] || exit "$status"
   if [ -n "$made" ]; then
     # What the node says about itself goes with it, so it is saved first.
     save_node_log
     remove_ours || {
-      echo "up.sh: could not remove the cluster $CLUSTER: run lab/cluster/down.sh $NAME" >&2
+      say "up.sh: could not remove the cluster $CLUSTER: run lab/cluster/down.sh $NAME"
       exit 1
     }
     rm -f "${KUBECONFIG:?}"
-    echo "up.sh: no cluster $CLUSTER of this run is left. Logs are in .lab/$RUN_NAME" >&2
+    say "up.sh: no cluster $CLUSTER of this run is left. Logs are in .lab/$RUN_NAME"
   fi
   rm -f "${LOCK:?}"
   exit "$status"
@@ -200,5 +201,6 @@ done
 kube delete configmap "$map" >/dev/null || fail "ConfigMap $map could not be deleted"
 
 trap '' HUP INT QUIT TERM # from here on the cluster is the caller's
-up=1
+# Said first: up.sh fails if nobody can read it, and then the cluster must go.
 echo "up: cluster $CLUSTER, run $run_id, kubeconfig .lab/$RUN_NAME/kubeconfig, logs .lab/$RUN_NAME/node"
+up=1
