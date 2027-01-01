@@ -159,7 +159,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       # shellcheck disable=SC2329 # etcd.sh calls it, and its clock moves on
       sleep() { command sleep "$@"; SECONDS=$((SECONDS + 10)); }
       export -f sleep
-      refused "ps says nothing about process $old" env PATH="$T/ps:$PATH" "$etcd" stop
+      refused "no answer from ps about process $old" env PATH="$T/ps:$PATH" "$etcd" stop
       unchanged "$old" ;;
     frozen) # a stopped process cannot act on SIGTERM. "sleep" moves the clock of etcd.sh on.
       # Not after SIGKILL: a busy machine may take a while to end the process, and must get the time.
@@ -175,7 +175,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       stub squat "\"$BIN/etcd\" --data-dir='$T/squatter' --listen-client-urls=http://127.0.0.1:$ETCD_PORT \\
   --advertise-client-urls=http://127.0.0.1:$ETCD_PORT --listen-peer-urls=http://127.0.0.1:$((PORT_BASE + 4)) \\
   >'$T/squatter.log' 2>&1 &
-until curl -fsS --max-time 5 http://127.0.0.1:$ETCD_PORT/health >/dev/null 2>&1; do sleep 0.2; done
+until curl -fsS --max-time 5 http://127.0.0.1:$ETCD_PORT/health >/dev/null 2>&1; do
+  { kill -0 \$! 2>/dev/null && [ \$SECONDS -lt 60 ]; } || { cat '$T/squatter.log' >&2; exit 1; }
+  sleep 0.2
+done
 exec \"\$REAL_CP\" \"\$@\""
       refused "etcd did not become ready" env PATH="$T/squat:$PATH" "$etcd" copy ;;
     signal-self) # to etcd.sh, between its stop and its start

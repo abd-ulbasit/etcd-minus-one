@@ -246,7 +246,7 @@ taken() { # PORT NAME: the server NAME, whose port is taken, must not count as r
   squatter=$(cat "$T/squatter.pid")
   kill "$squatter" || { cat "$T/out" >&2; fail "the etcd that takes port $1 did not last"; }
   # Until it is gone, not until the port is free: it gives its other port back later, and the next one
-  # needs that too. Once it did not get it, in this run:
+  # needs that too. Most likely it once did not get it, in this run:
   # https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/53144459543
   while kill -0 "$squatter" 2>/dev/null; do sleep 0.1; done
   rm -rf "$T/squatter" "$T/squatter.pid"

@@ -19,7 +19,7 @@ fail() { echo "$1" >&2; exit 1; }
 # now, also to the server of another run, so both of this run's ports must be on its command line.
 ours() {
   local line
-  line=$(command_of "$1") || fail "ps says nothing about process $1 of .lab/$RUN_NAME/apiserver.pid, which is there"
+  line=$(command_of "$1") || fail "no answer from ps about process $1 of .lab/$RUN_NAME/apiserver.pid"
   [[ "$line " == \
     */kube-apiserver\ --etcd-servers=http://127.0.0.1:"$MINUS_PORT"\ *\ --secure-port="$API_PORT"\ * ]]
 }
@@ -35,7 +35,8 @@ lock() {
 # gone PID SECONDS: wait until nothing is left of the process and its group. The process is asked
 # too: bash has failed to make it a group of its own, and then an empty group says nothing
 # ("child setpgid: Operation not permitted", seen in our runs). Seconds, not tries, which take
-# longer on a busy machine: run B gives a whole restart three minutes (70 + 10 + 80 here).
+# longer on a busy machine: run B gives a whole restart three minutes (70 + 10 + 80
+# here; a ps that does not answer can add 30, and a run that takes longer than it may fails).
 gone() {
   local end=$((SECONDS + $2))
   while [ "$SECONDS" -lt "$end" ]; do

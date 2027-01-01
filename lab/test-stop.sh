@@ -86,6 +86,15 @@ hurried || { cat "$T/out" >&2; ends "stop failed on a server that ignores SIGTER
 ! alive || ends "stop left a server that ignores SIGTERM"
 said "did not stop on SIGTERM, killing it"
 
+# A ps that never says anything: stop must fail and keep the pid file, which alone says what is left.
+stand_in "exit 0"
+echo 1000 >"$T/ps-silent"
+! PATH="$T/ps:$PATH" hurried || ends "stop passed although ps said nothing"
+said "no answer from ps about process $other"
+alive || fail "stop ended a process that it knew nothing about"
+[ -f "$LAB/test-stale/apiserver.pid" ] || ends "stop forgot a server that ps said nothing about"
+kill -9 "$other"
+
 stand_in ""
 ! hurried deaf || ends "stop passed although the server is still there"
 said "process $other\) is still running"
