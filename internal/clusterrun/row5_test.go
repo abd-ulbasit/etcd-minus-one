@@ -99,6 +99,9 @@ func waitForTheFirstPatch(apps *controller, config *Config) {
 			case <-apps.arrived:
 			case <-time.After(5 * time.Second):
 			}
+			if apps.other == nil { // answered at once, so the line of the first is there first too
+				apps.inFile("w2")
+			}
 		}
 		return sleep(ctx, d)
 	}
@@ -132,18 +135,26 @@ func TestTheRestOfTheHalfSecond(t *testing.T) {
 	}
 }
 
-// A patch that is refused ends the run, the first of the two as the second.
-func TestRow5EndsAtARefusedPatch(t *testing.T) {
-	for _, refused := range []string{"PATCH", "replicas"} {
+// A refusal ends the run, also that of one patch alone, and so does a Deployment that is never quiet.
+func TestRow5EndsAtARefusal(t *testing.T) {
+	for name, c := range map[string]struct {
+		says  string
+		plant func(*fakeNode, *controller)
+	}{
+		"web":      {"create deployments web", func(_ *fakeNode, a *controller) { a.refused = "POST" }},
+		"go":       {"create configmaps go", func(f *fakeNode, _ *controller) { f.life.refused = "go" }},
+		"template": {"update deployments web", func(_ *fakeNode, a *controller) { a.refused = "template" }},
+		"replicas": {"update deployments web", func(_ *fakeNode, a *controller) { a.refused = "replicas" }},
+		"quiet":    {"waiting for keep and a Pod of web", func(_ *fakeNode, a *controller) { a.busy = time.Hour.Microseconds() }},
+	} {
 		f, config := whole(t)
 		config.Row, _ = rows.ClusterByNumber(5)
-		apps := control(f)
-		apps.refused = refused
-		if err := play(config); err == nil || !strings.Contains(err.Error(), "update deployments web") {
-			t.Errorf("%s refused: error %v", refused, err)
+		c.plant(f, control(f))
+		if err := play(config); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: error %v", name, err)
 		}
 		if f.exists("ended") {
-			t.Errorf("%s was refused, and the run went on to its healing", refused)
+			t.Errorf("%s: the run went on to its healing", name)
 		}
 	}
 }

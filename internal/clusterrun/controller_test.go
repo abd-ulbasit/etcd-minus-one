@@ -30,7 +30,7 @@ type controller struct {
 	busy, unready                 int64 // after the create: status writes go on, the Pod is not Ready
 	created                       int64
 	began                         func(at int64)
-	refused                       string   // the method of a change that is answered with an error
+	refused                       string   // a change that is answered with an error, as in TestRow5EndsAtARefusal
 	pods                          []string // those of the object, by name
 	made                          int      // how many Pods a Deployment has had, for their names
 	// other, if set, holds the answer of the first patch until the second one has been served.
@@ -115,9 +115,9 @@ func (c *controller) serve(w http.ResponseWriter, r *http.Request) {
 func (c *controller) change(w http.ResponseWriter, r *http.Request, resource string) {
 	f := c.f
 	body, _ := io.ReadAll(r.Body)
-	// A method, or "replicas" for the patch that asks for them.
-	if r.Method == c.refused || c.refused == "replicas" && r.Method == http.MethodPatch &&
-		strings.Contains(string(body), `"replicas"`) {
+	// A method, or "replicas" or "template" for the patch that has it.
+	if r.Method == c.refused || c.refused != "" && r.Method == http.MethodPatch &&
+		strings.Contains(string(body), `"`+c.refused+`"`) {
 		reply(w, 409, map[string]any{"kind": "Status", "reason": "Conflict", "message": "the object has been modified"})
 		return
 	}
@@ -184,16 +184,21 @@ func (c *controller) hold() {
 		case <-time.After(5 * time.Second):
 		}
 		// The client must have the second answer before the clock moves: its line is in the file.
-		for range 5000 {
-			if data, _ := os.ReadFile(c.f.out); bytes.Contains(data, []byte(`"mark":"w3"`)) {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
+		c.inFile("w3")
 		// The hold of minus, on the clock of the fake.
 		c.f.sleep(context.Background(), 2*time.Second)
 	default:
 		close(c.other)
+	}
+}
+
+// inFile waits until the line of the request with this mark is in the file, at most 5 seconds.
+func (c *controller) inFile(mark string) {
+	for range 5000 {
+		if data, _ := os.ReadFile(c.f.out); bytes.Contains(data, []byte(`"mark":"`+mark+`"`)) {
+			return
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
