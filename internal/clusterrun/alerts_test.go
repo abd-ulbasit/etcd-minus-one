@@ -169,12 +169,7 @@ func TestARunWithoutOurRuleOrKeep(t *testing.T) {
 		c.Prometheus = p.server.URL
 		plant(p)
 		// A wait that never ends has to fail here and not at the time limit of the test.
-		c.Sleep = func(ctx context.Context, d time.Duration) error {
-			if f.time() > epoch+600_000_000 {
-				return errors.New("the wait goes on after 10 minutes")
-			}
-			return f.sleep(ctx, d)
-		}
+		c.Sleep = noEnd(f.sleep)
 		err := play(c)
 		if err == nil || !strings.Contains(err.Error(), "waiting for Prometheus") || !strings.Contains(err.Error(), says) {
 			t.Errorf("error %v, want %q in it", err, says)
@@ -201,13 +196,10 @@ func TestTheWaitIsOverAtItsLimitAndNotAfter(t *testing.T) {
 	var slept time.Duration
 	now := int64(epoch)
 	c.Now = func() int64 { return now }
-	c.Sleep = func(ctx context.Context, d time.Duration) error {
-		if slept += d; slept > 10*time.Minute {
-			return errors.New("the wait goes on after 10 minutes")
-		}
-		now += d.Microseconds()
+	c.Sleep = noEnd(func(ctx context.Context, d time.Duration) error {
+		slept, now = slept+d, now+d.Microseconds()
 		return f.sleep(ctx, d)
-	}
+	})
 	if err := play(c); err == nil || !strings.Contains(err.Error(), "after 3m0s") {
 		t.Errorf("error %v", err)
 	}
@@ -226,6 +218,18 @@ func TestNoTimeToReadIsNotAsked(t *testing.T) {
 	}
 	if len(p.asked) != 0 {
 		t.Errorf("asked %q", p.asked)
+	}
+}
+
+// noEnd makes a wait that never ends fail here, and not at the time limit of the test. A run that
+// waits the whole 3 minutes sleeps 36 times.
+func noEnd(sleep func(context.Context, time.Duration) error) func(context.Context, time.Duration) error {
+	slept := 0
+	return func(ctx context.Context, d time.Duration) error {
+		if slept++; slept > 200 {
+			return errors.New("the wait goes on after 200 rounds")
+		}
+		return sleep(ctx, d)
 	}
 }
 
