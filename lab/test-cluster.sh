@@ -72,6 +72,20 @@ quick() {
   sleep 0.5
   echo "$other" >"$LAB/cluster-tc-q.lock"
   exits 1 "still runs" "$down" tc-q
+  # The same with a ps that says nothing twice, as if a signal had ended it, and with one that never
+  # says anything: a "sleep" moves the clock on.
+  mkdir -p "$T/silent"
+  # shellcheck disable=SC2016 # the stand-in expands it
+  printf '#!/bin/sh\nleft=$(cat "%s")\n[ "$left" -gt 0 ] || exec "%s" "$@"\necho $((left - 1)) >"%s"\nexit 143\n' \
+    "$T/left" "$(command -v ps)" "$T/left" >"$T/silent/ps"
+  chmod +x "$T/silent/ps"
+  echo 2 >"$T/left"
+  exits 1 "still runs" env PATH="$T/silent:$PATH" "$down" tc-q
+  echo 1000 >"$T/left"
+  # shellcheck disable=SC2329 # down.sh calls it
+  (sleep() { SECONDS=$((SECONDS + 10)); }
+    export -f sleep
+    exits 1 "no answer from ps about process $other" env PATH="$T/silent:$PATH" "$down" tc-q)
   { kill "$other" && wait "$other"; } 2>/dev/null || true
   rm "$LAB/cluster-tc-q.lock"
 

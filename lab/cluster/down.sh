@@ -15,8 +15,10 @@ fail() { echo "down.sh: $1" >&2; exit 1; }
 
 # An up.sh that still works would make the cluster again behind our back.
 pid=$(cat "$LOCK" 2>/dev/null || true)
-if [ -n "$pid" ] && [[ "$(ps -ww -p "$pid" -o command= 2>/dev/null) " == *[/\ ]"up.sh $NAME "* ]]; then
-  fail "lab/cluster/up.sh $NAME still runs (process $pid): stop it, and it removes its cluster itself"
+if [ -n "$pid" ]; then
+  line=$(command_of "$pid") || fail "no answer from ps about process $pid, which may be up.sh $NAME: try again"
+  [[ "$line " != *[/\ ]"up.sh $NAME "* ]] ||
+    fail "lab/cluster/up.sh $NAME still runs (process $pid): stop it, and it removes its cluster itself"
 fi
 
 found=$(ask containers) || fail "cannot ask Docker for the cluster $CLUSTER"
