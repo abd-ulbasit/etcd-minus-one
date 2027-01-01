@@ -2,6 +2,7 @@ package agree
 
 import (
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,17 +57,30 @@ func TestAFileThatAppearsWhileJudgingStays(t *testing.T) {
 	}
 }
 
-// With a file that is there already, nothing is judged: judging takes long.
-func TestNothingIsJudgedForAFileThatIsThere(t *testing.T) {
+// With a file that is there already, or a name that cannot be looked at, nothing is judged: judging
+// takes long. The message says which of the two it was.
+func TestNothingIsJudgedForANameThatCannotBeUsed(t *testing.T) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, "verdict.txt")
 	// A link to nowhere is there too.
-	check(t, os.Symlink(filepath.Join(dir, "gone"), file))
-	code := Deliver(file, true, io.Discard, io.Discard, func() Telling {
-		t.Error("judged")
-		return Telling{}
-	})
-	if code != ExitUsage || names(t, dir) != "verdict.txt" {
-		t.Errorf("%d, files %q", code, names(t, dir))
+	check(t, os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "link")))
+	check(t, os.WriteFile(filepath.Join(dir, "plain"), nil, 0o600))
+	for name, want := range map[string]string{
+		"link":              fs.ErrExist.Error(),
+		"plain":             fs.ErrExist.Error(),
+		"plain/verdict.txt": "not a directory",
+	} {
+		file := filepath.Join(dir, name)
+		var stderr strings.Builder
+		code := Deliver(file, true, io.Discard, &stderr, func() Telling {
+			t.Errorf("%s: judged", name)
+			return Telling{}
+		})
+		said := stderr.String()
+		if code != ExitUsage || !strings.HasPrefix(said, "writing the verdict: ") || !strings.Contains(said, file+": "+want) {
+			t.Errorf("%s: %d, said %q, want %q", name, code, said, want)
+		}
+	}
+	if got := names(t, dir); got != "link plain" {
+		t.Errorf("files %q", got)
 	}
 }
