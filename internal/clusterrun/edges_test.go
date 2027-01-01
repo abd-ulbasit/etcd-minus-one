@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,5 +136,62 @@ func TestTheTimesOfSamplesThatAreRead(t *testing.T) {
 	}
 	if err := s.UnmarshalJSON([]byte(`[100000000000,"1"]`)); err != nil {
 		t.Errorf("the last time that is allowed: %v", err)
+	}
+	// To the millisecond, as Prometheus writes it.
+	if err := s.UnmarshalJSON([]byte(`[1798797690.507,"1"]`)); err != nil || s.t != 1_798_797_690_507_000 {
+		t.Errorf("%d, %v", s.t, err)
+	}
+}
+
+// Around a stop, what is left of a silence on one side counts when it is more than 45 s, and a
+// silence that the stop does not cut stays as it is.
+func TestWhatIsLeftOfASilenceBesideAStop(t *testing.T) {
+	around := stop{start: sec(100), end: sec(130), kubelet: true}
+	from, to := around.excused()
+	const most, short = 45_000_000, 10_000_000
+	silence := func(from, to int64) gap { return gap{from: from, to: to, why: "w"} }
+	for name, c := range map[string]struct {
+		silent, want []gap
+	}{
+		"ends where the stop begins": {[]gap{silence(from-short, from)}, []gap{silence(from-short, from)}},
+		"begins where the stop ends": {[]gap{silence(to, to+short)}, []gap{silence(to, to+short)}},
+		"45 s left before and after": {[]gap{silence(from-most, to+most)}, nil},
+		"a microsecond more is left": {[]gap{silence(from-most-1, to)}, []gap{silence(from-most-1, from)}},
+		"one apart, then one cut": {
+			[]gap{silence(from-2*most, from-short), silence(from-short, to+2*most)},
+			[]gap{silence(from-2*most, from-short), silence(to, to+2*most)}},
+	} {
+		if got := askedParts(c.silent, []stop{around}, true); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A question that failed gives no counters, and no answer to whether there is something.
+func TestWhatIsAskedAtOneMoment(t *testing.T) {
+	for _, c := range []struct {
+		code      int
+		body      string
+		there, ok bool
+	}{
+		{200, `{"status":"success","data":{"resultType":"vector","result":[{}]}}`, true, true},
+		{200, `{"status":"success","data":{"resultType":"vector","result":[]}}`, false, true},
+		{503, `{}`, false, false},
+	} {
+		client := &Client{config: Config{Prometheus: "http://prom"}, prom: &http.Client{Transport: answered{code: c.code,
+			body: c.body}}, promTimeout: time.Second}
+		there, err := client.askNow(context.Background(), "up")
+		if there != c.there || (err == nil) != c.ok {
+			t.Errorf("%s: %v, %v", c.body, there, err)
+		}
+	}
+	const counters = "go_goroutines 7\nprometheus_rule_evaluation_failures_total 2\nprometheus_rule_group_iterations_missed_total 3\n"
+	for code, want := range map[int]*counts{200: {failed: 2, missed: 3}, 503: nil} {
+		client := &Client{config: Config{Prometheus: "http://prom"}, prom: &http.Client{Transport: answered{code: code,
+			body: counters}}, promTimeout: time.Second}
+		var a answers
+		if got := client.askCounts(context.Background(), &a); !reflect.DeepEqual(got, want) {
+			t.Errorf("%d: %v, want %v (%q)", code, got, want, a.failed)
+		}
 	}
 }
