@@ -24,7 +24,8 @@ finish() {
     [ -z "$(ids "$name")" ] || echo "lab/test-cluster.sh: a container of em1-$name is left" >&2
   done
 }
-trap 'finish; rm -f "$lock"' EXIT
+# shellcheck disable=SC2034 # leave, of test-cluster-stop.sh, calls it
+at_end=finish
 
 node() { docker exec "em1-$1-control-plane" "${@:2}"; } # NAME COMMAND...
 kube() { node "$1" kubectl --kubeconfig /etc/kubernetes/admin.conf "${@:2}"; }
@@ -111,6 +112,8 @@ caught "holds not just audit.log" one_file "$T/two"
 
 # minus dies. Neither systemd nor a restart of the kubelet may start it again.
 stays_dead() {
+  # The restart returns once minus, which the kubelet wants and comes after, has been started or not.
+  # The 15 s only add room.
   node tc-a systemctl restart kubelet.service
   sleep 15
   [ "$(node tc-a systemctl is-active minus.service || true)" != active ] || bad "minus was started again"
@@ -164,7 +167,8 @@ set -m
 pid=$!
 set +m
 from=$SECONDS
-sleep 1
+# Once minus has stopped, down.sh still has three looks of a second each before it can end.
+until grep -q '"kind":"end"' "$(logs tc-b)/minus.jsonl"; do kill -0 "$pid" || break; sleep 0.1; done
 kill -TERM -- "-$pid" || bad "down.sh was done before the signal"
 wait "$pid" || { cat "$T/out" >&2; bad "down.sh failed after a signal"; }
 echo "down took $((SECONDS - from))s"
@@ -204,7 +208,7 @@ caught "a network is left" nothing_left tc-b "$before"
 docker network rm em1-tc-left >/dev/null
 bash -c 'exec -a "kind create cluster --name em1-tc-b x" sleep 30' &
 other=$!
-sleep 0.5
+until pgrep -f "create cluster --name em1-tc-b " >/dev/null; do kill -0 "$other"; sleep 0.1; done
 caught "kind is still making" nothing_left tc-b "$before"
 { kill "$other" && wait "$other"; } 2>/dev/null || true
 

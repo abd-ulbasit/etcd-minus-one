@@ -69,7 +69,11 @@ quick() {
   echo "stand-in" >"$T/out"
   bash -c 'exec -a "lab/cluster/up.sh tc-q" sleep 60' &
   local other=$!
-  sleep 0.5
+  # Until it has its new name. The limit of 10 s is met only if it never gets it.
+  for _ in $(seq 200); do
+    [[ $(ps -ww -p "$other" -o command=) != "lab/cluster/up.sh tc-q"* ]] || break
+    sleep 0.05
+  done
   echo "$other" >"$LAB/cluster-tc-q.lock"
   exits 1 "still runs" "$down" tc-q
   # The same with a ps that says nothing twice, as if a signal had ended it, and with one that never
@@ -98,12 +102,19 @@ quick() {
   [ -s "$T/docker.calls" ] || bad "the stand-in for Docker was not asked"
 }
 
-# One test at a time in a folder: two would remove each other's files. The trap on EXIT also runs
-# when a signal ends the test.
+# shellcheck source=lab/test-cluster-stop.sh
+source "$ROOT/lab/test-cluster-stop.sh"
+# One test at a time in a folder: two would remove each other's files.
 mkdir -p "$LAB"
 lock=$LAB/test-cluster.lock
+trap '' HUP INT QUIT TERM # between taking the lock and setting the ways out
 take_lock "$lock" || bad "another lab/test-cluster.sh runs in this folder (if not, remove .lab/test-cluster.lock)"
-trap 'rm -f "$lock"' EXIT
+trap 'leave $?' EXIT
+# As in up.sh: a signal at any place, also at the start of the way out, goes the whole of it.
+trap 'trap "" HUP INT QUIT TERM; trap - EXIT; leave 129' HUP
+trap 'trap "" HUP INT QUIT TERM; trap - EXIT; leave 130' INT
+trap 'trap "" HUP INT QUIT TERM; trap - EXIT; leave 131' QUIT
+trap 'trap "" HUP INT QUIT TERM; trap - EXIT; leave 143' TERM
 rm -rf "$T" "$LAB/cluster-tc-q.lock"
 mkdir -p "$T"
 # shellcheck source=lab/test-cluster-quick.sh

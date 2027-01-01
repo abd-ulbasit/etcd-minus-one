@@ -6,11 +6,12 @@
 # shellcheck disable=SC2154 # the variables are those of lab/test-cluster.sh
 
 # signal SIG STATUS WHEN: a stop signal at that point. Ctrl-C goes to the whole group, as from a terminal.
-locked() { [ -s "$LAB/cluster-tc-sig.lock" ] && sleep 0.5; }
+folder_there() { [ -d "$LAB/cluster-tc-sig/node" ]; } # after the traps are set
 node_there() { [ -n "$(ids tc-sig)" ]; }
 kubeadm_at_work() { node tc-sig test -f /etc/kubernetes/manifests/kube-apiserver.yaml 2>/dev/null; }
 start_up() {
   before=$(volumes)
+  rm -rf "$LAB/cluster-tc-sig/node" # or folder_there would see that of the last run
   set -m # or a shell in the background could not be sent Ctrl-C
   "$up" tc-sig >"$T/out" 2>&1 &
   pid=$!
@@ -32,7 +33,7 @@ signal() {
   nothing_left tc-sig "$before"
   echo "SIG$1 when $3: exit $status, nothing left after $((SECONDS - from))s"
 }
-signal HUP 129 locked
+signal HUP 129 folder_there
 signal INT 130 node_there
 signal TERM 143 kubeadm_at_work
 

@@ -44,7 +44,8 @@ quick_up() {
   mkdir -p "$T/stand"
   stand docker 'echo "$*" >>"'"$T"'/six.calls"; case $1 in version) echo amd64 ;; ps) ;; *) exit 1 ;; esac'
   # All six wait for each other here, so that all have seen that the folder is not there.
-  stand curl 'echo >>"'"$T"'/curls"; for _ in $(seq 100); do [ $(wc -l <"'"$T"'/curls") -ge 6 ] && break; sleep 0.1; done
+  # The limit is only met if one of the six never gets here, and then the check fails.
+  stand curl 'echo >>"'"$T"'/curls"; for _ in $(seq 600); do [ $(wc -l <"'"$T"'/curls") -ge 6 ] && break; sleep 0.1; done
 while [ "$1" != -o ]; do shift; done; echo kind >"$2"'
   right_sums
   stand go 'while [ "$1" != -o ]; do shift; done; : >"$2"'
@@ -94,11 +95,12 @@ download_refused() {
   rm "$T/stand/mv"
 }
 
-# lock_of_the_test: one test at a time in a folder, and the lock goes when the test does. The copy is
-# asked for something it does not know, so that without its lock it ends too and runs nothing.
-# shellcheck disable=SC2016 # sed expands what stands in single quotes
+# lock_of_the_test: one test at a time in a folder. On every way out the test ends what it started,
+# removes its folder and gives the lock back. The copy is asked for something it does not know, so that
+# without its lock it ends too and runs nothing.
+# shellcheck disable=SC2016 # sed and the copy expand what stands in single quotes
 lock_of_the_test() {
-  local copy=$T/tree/lab/test-cluster.sh held=$T/tree/.lab/test-cluster.lock pid
+  local copy=$T/tree/lab/test-cluster.sh held=$T/tree/.lab/test-cluster.lock
   fresh
   mkdir -p "$T/tree/.lab" && : >"$held"
   second() { exits 1 "another lab/test-cluster.sh runs in this folder" "$copy" nonsense && [ -e "$held" ]; }
@@ -106,41 +108,85 @@ lock_of_the_test() {
   sed -i.bak '/^take_lock "\$lock"/d' "$copy"
   caught "does not say: another" second
   fresh
-  after_end() { exits 1 "usage" "$copy" nonsense && { [ ! -e "$held" ] || bad "the test left its lock"; }; }
-  after_end
-  set -m
-  "$copy" quick >"$T/inner" 2>&1 &
-  pid=$!
-  set +m
-  until [ -e "$held" ]; do kill -0 "$pid" || bad "the copy ended at once: $(cat "$T/inner")"; /bin/sleep 0.05; done
-  kill -TERM -- "-$pid"
-  wait "$pid" 2>/dev/null || true
-  [ ! -e "$held" ] || bad "a signal to the test leaves its lock"
-  sed -i.bak '/^trap .rm -f "\$lock". EXIT$/d' "$copy"
-  caught "the test left its lock" after_end
+  left_nothing() { # STATUS TEXT: a run of the copy ends so and leaves neither its lock nor its folder
+    exits "$1" "$2" "$copy" nonsense
+    [ ! -e "$held" ] || bad "the test left its lock"
+    [ ! -e "$T/tree/.lab/test-cluster" ] || bad "the test left its folder"
+  }
+  left_nothing 1 usage
+  sed -i.bak '/^trap .leave \$?. EXIT$/d' "$copy"
+  caught "the test left its lock" left_nothing 1 usage
+  fresh # a signal as soon as the lock is taken
+  sed -i.bak '/^take_lock "\$lock"/a\
+kill -TERM $$' "$copy"
+  left_nothing 1 usage
+  fresh # and one at the start of the way out
+  sed -i.bak '/^leave() {/a\
+  kill -TERM $$' "$T/tree/lab/test-cluster-stop.sh"
+  left_nothing 143 usage
+  ways_out
+}
+# ways_out: a copy that starts a group which starts a group, and then fails or gets a signal. Nothing
+# of it may run on.
+# shellcheck disable=SC2016 # the copy expands what stands in single quotes
+ways_out() {
+  local copy=$T/tree/lab/test-cluster.sh held=$T/tree/.lab/test-cluster.lock pidfile=$T/tree/.lab/probe.pid
+  probe() { # STUBBORN END: the inner process ignores SIGTERM if STUBBORN says so, END ends the copy
+    fresh
+    cat >"$T/tree/lab/probe.sh" <<END
+set -m
+(set -m; /bin/bash -c '$1 echo \$\$ >"\$0"; exec /bin/sleep 600' "\$LAB/probe.pid" & wait) &
+set +m
+until [ -s "\$LAB/probe.pid" ]; do /bin/sleep 0.05; done
+$2
+END
+    sed -i.bak '/^case "\$\*" in$/i\
+source "$ROOT/lab/probe.sh"' "$copy"
+    rm -f "$pidfile"
+  }
+  nothing_runs_on() { # STATUS TEXT
+    left_nothing "$1" "$2"
+    local pid
+    pid=$(cat "$pidfile")
+    if ps -o stat= -p "$pid" | grep -qv '^Z'; then kill -9 "$pid"; bad "the test left a process running"; fi
+  }
+  probe "" 'bad "a planted failure"'
+  nothing_runs_on 1 "a planted failure"
+  probe "" 'echo signalled; kill -TERM $$'
+  nothing_runs_on 143 signalled
+  probe 'trap "" TERM;' 'echo signalled; kill -INT $$'
+  sed -i.bak 's/end=$((SECONDS + 10))/end=$SECONDS/' "$T/tree/lab/test-cluster-stop.sh" # KILL at once
+  grep -q 'end=$SECONDS$' "$T/tree/lab/test-cluster-stop.sh" || bad "the grace period could not be cut"
+  nothing_runs_on 130 signalled
+  probe "" 'bad "a planted failure"'
+  sed -i.bak '/^  end_started$/d' "$T/tree/lab/test-cluster-stop.sh"
+  caught "left a process running" nothing_runs_on 1 "a planted failure"
 }
 
 # signal_at_start: a stop signal between the start of a download and the note of its process number.
-# The signal is sent by a line put into a copy of up.sh, so that it hits that moment every time.
+# The signal is sent by a line put into a copy of up.sh, so that it hits that moment every time. The
+# line waits until the download says that it runs: a limit of 10 s that is met only if it never does.
 # shellcheck disable=SC2016 # lines of up.sh
 signal_at_start() {
   fresh
+  local at=$T/download.pid
   sed '/^  "\$@" <\/dev\/null &$/a\
-  kill -TERM $$' "$ROOT/lab/cluster/up.sh" >"$T/tree/lab/cluster/up.sh"
+  for _ in $(seq 200); do [ ! -s '"$at"' ] || break; /bin/sleep 0.05; done; [ ! -s '"$at"' ] || kill -TERM $$' \
+    "$ROOT/lab/cluster/up.sh" >"$T/tree/lab/cluster/up.sh"
   grep -q 'kill -TERM' "$T/tree/lab/cluster/up.sh" || bad "the signal could not be put into up.sh"
-  # The name has the test's folder in it: another checkout's test must not be seen, or stopped.
-  stand curl 'exec -a "'"$T"'/stand-in download" /bin/sleep 30'
+  stand curl 'echo $$ >"'"$at"'"; exec /bin/sleep 30'
   stopped() {
     local status=0
+    rm -f "$at"
     "$T/tree/lab/cluster/up.sh" q1 >"$T/out" 2>&1 || status=$?
+    [ -s "$at" ] || bad "the download never started: $(cat "$T/out")"
     [ "$status" -eq 143 ] || bad "a signal at the start of a download: exit $status: $(cat "$T/out")"
-    sleep 0.5
-    ! pgrep -f "$T/stand-in download" >/dev/null || bad "the download is still at work after up.sh ended"
+    ! ps -o stat= -p "$(cat "$at")" | grep -qv '^Z' || bad "the download is still at work after up.sh ended"
   }
   stopped
   grep -v '^  child=\${child:-' "$T/tree/lab/cluster/up.sh" >"$T/up.planted" && cp "$T/up.planted" "$T/tree/lab/cluster/up.sh"
   caught "still at work" stopped
-  pkill -f "$T/stand-in download" || true
+  kill "$(cat "$at")" 2>/dev/null || true
 }
 
 # quick_audit: audit_matches on a log written by hand. minus does not promise the order of the two
