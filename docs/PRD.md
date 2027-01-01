@@ -1,7 +1,7 @@
 # etcd minus one: what we are building
 
 Status: accepted by the owner on 2026-12-23. Milestones 0 to 2 are built. Milestone 3 is being built since 2027-01-01:
-see decision 10 [below](#decisions). Milestones 4 and 5 stay in the plan. They are not started, and each needs a new yes.
+see decision 10 [below](#decisions). Milestones 4 and 5 follow after it: see decision 11.
 Three points of milestone 3 and two of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
@@ -279,9 +279,13 @@ Taken by the owner on 2026-12-26, for all milestones.
 
 Written down on 2027-01-01. The quoted words are the owner's. What they mean for this project is our reading.
 
-10. **Work goes on with milestone 3, and stops again after it.** On 2026-12-26 the owner had decided to stop after milestone 2 for now. That was not the stop rule [above](#risks-and-when-to-stop). On 2027-01-01 the owner wrote "Continue with these three projects", and this is one of the three. No milestone was named. We read it as a yes to milestone 3 alone, so milestones 4 and 5 are not started without a new one.
+10. **Work goes on with milestone 3, and stops again after it.** On 2026-12-26 the owner had decided to stop after milestone 2 for now. That was not the stop rule [above](#risks-and-when-to-stop). On 2027-01-01 the owner wrote "Continue with these three projects", and this is one of the three. No milestone was named. We read it as a yes to milestone 3 alone, so milestones 4 and 5 are not started without a new one. It came the same day: decision 11.
 
     The last sentence of decision 9 changes: the owner wants no predictions, so a page that is new from here on does not speak of them. `docs/TABLE.md` is an older page. It keeps its line, also when the table of milestone 3 is added to it.
+
+11. **Work goes on to the end of the plan.** Later on 2027-01-01 the owner wrote "continue till etcd minus one milestone 3 is complete", and in the same message "go ahead with these projects to completion , if you can...". We read it as the yes to milestones 4 and 5 that decision 10 asks for. Milestone 3 is finished first. The design of milestone 4 may be written beside it, but none of its code before that design is reviewed.
+
+    Some things still need the owner's own yes, each time: anything sent to another project, the post of milestone 5, and the offer of its alert rule. Releases and tags of this repository do not: the owner said yes to them the same evening. Each one still has to pass its checks first. The rules for when to stop, [above](#risks-and-when-to-stop), stay as they are.
 
 ## Evidence
 
