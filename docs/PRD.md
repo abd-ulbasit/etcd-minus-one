@@ -285,7 +285,7 @@ Written down on 2027-01-01. The quoted words are the owner's. What they mean for
 
 11. **Work goes on to the end of the plan.** Later on 2027-01-01 the owner wrote "continue till etcd minus one milestone 3 is complete", and in the same message "go ahead with these projects to completion , if you can...". We read it as the yes to milestones 4 and 5 that decision 10 asks for. Milestone 3 is finished first. The design of milestone 4 may be written beside it, but none of its code before that design is reviewed.
 
-    Some things still need the owner's own yes, each time: every release and tag, anything sent to another project, and the post of milestone 5. The rules for when to stop, [above](#risks-and-when-to-stop), stay as they are.
+    Some things still need the owner's own yes, each time: anything sent to another project, the post of milestone 5, and the offer of its alert rule. Releases and tags of this repository do not: the owner said yes to them the same evening. Each one still has to pass its checks first. The rules for when to stop, [above](#risks-and-when-to-stop), stay as they are.
 
 ## Evidence
 
