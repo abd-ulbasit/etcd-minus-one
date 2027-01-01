@@ -87,15 +87,14 @@ stop_child() {
 # cleanup STATUS: the one way out of a start that did not finish.
 cleanup() {
   trap '' HUP INT QUIT TERM
-  trap '' PIPE
-  echo >/dev/null # a message that failed before this one, see "say" in env.sh
+  trap '' PIPE; echo >/dev/null # no message may end this, nor one that failed before: see say
   stop_child
   [ -z "$done_" ] || exit "$1"
   remove_ours || { say "alerts.sh: run lab/cluster/alerts.sh stop $NAME: containers may be left"; exit 1; }
   rm -rf "$dir/kubeconfig" "$dir/kubelet" "$lock"
   exit "$1"
 }
-trap '' HUP INT QUIT TERM PIPE # between taking the lock and setting the traps
+trap '' HUP INT QUIT TERM # between taking the lock and setting the traps
 mkdir -p "$LAB"
 take_lock "$lock" || fail "the name $NAME is in use: lab/cluster/alerts.sh stop $NAME frees it"
 echo "$$" >"$lock"
@@ -104,7 +103,6 @@ trap 'trap "" HUP INT QUIT TERM; trap - EXIT; cleanup 129' HUP
 trap 'trap "" HUP INT QUIT TERM; trap - EXIT; cleanup 130' INT
 trap 'trap "" HUP INT QUIT TERM; trap - EXIT; cleanup 131' QUIT
 trap 'trap "" HUP INT QUIT TERM; trap - EXIT; cleanup 143' TERM
-trap 'trap "" HUP INT QUIT TERM PIPE; trap - EXIT; cleanup 141' PIPE
 
 found=$(containers) || fail "cannot ask Docker for the containers of $CLUSTER"
 if [ -n "$found" ]; then
