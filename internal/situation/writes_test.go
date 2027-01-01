@@ -264,7 +264,7 @@ var listCases = []struct {
 	}, []string{"every accepted write of ours is in both logs", `"99"`}},
 	{"end was sent as the last round ended", func(w *world) {
 		w.Cluster.Lines = append(w.Cluster.Lines, record.Round{Start: at(90), End: endSent(w)})
-	}, nil},
+	}, []string{"after the last round"}}, // not over yet, as package cluster has it
 	{"another write of ours was sent with end", func(w *world) {
 		w.ours(verbCreate, object{record.ResourceConfigMaps, "late"}, 810, 95)
 	}, []string{"our last write is the create of the ConfigMap end", "configmaps late", "sent at 95990000"}},

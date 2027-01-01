@@ -149,7 +149,7 @@ func (s *story) checkLast() error {
 	for _, line := range s.files.Cluster.Lines {
 		switch l := line.(type) {
 		case record.Request:
-			if l.OK && l.Op == record.OpCreate && l.Resource == record.ResourceConfigMaps && l.Name == "end" {
+			if l.OK && l.Op == record.OpCreate && l.Resource == record.ResourceConfigMaps && l.Name == cluster.EndName {
 				end, ends = l, ends+1
 			} else if l.OK {
 				others = append(others, l)
@@ -170,7 +170,9 @@ func (s *story) checkLast() error {
 				q.Start, end.Start)
 		}
 	}
-	if end.Start < roundsEnded {
+	// Which create of end is after the last round is said by package cluster, which leaves it out of
+	// the requests of the row. One rule, so that the two cannot differ.
+	if i := cluster.EndWrite(s.files.Cluster.Lines); i < 0 || s.files.Cluster.Lines[i] != record.ClusterLine(end) {
 		return fmt.Errorf("rule: the logs cover the run to its end: configmaps end is made after the last round: "+
 			"it was sent at %d, the round ended at %d", end.Start, roundsEnded)
 	}

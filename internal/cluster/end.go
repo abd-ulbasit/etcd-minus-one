@@ -6,9 +6,9 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
-// endName is the ConfigMap that our client makes after its last round. The logs of the API server and
+// EndName is the ConfigMap that our client makes after its last round. The logs of the API server and
 // of minus must hold it, which shows that neither was cut off before the end of the run.
-const endName = "end"
+const EndName = "end"
 
 // EndWrite says which of these lines is that request, or -1. It is no request of the row, so the time
 // of the last request must not be taken from it: no round follows it, and nothing could be judged.
@@ -27,6 +27,6 @@ func EndWrite(lines []record.ClusterLine) int {
 	return slices.IndexFunc(lines, func(line record.ClusterLine) bool {
 		q, ok := line.(record.Request)
 		return ok && q.Op == record.OpCreate && q.Resource == record.ResourceConfigMaps &&
-			q.Name == endName && q.Start > over
+			q.Name == EndName && q.Start > over
 	})
 }
