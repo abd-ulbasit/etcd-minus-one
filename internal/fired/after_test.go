@@ -275,3 +275,13 @@ func TestTheCallsOfTheTargetHaveAnOrder(t *testing.T) {
 		{"two later ones began in the same microsecond", 5, Clean, when(11, record.DirRequest, 8, 8.001), ""},
 	})
 }
+
+// The twin of row 1 passes etcd's checker with any flag that hides nothing, so this rule is all
+// that refuses the flag of milestone 2 there.
+func TestTheFlagOfMilestone2IsRefusedInTheTwinOfRow1(t *testing.T) {
+	old := setting(func(s *record.Setting) {
+		s.Target, s.After = "DELETE:/registry/configmaps/default/ghost", ""
+	})
+	refusesAfter(t, []planted{{"the flag of milestone 2", 1, Twin, old,
+		"the flag, target and delay belong to the variant"}})
+}
