@@ -154,7 +154,7 @@ func build(t testing.TB, s script) *made {
 			podNames = append(podNames, c.name)
 		}
 	}
-	client := &client{m: m, s: s, changes: changes, pods: podNames}
+	client := &client{m: m, s: s, changes: changes, pods: podNames, states: map[int]map[id]record.Object{}}
 	for second := 2; second < 1200; second += 5 {
 		m.rounds = append(m.rounds, client.round(float64(second)))
 	}
@@ -171,6 +171,22 @@ type client struct {
 	s       script
 	changes []change
 	pods    []string
+	// states keeps what the store holds, by the number of changes that had taken effect.
+	states map[int]map[id]record.Object
+}
+
+// at is stateAt, worked out once for each state. The changes are in the order of their effects.
+func (c *client) at(moment float64) map[id]record.Object {
+	taken, _ := slices.BinarySearchFunc(c.changes, moment, func(x change, t float64) int {
+		if x.effect > t {
+			return 1
+		}
+		return -1
+	})
+	if c.states[taken] == nil {
+		c.states[taken] = stateAt(c.changes, moment)
+	}
+	return c.states[taken]
 }
 
 // asked answers a request made from start to end: it fails while we have a program stopped.
@@ -185,7 +201,7 @@ func (c *client) asked(start, end float64, pair bool) (record.Asked, map[id]reco
 		asked.OK, asked.Error = false, "refused"
 		return asked, nil
 	}
-	return asked, stateAt(c.changes, c.moment(start, end))
+	return asked, c.at(c.moment(start, end))
 }
 
 // moment is when a request made from start to end reads the store.
