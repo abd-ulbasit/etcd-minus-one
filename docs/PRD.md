@@ -275,11 +275,13 @@ takes something out of the count of broken promises, on kine only.
 
 Taken by the owner on 2026-12-26, for all milestones.
 
-9. **The owner makes no predictions.** Nothing waits for them, and results are told and published as soon as they are there. The notebook and the hunt for a planted mistake are optional and hold nothing up. Pages with results still say so at the top, for readers who want to predict first.
+9. **The owner makes no predictions.** Nothing waits for them, and results are told and published as soon as they are there. The notebook and the hunt for a planted mistake are optional and hold nothing up. Pages with results still say so at the top, for readers who want to predict first. Decision 10 limits this last sentence to the pages there were on 2027-01-01.
 
 Written down on 2027-01-01. The quoted words are the owner's. What they mean for this project is our reading.
 
-10. **Work goes on with milestone 3, and stops again after it.** On 2026-12-26 the owner had decided to stop after milestone 2 for now. That was not the stop rule [above](#risks-and-when-to-stop). On 2027-01-01 the owner wrote "Continue with these three projects", and this is one of the three. No milestone was named. We read it as a yes to milestone 3 alone, so milestones 4 and 5 are not started without a new one. Because of decision 9, pages and tables that are new from here on no longer invite the reader to predict first. The older ones stay as they are.
+10. **Work goes on with milestone 3, and stops again after it.** On 2026-12-26 the owner had decided to stop after milestone 2 for now. That was not the stop rule [above](#risks-and-when-to-stop). On 2027-01-01 the owner wrote "Continue with these three projects", and this is one of the three. No milestone was named. We read it as a yes to milestone 3 alone, so milestones 4 and 5 are not started without a new one.
+
+    The last sentence of decision 9 changes: the owner wants no predictions, so a page that is new from here on does not speak of them. `docs/TABLE.md` is an older page. It keeps its line, also when the table of milestone 3 is added to it.
 
 ## Evidence
 
