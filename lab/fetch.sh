@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download a pinned tool into .lab/ and check its sha256. Usage: lab/fetch.sh envtest|shellcheck|rules
+# Download a pinned tool into .lab/ and check its sha256. Usage: lab/fetch.sh envtest|shellcheck|kind|rules
 set -euo pipefail
 # shellcheck source=lab/env.sh
 source "$(dirname "$0")/env.sh"
@@ -23,13 +23,22 @@ case "${1:-}" in
     esac
     url=https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.$arch.tar.gz
     ;;
+  kind) # one program, not an archive
+    dest=$(dirname "$KIND") strip=""
+    url=https://github.com/kubernetes-sigs/kind/releases/download/v$KIND_VERSION/kind-$PLATFORM
+    case $PLATFORM in
+      darwin-arm64) want=0c8c7dbe5e23594a198b786c4bc13dacc101fa6196b0cb0b23a1ca44e61f4b4f ;;
+      linux-amd64) want=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d ;;
+      linux-arm64) want=20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2 ;;
+    esac
+    ;;
   rules) # the chart with the usual default alert rules; we only read its files as text
     chart=kube-prometheus-stack-96.9.4
     dest=$LAB/$chart strip=1 # the archive holds kube-prometheus-stack/
     url=https://github.com/prometheus-community/helm-charts/releases/download/$chart/$chart.tgz
     want=720eb76111998920ce0218228eef3073bc01e365a92d5adc4f78aac31477e86a # the same on every platform
     ;;
-  *) echo "usage: lab/fetch.sh envtest|shellcheck|rules" >&2; exit 2 ;;
+  *) echo "usage: lab/fetch.sh envtest|shellcheck|kind|rules" >&2; exit 2 ;;
 esac
 
 [ -d "$dest" ] && exit 0
@@ -42,6 +51,14 @@ if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/archive"); else g
 got=${got%% *}
 [ "$got" = "$want" ] || { echo "sha256 mismatch for $url: got $got, want $want" >&2; exit 1; }
 mkdir "$tmp/out"
-tar -xf "$tmp/archive" -C "$tmp/out" --strip-components="$strip"
+if [ -n "$strip" ]; then
+  tar -xf "$tmp/archive" -C "$tmp/out" --strip-components="$strip"
+else
+  mv "$tmp/archive" "$tmp/out/kind"
+  chmod +x "$tmp/out/kind"
+fi
 # Moving into place last means a half download is never used.
-mv "$tmp/out" "$dest"
+# Several calls on a fresh folder may all get here. The first makes the folder. A later "mv" moves
+# its own copy into it, as out/, or fails because that is there already: either way the tool is there.
+mv "$tmp/out" "$dest" 2>/dev/null || [ -d "$dest" ]
+rm -rf "$dest/out" || true

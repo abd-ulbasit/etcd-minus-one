@@ -1,0 +1,14 @@
+# minus in the node, between the API server (port 2377) and etcd (port 2378).
+[Unit]
+Description=minus, between the API server and etcd
+
+[Service]
+EnvironmentFile=/em1/minus.env
+WorkingDirectory=/em1
+# Never twice. Each start makes minus.jsonl anew, so a second one would wipe the log of a minus that
+# died. Every restart of the kubelet asks for minus again, and Restart=no does not stop that.
+ExecStartPre=/bin/sh -c 'test ! -e minus.jsonl || { echo "minus.service: minus has run already, not started again" >&2; exit 1; }'
+ExecStart=/em1/minus -listen 127.0.0.1:2377 -etcd 127.0.0.1:2378 -requests requests.log -log minus.jsonl -run ${MINUS_RUN} -part B $MINUS_FLAGS
+Restart=no
+StandardOutput=append:/em1/minus.log
+StandardError=append:/em1/minus.log
