@@ -69,7 +69,8 @@ for f in noload job broken; do
 done
 mkdir -p "$T/oneport"
 cp "$ROOT/lab/cluster/rules.yaml" "$ROOT/lab/cluster/users.yaml" "$T/oneport/"
-sed 's/, "@KSM@:8081"//' "$ROOT/lab/cluster/prometheus.yml" >"$T/oneport/prometheus.yml"
+# Port 8081 of the node, where nobody listens: the target is there, and "up" has samples, all of them 0.
+sed 's/"@KSM@:8081"/"@NODE@:8081"/' "$ROOT/lab/cluster/prometheus.yml" >"$T/oneport/prometheus.yml"
 sed -i.bak '/^rule_files:/d' "$T/noload/prometheus.yml"
 sed -i.bak 's/^- job_name: kube-state-metrics$/- job_name: ksm/' "$T/job/prometheus.yml"
 cat >>"$T/broken/rules.yaml" <<'END'
@@ -144,7 +145,7 @@ while [ $(($(now) - reviews_from)) -lt 360 ]; do sleep 10; done
 echo "access reviews in $(($(now) - reviews_from))s: $(($(reviews ta-a) - reviews_a)) with the job kubelet," \
   "$(($(reviews ta-b) - reviews_b)) without"
 
-# The second port of kube-state-metrics taken out: nothing but "up" shows it.
+# The second port of kube-state-metrics does not answer: nothing but "up" shows it.
 restart_alerts ta-b "$T/oneport"
 wait_for 180 "a sample of our rule in ta-b" ruled ta-b "$(now)"
 from_b=$(mark ta-b)
