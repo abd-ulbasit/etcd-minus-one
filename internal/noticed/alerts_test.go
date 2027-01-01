@@ -332,3 +332,47 @@ func TestReadingOrder(t *testing.T) {
 		}
 	}
 }
+
+// Up to 45 seconds of silence before the restart and as much after it were 90 seconds that nobody
+// looked at, and neither side saw it. The hole is measured from one reading to the next.
+func TestAHoleAroundTheRestart(t *testing.T) {
+	own := record.AlertList{firing(OwnAlert)}
+	// around has readings every 30 seconds, but none between last and first, given in seconds.
+	around := func(last, first float64) []record.Reading {
+		file := changed(heardAll(), func(s int, _ *record.Reading) bool {
+			return float64(s) < last-1 || float64(s) > first+1
+		})
+		return append(file.Lines, record.Reading{T: at(0) + int64(last*1e6), Data: true, Alerts: own},
+			record.Reading{T: at(0) + int64(first*1e6), Data: true, Alerts: own})
+	}
+	const hole = "no reading for more than 45s around the restart of the API server: from "
+	for _, c := range []struct {
+		name        string
+		last, first float64 // seconds after the first request, the restart is at 1200
+		why         string
+	}{
+		{"30 seconds, as readings are", 1195, 1225, ""},
+		{"45 seconds", 1180, 1225, ""},
+		{"a little more", 1180, 1225.000001, hole + "20s before it to 25.000001s after it"},
+		{"one reading lost", 1170, 1230, hole + "30s before it to 30s after it"},
+		{"nearly 90 seconds", 1156, 1244, hole + "44s before it to 44s after it"},
+		{"a reading at the restart itself", 1200, 1246, hole + "0s before it to 46s after it"},
+	} {
+		got := hear(window(), at(1500), around(c.last, c.first))
+		// What fired in the hole may have fired before the restart or after it: neither side is whole.
+		if got.Why != c.why || got.LaterWhy != c.why || got.Answered != (c.why == "") || got.LaterGap != (c.why != "") {
+			t.Errorf("%s: answered %v %q, later gap %v %q", c.name, got.Answered, got.Why, got.LaterGap, got.LaterWhy)
+		}
+	}
+}
+
+// Without a reading before the restart there is no hole to measure. The window has its own reason,
+// and the time after the restart is covered.
+func TestNoReadingBeforeTheRestart(t *testing.T) {
+	file := changed(heardAll(), func(s int, _ *record.Reading) bool { return s > 1200 })
+	file.Lines = append(file.Lines, record.Reading{T: at(-30), Data: true, Alerts: record.AlertList{firing(OwnAlert)}})
+	got := hear(window(), at(1500), file.Lines)
+	if got.Answered || strings.Contains(got.Why, "around") || got.LaterGap || !got.HeardLater {
+		t.Errorf("got %+v", got)
+	}
+}

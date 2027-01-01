@@ -40,9 +40,9 @@ type Heard struct {
 	// was seen, as Unanswered is.
 	Pending Set
 	// HeardLater says that a reading after that restart had data. LaterGap says that one had none, or
-	// that there is a hole between the restart and the end of the run. LaterWhy says which. Only with
-	// the first and without the second may a reader take an alert that Later lacks as one that did
-	// not fire.
+	// that there is a hole around the restart or between it and the end of the run. LaterWhy says
+	// which. Only with the first and without the second may a reader take an alert that Later lacks
+	// as one that did not fire.
 	HeardLater, LaterGap bool
 	LaterWhy             string
 }
@@ -52,10 +52,11 @@ func hear(w Window, end int64, readings []record.Reading) Heard {
 	sorted := slices.Clone(readings)
 	slices.SortStableFunc(sorted, func(a, b record.Reading) int { return cmp.Compare(a.T, b.T) })
 	heard := Heard{Fired: Set{}, Unanswered: Set{}, Later: Set{}}
-	heard.Why = gap(w, sorted)
+	hole := holeAtRestart(w, sorted)
+	heard.Why = cmp.Or(gap(w, sorted), hole)
 	heard.Answered = heard.Why == ""
 	heard.Pending = pendingBefore(w, sorted)
-	heard.LaterWhy = laterGap(w, end, sorted)
+	heard.LaterWhy = cmp.Or(hole, laterGap(w, end, sorted))
 	for _, r := range sorted {
 		if r.T < w.From {
 			continue
@@ -132,6 +133,28 @@ func gap(w Window, readings []record.Reading) string {
 			since(w, previous), w.Change)
 	}
 	return ""
+}
+
+// holeAtRestart says why the readings, sorted by time, have a hole around the restart of the API
+// server, where w ends, or "" when they have none. gap and laterGap each measure from the restart, so
+// by themselves they would pass twice the silence there. An alert that fired in such a hole may have
+// fired before the restart or after it, so neither time is covered. A side without any reading is
+// theirs to name; without one after it, after is 0.
+func holeAtRestart(w Window, readings []record.Reading) string {
+	var before, after int64
+	for _, r := range readings {
+		switch {
+		case r.T >= w.From && r.T <= w.To:
+			before = r.T
+		case r.T > w.To && after == 0:
+			after = r.T
+		}
+	}
+	if before == 0 || after-before <= maxReadingGap.Microseconds() {
+		return ""
+	}
+	return fmt.Sprintf("no reading for more than %s around the %s: from %s before it to %s after it",
+		maxReadingGap, restart, time.Duration(w.To-before)*time.Microsecond, since(Window{From: w.To}, after))
 }
 
 // noData says why a reading is no data, or "" when it is.
