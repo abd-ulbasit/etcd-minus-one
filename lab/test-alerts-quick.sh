@@ -38,7 +38,9 @@ case $1 in
   exec) # make_user of alerts.sh runs here as it is, with stand-ins for the two programs that it asks
     [ "$3" != sh ] || { shift 2; PATH=$CL.node:$PATH exec "$@"; }
     case "$*" in
-      *) [ ! -e "$CL/nodata" ] && echo '{"status":"success","data":{"result":[{}]}}' ||
+      *) # the question to Prometheus, with both containers there: a reader may leave here
+        [ -z "${LEAVES:-}" ] || [ -e "${LEAVES%leave}left" ] || "$LEAVES"
+        [ ! -e "$CL/nodata" ] && echo '{"status":"success","data":{"result":[{}]}}' ||
         echo '{"status":"success","data":{"result":[]}}' ;;
     esac ;;
 esac
@@ -214,15 +216,27 @@ nothing_of_q
 rm "$CL/nodata"
 
 # A message that nobody can read must not end the clean-up of a start that failed. DEFAULT: the write
-# ends the script with SIGPIPE. IGNORE: the write fails, as on a closed terminal. The pipe is opened
-# for both ways and its reading end closed, so nobody is left before the script starts.
+# ends the script with SIGPIPE. IGNORE: the write fails, as on a closed terminal. The reader of a
+# "stop" leaves before it. That of a "start" leaves from the stand-in for Docker, when both containers
+# are there: before, bash 3.2 can lose a program to its own "child setpgid" that nobody reads.
 # REMOVE_SECONDS: with a plant the removal may never see that all is gone, and would try for 120 s.
 unread() { # DEFAULT or IGNORE, start or stop
-  rm -f "$T/nobody" && mkfifo "$T/nobody"
+  local got=0
+  rm -f "$T/nobody" "$T/left" && mkfifo "$T/nobody"
+  # Not our child, so that it is gone, and not a zombie, as soon as it is killed.
+  (/bin/cat "$T/nobody" >/dev/null 2>&1 &
+    echo $! >"$T/reader")
+  # shellcheck disable=SC2016 # the stand-in expands it
+  printf '#!/bin/sh\nread -r pid <"%s"\nkill "$pid"\nwhile kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.05; done\n: >"%s"\n' \
+    "$T/reader" "$T/left" >"$T/leave" && chmod +x "$T/leave"
   # perl sets what SIGPIPE does: a runner of GitHub may hand it down ignored, which bash cannot undo.
-  # shellcheck disable=SC2016,SC2094 # perl expands it; the pipe is only opened, nothing reads it
-  (exec 8<>"$T/nobody" 9>"$T/nobody" 8>&-
-    exec perl -e '$SIG{PIPE} = shift; exec @ARGV' "$1" env ALERTS_SECONDS=1 REMOVE_SECONDS=10 "$alerts" "$2" q >&9 2>&9)
+  # shellcheck disable=SC2016 # perl expands it
+  (exec 9>"$T/nobody"
+    [ "$2" = start ] || "$T/leave"
+    exec perl -e '$SIG{PIPE} = shift; exec @ARGV' "$1" env LEAVES="$T/leave" ALERTS_SECONDS=1 REMOVE_SECONDS=10 \
+      "$alerts" "$2" q >&9 2>&9) || got=$?
+  [ -e "$T/left" ] || bad "the reader never left: $*"
+  return "$got"
 }
 unread_ends_clean() { # DEFAULT or IGNORE
   : >"$CL/nodata"
@@ -230,26 +244,39 @@ unread_ends_clean() { # DEFAULT or IGNORE
   rm "$CL/nodata"
   nothing_of_q
 }
-# A stop whose last message nobody reads does not end with 0, but by then all is gone.
-unread_stop() { # DEFAULT or IGNORE
-  "$alerts" start q >/dev/null
-  ! unread "$1" stop || bad "a stop that could not say so passed"
+# A start whose last line nobody reads fails, and then nothing of it may be left.
+unread_start() { # DEFAULT or IGNORE
+  ! unread "$1" start || bad "a start that could not say so passed"
   nothing_of_q
 }
-unread_ends_clean DEFAULT
-unread_ends_clean IGNORE
-unread_stop DEFAULT
-unread_stop IGNORE
-# planted_unread WAY SED [CHECK]: with that change in alerts.sh, the check of WAY fails.
+# A stop whose last line nobody reads has done its work, and says so by its status.
+unread_stop() { # DEFAULT or IGNORE
+  local got=0
+  "$alerts" start q >/dev/null
+  unread "$1" stop || got=$?
+  nothing_of_q
+  [ "$got" -eq 0 ] || bad "a stop whose last line nobody read ended with $got"
+}
+for way in DEFAULT IGNORE; do
+  unread_ends_clean "$way"
+  unread_start "$way"
+  unread_stop "$way"
+done
+# planted_unread WAY SED [CHECK] [TEXT]: with that change in alerts.sh, the check of WAY fails.
 planted_unread() {
   cp "$alerts" "$T/whole"
   sed "$2" "$T/whole" >"$alerts"
   ! cmp -s "$alerts" "$T/whole" || bad "could not plant: $2"
-  caught "is left" "${3:-unread_ends_clean}" "$1"
+  caught "${4:-is left}" "${3:-unread_ends_clean}" "$1"
   cp "$T/whole" "$alerts"
   rm -f "$CL/nodata"
   "$alerts" stop q >/dev/null
 }
+for way in DEFAULT IGNORE; do
+  # "done_" set before the last line of start, and the last line of stop that may fail the stop.
+  planted_unread "$way" 's/^echo "alerts: .prom has data/done_=1; &/' unread_start
+  planted_unread "$way" 's/ is left" || true .*/ is left"/' unread_stop "nobody read ended with 1"
+done
 # In the clean-up: a message that does not go through "say", and a "say" where SIGPIPE is not ignored.
 for way in DEFAULT IGNORE; do planted_unread "$way" 's/^  stop_child$/&; echo note >\&2/'; done
 planted_unread DEFAULT "s/^  trap '' PIPE; echo/  echo/; s/^  stop_child\$/&; say note/"

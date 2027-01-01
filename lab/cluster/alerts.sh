@@ -57,7 +57,7 @@ if [ "$verb" = stop ]; then
   remove_ours || fail "could not remove the containers of $CLUSTER: try again"
   rm -rf "$dir/kubeconfig" "$dir/kubelet" "$lock"
   [ -z "$other" ] || fail "a container with the label of $CLUSTER is there that this folder did not make: left alone"
-  echo "alerts: none of $CLUSTER is left"
+  echo "alerts: none of $CLUSTER is left" || true # all is gone, also if nobody reads this
   exit 0
 fi
 
@@ -173,5 +173,6 @@ until [[ $(query kube_pod_created 2>/dev/null) == *'"result":[{'* ]]; do
 done
 
 trap '' HUP INT QUIT TERM # from here on they are the caller's
-done_=1
+# Said first: start fails if nobody can read it, and then the containers must go.
 echo "alerts: $prom has data, ask http://$prom:9090 from the node"
+done_=1
