@@ -47,6 +47,10 @@ func TestWhatIsAsked(t *testing.T) {
 	if !slices.Equal(p.asked, want) {
 		t.Errorf("asked %q", p.asked)
 	}
+	// Up to the end of the time that is read, to the millisecond.
+	if !slices.Equal(p.times, []string{"1798797690.500", "1798797690.500", "1798797690.500", "1798797690.500"}) {
+		t.Errorf("asked about %q", p.times)
+	}
 }
 
 // All questions of one time have one limit together. With one each, a Prometheus that hangs would

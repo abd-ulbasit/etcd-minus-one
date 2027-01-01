@@ -26,6 +26,7 @@ type fakeProm struct {
 
 	mu    sync.Mutex
 	asked []string // the queries and paths, in order
+	times []string // of the questions that name one
 	// time of a question without one, the instant ones.
 	now func() int64
 
@@ -59,6 +60,9 @@ func (p *fakeProm) serve(w http.ResponseWriter, r *http.Request) {
 	what := r.URL.Path + " " + query
 	p.mu.Lock()
 	p.asked = append(p.asked, what)
+	if at := r.URL.Query().Get("time"); at != "" {
+		p.times = append(p.times, at)
+	}
 	hang, refuse := p.hang != "" && strings.Contains(what, p.hang), p.refuse != "" && strings.Contains(what, p.refuse)
 	p.mu.Unlock()
 	if hang {
@@ -114,7 +118,10 @@ func (p *fakeProm) query(w http.ResponseWriter, r *http.Request, query string) {
 		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[%s]}}`, result)
 		return
 	}
-	seconds, _ := strconv.Atoi(match[1])
+	seconds, ok := rangeOf(w, match[1])
+	if !ok {
+		return
+	}
 	values := func(phase int64, ksm bool, value func(int64) string) string {
 		var all []string
 		const step = 30_000_000
@@ -161,7 +168,10 @@ func (p *fakeProm) up(w http.ResponseWriter, r *http.Request, query string) {
 		seconds, _ := strconv.ParseFloat(s, 64)
 		to = int64(math.Round(seconds*1e3)) * 1000
 	}
-	seconds, _ := strconv.Atoi(window1.FindStringSubmatch(query)[1])
+	seconds, ok := rangeOf(w, window1.FindStringSubmatch(query)[1])
+	if !ok {
+		return
+	}
 	var all []string
 	for _, target := range [][2]string{{"kube-state-metrics", "ksm:8080"}, {"kube-state-metrics", "ksm:8081"}, {"kubelet", "node:10250"}} {
 		var values []string
@@ -185,4 +195,14 @@ func (p *fakeProm) up(w http.ResponseWriter, r *http.Request, query string) {
 			strings.Join(values, ",")))
 	}
 	fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[%s]}}`, strings.Join(all, ","))
+}
+
+// rangeOf reads how many seconds a question wants. More than an hour is more than a run.
+func rangeOf(w http.ResponseWriter, text string) (int, bool) {
+	seconds, err := strconv.Atoi(text)
+	if err != nil || seconds < 0 || seconds > 3600 {
+		w.WriteHeader(400)
+		return 0, false
+	}
+	return seconds, true
 }
