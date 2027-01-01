@@ -213,6 +213,36 @@ exits 1 "no data about Pods" env ALERTS_SECONDS=1 "$alerts" start q
 nothing_of_q
 rm "$CL/nodata"
 
+# A message that nobody can read must not end the clean-up of a start that failed. DEFAULT: the write
+# ends the script with SIGPIPE. IGNORE: the write fails, as on a closed terminal. The pipe is opened
+# for both ways and its reading end closed, so nobody is left before the script starts.
+unread_ends_clean() { # DEFAULT or IGNORE
+  : >"$CL/nodata"
+  rm -f "$T/nobody" && mkfifo "$T/nobody"
+  # perl sets what SIGPIPE does: a runner of GitHub may hand it down ignored, which bash cannot undo.
+  # shellcheck disable=SC2016,SC2094 # perl expands it; the pipe is only opened, nothing reads it
+  (exec 8<>"$T/nobody" 9>"$T/nobody" 8>&-
+    exec perl -e '$SIG{PIPE} = shift; exec @ARGV' "$1" env ALERTS_SECONDS=1 "$alerts" start q >&9 2>&9) &&
+    bad "a start without data passed"
+  rm "$CL/nodata"
+  nothing_of_q
+}
+unread_ends_clean DEFAULT
+unread_ends_clean IGNORE
+# planted_unread WAY SED: with that change in alerts.sh, the check of WAY fails.
+planted_unread() {
+  cp "$alerts" "$T/whole"
+  sed "$2" "$T/whole" >"$alerts"
+  ! cmp -s "$alerts" "$T/whole" || bad "could not plant: $2"
+  caught "is left" unread_ends_clean "$1"
+  cp "$T/whole" "$alerts"
+  rm -f "$CL/nodata"
+  "$alerts" stop q >/dev/null
+}
+planted_unread DEFAULT '/cleanup 141/d; s/ PIPE # between/ # between/; s/^  trap .. PIPE$/  :/'
+# Only an old bash, as on a Mac (3.2), hands what it could not write to the next $(...).
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || planted_unread IGNORE '/^  echo >.dev.null # a message/d'
+
 # Another folder's containers under our names are refused and left alone.
 for name in em1-q-ksm em1-q-prometheus; do
   theirs "$name"
