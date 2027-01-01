@@ -295,10 +295,10 @@ func TestRow1InAFileIsWhatIsPrinted(t *testing.T) {
 // Both streams of the process go into the file while judging, and are given back after it.
 func TestBothStreamsGoIntoTheFile(t *testing.T) {
 	_, text := oneLine(t, "row 2, clean", func(file string, out, stderr *os.File) int {
-		return deliver(file, true, out, stderr, func() telling {
+		return Deliver(file, true, out, stderr, func() Telling {
 			fmt.Fprintln(os.Stdout, "question 1: printed on standard output")
 			fmt.Fprintln(os.Stderr, "question 2: printed on standard error")
-			return telling{"row 2, clean", "the verdict\n", ExitOK}
+			return Telling{"row 2, clean", "the verdict\n", ExitOK}
 		})
 	})
 	want := "question 1: printed on standard output\nquestion 2: printed on standard error\nthe verdict\n"

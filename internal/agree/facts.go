@@ -68,7 +68,8 @@ func eachOnce(values []string) string {
 
 var gitVersion = regexp.MustCompile(`(?:^|,)git_version="([^"]*)"`)
 
-func kubernetesOf(m record.Metrics) string {
+// KubernetesOf is the version that the API server's metrics name, "" for none.
+func KubernetesOf(m record.Metrics) string {
 	var versions []string
 	for _, line := range m.Lines {
 		if found := gitVersion.FindStringSubmatch(line.Labels); line.Name == "kubernetes_build_info" && found != nil {

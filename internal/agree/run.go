@@ -52,7 +52,7 @@ func (f *files) verdicts() Run {
 	run.etcd, run.answers = f.Saved, f.questions()
 	run.healedAfter = sinceChange(f.change, roundStart(f.Observation, run.answers.Healed.Round))
 	run.timeline = timeline(f, *f.flagB, run.answers.Healed)
-	run.kubernetes = kubernetesOf(f.Metrics)
+	run.kubernetes = KubernetesOf(f.Metrics)
 	run.Refusals, run.slow = mustBe(f, run.etcd, run.answers)
 	return run
 }

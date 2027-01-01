@@ -113,20 +113,12 @@ func (a *Agreement) checkLength(run Run) {
 	if f.flagB == nil {
 		return
 	}
-	var between []int64
-	for _, t := range f.flagB.Compactions {
-		if t >= change.End && t <= restart {
-			between = append(between, t)
-		}
-	}
-	for i := 1; i < len(between); i++ {
-		gap := time.Duration(between[i]-between[i-1]) * time.Microsecond
-		if gap >= cleanupLow && gap <= cleanupHigh {
-			return
-		}
+	between, found := FiveMinutesApart(f.flagB.Compactions, change.End, restart)
+	if found {
+		return
 	}
 	a.refuse("%s: no two history clean-ups about 5 minutes apart between the %s and the restart: "+
-		"%d successful Compact calls there", run.Dir, change.Op, len(between))
+		"%d successful Compact calls there", run.Dir, change.Op, between)
 }
 
 func (a *Agreement) checkVariants() {
@@ -166,7 +158,7 @@ func (a *Agreement) checkCommits() {
 	var all []string
 	for _, run := range a.Runs {
 		for _, c := range run.files.Commits {
-			if c.Value == "unknown" || strings.HasSuffix(c.Value, "-modified") {
+			if !KnownCommit(c.Value) {
 				a.refuse("%s: %s was built from commit %q: want a known commit without changes",
 					run.Dir, c.File, c.Value)
 			}
