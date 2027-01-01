@@ -550,7 +550,8 @@ func TestFewerAlertRulesThanTheClustersLoad(t *testing.T) {
 		read int
 	}{"one": {rulesFolder(t, 0, mismatch), 1}, "one short": {rulesFolder(t, 34, mismatch), 35},
 		// lab/cluster holds the script that wrote rules.yaml, with one of the alerts in it once more.
-		"one short and one twice": {rulesFolder(t, 34, mismatch, mismatch), 35},
+		"one short and one twice":                 {rulesFolder(t, 34, mismatch, mismatch), 35},
+		"one short and one that is commented out": {rulesFolder(t, 35, "# - alert: Off\n#   expr: off_total > 0\n"), 35},
 	} {
 		row := combine(1, nine(t, 1), c.dir)
 		only(t, name, row, fmt.Sprintf("rule: the alert rules are at least those the clusters load: "+
