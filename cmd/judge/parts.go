@@ -20,21 +20,21 @@ var parts = map[int]func(*story){
 	2: func(s *story) { s.put(ghost, "v2"); s.remove(ghost) },
 	3: func(s *story) { s.put(ghost, "v1") },
 	4: func(s *story) { s.put(ghost, "v1") },
-	5: (*story).twoUpdates,
+	5: func(s *story) { s.race(ghost) },
 	6: func(s *story) { s.put(ghost, "v1"); s.get(ghost) },
-	7: (*story).restore,
+	7: func(s *story) { s.restore(ghost) },
 	8: (*story).compacted,
 	// The read that minus answers from the past is the first get after the update.
 	9: func(s *story) { s.put(ghost, "v2"); s.get(ghost); s.get(ghost) },
 }
 
-// twoUpdates is row 5: two clients update ghost from the same revision. Where minus holds the first
+// race is row 5: two clients update the key from the same revision. Where minus holds the first
 // one, the second is sent and answered while it waits.
-func (s *story) twoUpdates() {
+func (s *story) race(key string) {
 	if s.err != nil {
 		return
 	}
-	from := s.mod[ghost]
+	from := s.mod[key]
 	type outcome struct {
 		revision int64
 		err      error
@@ -42,18 +42,18 @@ func (s *story) twoUpdates() {
 	sending, first := make(chan struct{}), make(chan outcome, 1)
 	go func() {
 		close(sending)
-		revision, err := update(s.ctx, s.writer, ghost, from, "first")
+		revision, err := update(s.ctx, s.writer, key, from, "first")
 		first <- outcome{revision, err}
 	}()
 	<-sending
 	// Twice what the rule wants: the first client's call may start some time after "sending". In the
 	// break and the twin it is held for 2 s, so there is room on both sides.
 	time.Sleep(2 * runshape.Apart)
-	revision, err := update(s.ctx, s.second, ghost, from, "second")
+	revision, err := update(s.ctx, s.second, key, from, "second")
 	earlier := <-first
 	s.err = errors.Join(earlier.err, err)
-	s.mod[ghost] = max(revision, earlier.revision)
-	s.last = s.mod[ghost]
+	s.mod[key] = max(revision, earlier.revision)
+	s.last = s.mod[key]
 }
 
 // update puts value if the key is still at revision mod. If it is not, it tries once more from the
@@ -76,18 +76,19 @@ func update(ctx context.Context, c *client.RecordingClient, key string, mod int6
 	return 0, fmt.Errorf("updating %s to %q: refused twice, last at revision %d", key, value, mod)
 }
 
-// restore is row 7. etcd's folder is copied, more is written, and a copy is put back. The watch must
-// have each change before etcd is stopped: after the copy that shows it was open again.
-func (s *story) restore() {
+// restore is row 7. etcd's folder is copied, more is written, and a copy is put back. made is the
+// key that is created between the two stops. The watch must have each change before etcd is stopped:
+// after the copy that shows it was open again.
+func (s *story) restore(made string) {
 	s.seen()
 	s.outage()
 	for i := range 5 {
 		s.put(keep, fmt.Sprintf("before-%d", i))
 	}
-	s.put(ghost, "v1")
+	s.put(made, "v1")
 	s.seen()
 	s.outage()
-	s.get(ghost)
+	s.get(made)
 	// Where the old copy was put back, keep is no longer where we left it, so these may try twice.
 	for i := range 20 {
 		if s.err != nil {
