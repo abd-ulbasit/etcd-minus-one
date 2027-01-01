@@ -1,0 +1,262 @@
+package cluster
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+)
+
+func readRunOf(m *made) (*run, error) { return readRun(m.cluster(), m.writes, m.row) }
+
+// wantHoles judges a run and wants each step that has a reason to be "cannot judge" with it.
+func wantHoles(t *testing.T, name string, m *made, reasons ...string) {
+	t.Helper()
+	report := m.judge()
+	for i, step := range report.Steps {
+		want := ""
+		if i < len(reasons) {
+			want = reasons[i]
+		}
+		got := step.Confirmed
+		switch {
+		case want == "" && got.Verdict != Y:
+			t.Errorf("%s: step %d: %+v, want yes", name, i+1, got)
+		case want != "" && (got.Verdict != C || !strings.Contains(got.Reason, want) || step.RightFrom != 0):
+			t.Errorf("%s: step %d: %+v, want cannot judge: %s", name, i+1, step, want)
+		}
+	}
+}
+
+func (m *made) roundAt(second float64) *record.Round {
+	i := slices.IndexFunc(m.rounds, func(rd record.Round) bool { return rd.Start == at(second) })
+	return &m.rounds[i]
+}
+
+// without takes out the rounds that begin from one moment up to, and not with, another.
+func (m *made) without(from, to float64) {
+	m.rounds = slices.DeleteFunc(m.rounds, func(rd record.Round) bool {
+		return rd.Start >= at(from) && rd.Start < at(to)
+	})
+}
+
+// moveRound makes the round that was to begin at second begin at another moment, with all that was
+// asked in it.
+func (m *made) moveRound(second float64, start int64) {
+	shift(m.roundAt(second), start)
+}
+
+func shift(rd *record.Round, start int64) {
+	by := start - rd.Start
+	rd.Start, rd.End = start, rd.End+by
+	rd.Gets = slices.Clone(rd.Gets)
+	asked := []*record.Asked{&rd.Before.Pods.Asked, &rd.Before.Objects.Asked, &rd.After.Pods.Asked,
+		&rd.After.Objects.Asked}
+	for i := range rd.Gets {
+		asked = append(asked, &rd.Gets[i].Asked)
+	}
+	for _, a := range asked {
+		a.Start, a.End = a.Start+by, a.End+by
+	}
+}
+
+const noRound = "without a round"
+
+func TestGaps(t *testing.T) {
+	cases := []struct {
+		name          string
+		from, to, end float64 // the rounds taken out, and the next one
+		start         float64 // when that one begins, for a gap of just 30 seconds
+		reasons       []string
+	}{
+		// The round at 197 ends at 197.9.
+		{"within a step", 202, 227, 227, 227.9, []string{"", noRound}},
+		{"from the first request, at 1", 2, 27, 27, 31, []string{noRound}},
+		// The round at 92 ends at 92.9, and the API server is away from 100 to 160.
+		{"around our restart", 97, 182, 182, 182.9, []string{noRound, noRound}},
+		// The round at 102 ends at 102.9, in the restart.
+		{"from inside our restart", 107, 187, 187, 190, []string{"", noRound}},
+		// The round at 272 ends at 272.9, and the kubelet is away from 300 to 320.
+		{"around the kubelet's", 277, 322, 322, 322.9, []string{"", noRound, noRound}},
+	}
+	for _, c := range cases {
+		for extra, reasons := range [][]string{nil, c.reasons} {
+			m := build(t, row1())
+			m.without(c.from, c.to)
+			m.moveRound(c.end, at(c.start)+int64(extra))
+			wantHoles(t, c.name, m, reasons...)
+		}
+	}
+}
+
+// A round before our first request is not where the time without one begins.
+func TestRoundBeforeTheFirstRequest(t *testing.T) {
+	m := build(t, row1())
+	early := m.rounds[0]
+	shift(&early, at(0.1))
+	m.without(2, 27)
+	m.moveRound(27, at(31))
+	m.rounds = append([]record.Round{early}, m.rounds...)
+	wantHoles(t, "an early round", m)
+	// And the gaps after it are still seen.
+	m.without(202, 237)
+	wantHoles(t, "an early round and a gap", m, "", noRound)
+	// One that begins with the first request counts.
+	m = build(t, row1())
+	m.without(7, 32)
+	m.moveRound(2, at(1))
+	m.moveRound(32, at(31.9))
+	wantHoles(t, "a round at the first request", m)
+}
+
+// fail makes one get or list fail at these times, and widens the round so that it holds them.
+func failIn(rd *record.Round, a *record.Asked, start, end int64) {
+	rd.Start, rd.End = min(rd.Start, start), max(rd.End, end)
+	*a = record.Asked{Start: start, End: end, Error: "refused"}
+}
+
+// fail makes the first get of the round that is on at start fail.
+func fail(m *made, start, end int64) {
+	i := slices.IndexFunc(m.rounds, func(rd record.Round) bool { return start < rd.Start+at(5) })
+	failIn(&m.rounds[i], &m.rounds[i].Gets[0].Asked, start, end)
+}
+
+// The last request is answered at 5.2, so lists count from 35.2.
+func TestFailedRequests(t *testing.T) {
+	const failed = "a get or list failed"
+	parts := map[string]func(*record.Round) *record.Asked{
+		"the pods before":    func(rd *record.Round) *record.Asked { return &rd.Before.Pods.Asked },
+		"the objects before": func(rd *record.Round) *record.Asked { return &rd.Before.Objects.Asked },
+		"the pods after":     func(rd *record.Round) *record.Asked { return &rd.After.Pods.Asked },
+		"the objects after":  func(rd *record.Round) *record.Asked { return &rd.After.Objects.Asked },
+		"a get":              func(rd *record.Round) *record.Asked { return &rd.Gets[1].Asked },
+	}
+	cases := []struct {
+		name       string
+		start, end int64
+		reasons    []string
+	}{
+		{"29 seconds after", at(34.2), at(34.3), nil},
+		{"one microsecond early", at(35.2) - 1, at(35.3), nil},
+		{"after 30 seconds", at(35.2), at(35.3), []string{failed}},
+		{"31 seconds after", at(36.2), at(36.3), []string{failed}},
+		{"before we stopped anything", at(99), at(100) - 1, []string{failed}},
+		{"as the restart began", at(99), at(100), nil},
+		{"as it was ready again", at(159), at(160), nil},
+		{"after it was ready again", at(160), at(160) + 1, []string{"", failed}},
+		{"in step 3", at(330), at(331), []string{"", "", failed}},
+	}
+	for part, asked := range parts {
+		for _, c := range cases {
+			m := build(t, row1())
+			// The round that is on at that time, or the last one before.
+			i := slices.IndexFunc(m.rounds, func(rd record.Round) bool { return c.start < rd.Start+at(5) })
+			failIn(&m.rounds[i], asked(&m.rounds[i]), c.start, c.end)
+			wantHoles(t, part+", "+c.name, m, c.reasons...)
+		}
+	}
+}
+
+func TestRequestedPodWithoutGet(t *testing.T) {
+	const missing = "no get of the Pod reader"
+	noGet := func(m *made, second float64, name string) {
+		rd := m.roundAt(second)
+		rd.Gets = slices.DeleteFunc(rd.Gets, func(g record.Get) bool { return g.Name == name })
+	}
+	for step, second := range roundOfStep {
+		m := build(t, row4())
+		noGet(m, second, "reader")
+		reasons := []string{"", "", ""}
+		reasons[step] = missing
+		wantHoles(t, "reader", m, reasons...)
+	}
+	// A Pod that we ask for as the round begins is not asked for earlier.
+	for extra, reasons := range [][]string{nil, {"no get of the Pod late"}} {
+		s := row4()
+		s.changes = append(s.changes, ours(pods, "late", "w1", 72))
+		m := build(t, s)
+		noGet(m, 72, "late")
+		late := slices.IndexFunc(m.requests, func(q record.Request) bool { return q.Name == "late" })
+		m.requests[late].Start -= int64(extra)
+		wantHoles(t, "as the round began", m, reasons...)
+	}
+	// A request for a ConfigMap does not ask for a Pod of its name.
+	m := build(t, row1())
+	noGet(m, 72, "go")
+	wantHoles(t, "not a Pod", m)
+}
+
+func TestStepWithoutAnswer(t *testing.T) {
+	r, err := readRunOf(build(t, row4()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for step := range steps {
+		if reason := r.notAnswered(step); reason != "" {
+			t.Fatal(reason)
+		}
+	}
+	// Each takes one of the things we want out of step 2, and nothing else.
+	lose := map[string]func(*record.Round){
+		"a list of pods ": func(rd *record.Round) { rd.Before.Pods.OK, rd.After.Pods.OK = false, false },
+		"a list of configmaps ": func(rd *record.Round) {
+			rd.Before.Objects.OK, rd.After.Objects.OK = false, false
+		},
+		"a get of configmaps ghost": func(rd *record.Round) { rd.Gets[0].OK = false },
+		"a get of pods keep":        func(rd *record.Round) { rd.Gets[1].OK = false },
+		"a get of pods reader":      func(rd *record.Round) { rd.Gets[2].OK = false },
+	}
+	for want, change := range lose {
+		m := build(t, row4())
+		for i := range m.rounds {
+			if m.rounds[i].Start >= at(100) && m.rounds[i].Start < at(300) {
+				change(&m.rounds[i])
+			}
+		}
+		r, err := readRunOf(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for step, wanted := range []string{"", "the step has no answer to " + want, ""} {
+			if got := r.notAnswered(step); got != wanted {
+				t.Errorf("step %d: %q, want %q", step+1, got, wanted)
+			}
+		}
+	}
+}
+
+// A step so short that it has no round has no answer, and says so. The last one can be that.
+func TestStepWithoutRound(t *testing.T) {
+	m := build(t, row1())
+	m.without(302, 400)
+	wantHoles(t, "no round after the kubelet's restart", m, "", "", "no answer")
+}
+
+func TestLongRestarts(t *testing.T) {
+	const long = "more than 3 minutes"
+	for step, second := range []float64{100, 300} {
+		for _, extra := range []int64{-1_000_000, 0, 1, 1_000_000} {
+			m := build(t, row1())
+			m.restarts[step].Ready = at(second+180) + extra
+			if step == 0 {
+				m.restarts[1] = record.Step{What: record.StepKubelet, Start: at(300), Ready: at(320)}
+			}
+			reasons := []string{"", "", ""}
+			if extra > 0 {
+				reasons[step+1] = long
+			}
+			wantHoles(t, long, m, reasons...)
+		}
+	}
+	for extra, reasons := range [][]string{nil, {long}} {
+		s := row7Twin()
+		s.outages[1].Ready = at(40+180) + int64(extra)
+		m := build(t, s)
+		m.restarts[0] = record.Step{What: record.StepAPIServer, Start: at(230), Ready: at(260)}
+		// The rounds of the model fail during the restart and outages that it knows. These are of a
+		// run with no outage.
+		m.rounds = build(t, script{number: 7, changes: s.changes}).rounds
+		wantHoles(t, "a long outage", m, reasons...)
+	}
+}
