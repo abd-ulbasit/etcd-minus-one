@@ -77,3 +77,20 @@ func TestACallerCannotChangeTheClusterTable(t *testing.T) {
 		t.Errorf("the table was changed: %+v %+v", got[0], got[3])
 	}
 }
+
+// Row 7 makes one named Pod beside keep. The key is written out by hand.
+func TestPodKeyIsThatOfTheOnePodBesideKeep(t *testing.T) {
+	row, err := ClusterByNumber(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key, err := row.PodKey(); err != nil || key != "/registry/pods/default/ghost" {
+		t.Errorf("got %q, %v", key, err)
+	}
+	for _, pods := range [][]ClusterPod{{{Name: "keep"}}, {{Name: ""}}, {{Name: "a"}, {Name: "b"}}} {
+		row.Pods = pods
+		if key, err := row.PodKey(); err == nil || key != "" {
+			t.Errorf("%v: got %q, %v", pods, key, err)
+		}
+	}
+}

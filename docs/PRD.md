@@ -181,6 +181,10 @@ The questions are answered for each step. Twins and clean runs must be yes in al
 `get` and `list` must agree from 30 seconds after the last request was answered, as on one API server. A restart or a stop starts no
 new wait for them. What the node runs counts from 3 minutes after the last request was answered, or after a stopped program was
 ready again, in every row and every variant, because programs in a cluster retry at growing intervals.
+After the last round of answers our client makes one more request: it creates the ConfigMap `end`, which shows that the log of `minus`
+and the audit log go on to the end of the run. In a cluster run "the last request" never means this one, anywhere in this document.
+Every answer was in before it was sent, so it can change none. Any other late request counts, also a create of `end` that was not sent
+after the last round was over.
 The time from which every answer was right is always written down, also an earlier one. The API server is ready again when a get and a
 list of each kind succeed, the kubelet when its health check does. A request that fails before that is no answer.
 

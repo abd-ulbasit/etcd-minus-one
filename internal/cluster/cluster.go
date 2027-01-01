@@ -3,13 +3,12 @@
 // Question 1: does every get and list show our confirmed writes, no version older than the object's
 // last confirmed write, whoever made it, and no object whose removal was confirmed?
 // Question 5: does the node run exactly the Pods that were asked for, each with its mark?
+// Question 6: do get and list agree, and does the node run exactly the Pods they show as running?
 //
 // It exists so that what a cluster showed is judged by fixed rules and not by someone reading a
 // file. If it were wrong one way, a cluster that kept an old object would get three times yes. If it
 // were wrong the other way, other programs' writes or our own slow recording would be told as a
 // broken promise. So a run with a hole is "cannot judge" and never yes.
-//
-// A yes of this package is not yet final: question 6 is not asked yet.
 //
 // Every time is from one clock, in microseconds. "Confirmed before" is about the start of the get
 // or list, "began after" about its end: a write that is under way may be shown or not.
@@ -38,12 +37,18 @@ type Write struct {
 type StepReport struct {
 	Confirmed questions.Result // question 1
 	Runs      questions.Result // question 5
-	// RightFrom is when the first round began from which on every answer in the step was right. The
-	// pair after an outage counts as a round. It is 0 when the last round has a wrong answer, and
-	// when the step has a hole.
+	Agrees    questions.Result // question 6
+	// RightFrom is when the first round began from which on every answer in the step, to all three
+	// questions, was right, also before it counted. The pair after an outage counts as a round. A
+	// difference between the node and the lists that only one round shows is not a wrong answer, and
+	// neither is a get, list or reading that failed before it counted. It is 0 when the last round
+	// has a wrong answer, and when the step has a hole.
 	RightFrom int64
 	// Restarts are those of the controller manager and the scheduler that are excused.
 	Restarts []Restart
+	// Numbers are those of the StatefulSet or Deployment at the end of the step. They decide
+	// nothing.
+	Numbers *record.Rollout
 }
 
 // Report has the steps in order: the first, the one that begins with the restart of the API
@@ -70,18 +75,23 @@ func Judge(c record.Cluster, writes []Write, row rows.ClusterRow) Report {
 // judge answers the questions for one step. A hole goes before every answer, also before a "no":
 // a run with one is not accepted, whatever else it shows.
 func (r *run) judge(step int) StepReport {
+	var report StepReport
 	if hole := r.hole(step); hole != "" {
-		report := unjudged(hole)
-		report.Restarts = r.restarted[step]
-		return report
+		report = unjudged(hole)
+	} else {
+		var wrong1, wrong5, wrong6 map[int]bool
+		report.Confirmed, wrong1 = r.confirmed(step)
+		report.Runs, wrong5 = r.nodeRuns(step)
+		report.Agrees, wrong6 = r.getAndList(step)
+		report.RightFrom = r.rightFrom(step, wrong1, wrong5, wrong6)
 	}
-	confirmed, rightFrom := r.confirmed(step)
-	return StepReport{Confirmed: confirmed, Runs: r.nodeRuns(step), RightFrom: rightFrom, Restarts: r.restarted[step]}
+	report.Restarts, report.Numbers = r.restarted[step], r.numbers(step)
+	return report
 }
 
 // unjudged is a step of which no question can be answered, and why.
 func unjudged(reason string) StepReport {
-	return StepReport{Confirmed: cannot(reason), Runs: cannot(reason)}
+	return StepReport{Confirmed: cannot(reason), Runs: cannot(reason), Agrees: cannot(reason)}
 }
 
 func yes() questions.Result { return questions.Result{Verdict: questions.Yes} }

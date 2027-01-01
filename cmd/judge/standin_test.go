@@ -16,8 +16,6 @@ import (
 	"go.etcd.io/etcd/tests/v3/robustness/client"
 	"go.etcd.io/etcd/tests/v3/robustness/identity"
 	"google.golang.org/grpc"
-
-	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
 // standIn is as much of etcd as the traffic of a row that only puts asks for. It sends watch messages only
@@ -123,8 +121,13 @@ func (s *standIn) answer(request *pb.WatchRequest) []*pb.WatchResponse {
 }
 
 // against runs the traffic of a row against the stand-in and returns the story and the revisions of
-// the changes that the watch was given.
+// the changes that the watch was given. A row below 0 is that row of a cluster.
 func against(t *testing.T, s *standIn, row int, outages ...string) (*story, []int64, error) {
+	t.Helper()
+	return againstPlan(t, s, planned(t, row), outages...)
+}
+
+func againstPlan(t *testing.T, s *standIn, p plan, outages ...string) (*story, []int64, error) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -154,9 +157,7 @@ func against(t *testing.T, s *standIn, row int, outages ...string) (*story, []in
 		t.Cleanup(func() { _ = clients[i].Close() })
 	}
 	story := &story{ctx: ctx, writer: clients[0], second: clients[0], mod: map[string]int64{}, outages: outages}
-	if story.row, err = rows.ByNumber(row); err != nil {
-		t.Fatal(err)
-	}
+	story.use(p)
 	// etcd is not stopped here. A step is refused if the watch was not up to date when it was taken.
 	story.stopEtcd = func(_ context.Context, what string) error {
 		if story.watch.change < story.last || story.watch.progress < story.last {
@@ -175,6 +176,19 @@ func against(t *testing.T, s *standIn, row int, outages ...string) (*story, []in
 		}
 	}
 	return story, seen, err
+}
+
+func planned(t *testing.T, row int) plan {
+	t.Helper()
+	args := fmt.Sprintf("-row %d -variant clean", row)
+	if row < 0 {
+		args = fmt.Sprintf("-cluster-row %d -variant clean", -row)
+	}
+	p, err := planFrom(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 // Issue 75: etcd could put several changes into one message if the writes start before it has the watch.

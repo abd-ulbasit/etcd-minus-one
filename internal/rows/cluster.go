@@ -78,6 +78,22 @@ func Cluster() []ClusterRow {
 	}
 }
 
+// PodKey is the key of the Pod that a row makes beside keep, which is there before every row. Only
+// a row that makes one named Pod has it: row 7, between its two stops.
+func (r ClusterRow) PodKey() (string, error) {
+	var names []string
+	for _, pod := range r.Pods {
+		if pod.Name != "keep" {
+			names = append(names, pod.Name)
+		}
+	}
+	if len(names) != 1 || names[0] == "" {
+		return "", fmt.Errorf("rule: a row without a flag names one Pod beside keep: row %d names %q",
+			r.Number, names)
+	}
+	return "/registry/pods/default/" + names[0], nil
+}
+
 // ClusterByNumber returns the row of a cluster with this number.
 func ClusterByNumber(number int) (ClusterRow, error) {
 	all := Cluster()

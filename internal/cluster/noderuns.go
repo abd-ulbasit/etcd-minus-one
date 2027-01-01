@@ -12,17 +12,25 @@ import (
 
 // Question 5: the node runs what was asked for.
 
-// nodeRuns is question 5 for one step. One wrong round that counts is a "no".
-func (r *run) nodeRuns(step int) questions.Result {
-	for _, rd := range r.rounds {
-		if !r.counts(rd, step) {
+// nodeRuns is question 5 for one step, and the rounds in which the node was not as asked. One wrong
+// round that counts is a "no". One that is too early to count still puts off the time from which
+// all was right.
+func (r *run) nodeRuns(step int) (questions.Result, map[int]bool) {
+	result, wrong := yes(), map[int]bool{}
+	for i, rd := range r.rounds {
+		if !rd.Node.OK || r.stepOf(rd.Node.Start) != step {
 			continue
 		}
-		if wrong := r.wrongNode(rd.Node); wrong != "" {
-			return no(wrong)
+		reason := r.wrongNode(rd.Node)
+		if reason == "" {
+			continue
+		}
+		wrong[i] = true
+		if r.counts(rd, step) {
+			result = worse(result, no(reason))
 		}
 	}
-	return yes()
+	return result, wrong
 }
 
 // wrongNode says how the running containers differ, by the name and mark of their Pods, from

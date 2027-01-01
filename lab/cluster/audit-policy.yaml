@@ -1,0 +1,34 @@
+# The second witness beside the log of minus. The first rule that matches counts.
+# https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/#audit-policy
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+omitManagedFields: true
+rules:
+# Every write of these, with its answer. Where the answer is the object, it has the version by which
+# the same write is found in the log of minus, the deletion time that row 1 is judged on, and the name
+# of a Pod whose name Kubernetes made up. A delete of a StatefulSet or Deployment, an eviction and a
+# binding are answered with a Status, which has none of these. A delete of a Deployment in the
+# foreground does answer with the object. "pods" does not cover "pods/status".
+- level: RequestResponse
+  verbs: [create, update, patch, delete, deletecollection]
+  namespaces: [default]
+  resources:
+  - {group: "", resources: [pods, pods/status, pods/binding, pods/eviction, pods/ephemeralcontainers, pods/resize]}
+  - {group: apps, resources: [statefulsets, statefulsets/status, statefulsets/scale, deployments, deployments/status, deployments/scale]}
+# Who, what and when is enough for ConfigMaps: the cluster's own certificate is in one of them.
+- level: Metadata
+  verbs: [create, update, patch, delete, deletecollection]
+  namespaces: [default]
+  resources: [{group: "", resources: [configmaps]}]
+# Every watch of Pods, also across namespaces.
+- level: Metadata
+  verbs: [watch]
+  resources: [{group: "", resources: [pods]}]
+# The node's watches of ConfigMaps, in every namespace: row 4 asks when the kubelet did.
+- level: Metadata
+  verbs: [watch]
+  userGroups: ["system:nodes"]
+  resources: [{group: "", resources: [configmaps]}]
+# Nothing else, so also no request without an object.
+- level: None
