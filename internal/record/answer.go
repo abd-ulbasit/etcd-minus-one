@@ -110,16 +110,20 @@ func (o Object) check() error {
 	if err := first(notEmpty("name", o.Name), notEmpty("version", o.Version)); err != nil {
 		return err
 	}
-	if o.Marks == nil {
-		return fmt.Errorf("an object needs marks")
+	return checkMarks("an object", o.Marks)
+}
+
+// checkMarks wants them sorted and each once, so that two answers with the same marks read the same.
+func checkMarks(owner string, marks []string) error {
+	if marks == nil {
+		return fmt.Errorf("%s needs marks", owner)
 	}
-	// Sorted and each once, so that two answers with the same marks read the same.
-	for i, mark := range o.Marks {
+	for i, mark := range marks {
 		if err := notEmpty("a mark in marks", mark); err != nil {
 			return err
 		}
-		if i > 0 && mark <= o.Marks[i-1] {
-			return fmt.Errorf("marks %q are not sorted, or one is there twice", o.Marks)
+		if i > 0 && mark <= marks[i-1] {
+			return fmt.Errorf("marks %q are not sorted, or one is there twice", marks)
 		}
 	}
 	return nil

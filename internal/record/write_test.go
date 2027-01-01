@@ -59,6 +59,7 @@ func write(t testing.TB, f File, first Run, lines []Line) []byte {
 
 var everyKind = map[File]func() (Run, []Line){
 	MinusFile: logOfEveryKind, ObservationFile: observationOfEveryKind, MetricsFile: metricsOfEveryKind,
+	ClusterFile: clusterOfEveryKind, AlertsFile: alertsOfEveryKind,
 }
 
 func TestWritingAndReadingGivesTheSameBack(t *testing.T) {
@@ -171,7 +172,10 @@ func TestNewWriterRefusesAWrongRunLine(t *testing.T) {
 	for _, c := range []struct {
 		f     File
 		first Run
-	}{{MinusFile, run}, {ObservationFile, logFirst}, {MetricsFile, Run{ID: "r", Part: PartA, Format: Format2}}, {File(0), run}} {
+	}{{MinusFile, run}, {ObservationFile, logFirst}, {MetricsFile, Run{ID: "r", Part: PartA, Format: Format2}}, {File(0), run},
+		{File(6), run}, {ClusterFile, logFirst}, {AlertsFile, logFirst},
+		{ClusterFile, Run{ID: "r", Part: PartA, Commit: "c", Format: Format2}},
+		{AlertsFile, Run{ID: "r", Part: PartA, Commit: "c", Format: Format2}}} {
 		var out bytes.Buffer
 		if _, err := NewWriter(&out, c.f, c.first); err == nil || out.Len() != 0 {
 			t.Errorf("NewWriter(%d, %+v): %v, wrote %q", c.f, c.first, err, out.String())

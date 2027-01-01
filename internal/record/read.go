@@ -43,21 +43,54 @@ func ReadMetrics(path string) (Metrics, error) {
 	return metrics, err
 }
 
+// ReadCluster reads cluster.jsonl.
+func ReadCluster(path string) (Cluster, error) {
+	run, lines, err := readFile(path, ClusterFile)
+	cluster := Cluster{Run: run}
+	for _, line := range lines {
+		cluster.Lines = append(cluster.Lines, line.(ClusterLine))
+	}
+	return cluster, err
+}
+
+// ReadAlerts reads alerts.jsonl.
+func ReadAlerts(path string) (Alerts, error) {
+	run, lines, err := readFile(path, AlertsFile)
+	alerts := Alerts{Run: run}
+	for _, line := range lines {
+		alerts.Lines = append(alerts.Lines, line.(Reading))
+	}
+	return alerts, err
+}
+
 // readFile returns no lines at all with an error, so that half a file cannot be used by mistake.
 func readFile(path string, f File) (Run, []Line, error) {
+	input, err := open(path)
+	if err != nil {
+		return Run{}, nil, err
+	}
+	defer input.Close()
+	return read(input, path, f)
+}
+
+// open gives the bytes of a file, unzipped if its path ends in ".gz".
+func open(path string) (io.ReadCloser, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return Run{}, nil, fmt.Errorf("reading a record: %w", err)
+		return nil, fmt.Errorf("reading a record: %w", err)
 	}
-	defer file.Close()
 	if !strings.HasSuffix(path, ".gz") {
-		return read(file, path, f)
+		return file, nil
 	}
 	unzipped, err := gzip.NewReader(file)
 	if err != nil {
-		return Run{}, nil, fmt.Errorf("unzipping %s: %w", path, err)
+		file.Close()
+		return nil, fmt.Errorf("unzipping %s: %w", path, err)
 	}
-	return read(unzipped, path, f)
+	return struct {
+		io.Reader
+		io.Closer
+	}{unzipped, file}, nil
 }
 
 // read reads one file of kind f. The name is only for errors.
@@ -170,6 +203,16 @@ func parseLine(data []byte) (any, error) {
 		return decode[Outage](rest)
 	case "metric":
 		return decode[Metric](rest)
+	case "request":
+		return decode[Request](rest)
+	case "round":
+		return decode[Round](rest)
+	case "pair":
+		return decode[Pair](rest)
+	case "step":
+		return decode[Step](rest)
+	case "reading":
+		return decode[Reading](rest)
 	}
 	return nil, fmt.Errorf("unknown kind %q", kind)
 }
