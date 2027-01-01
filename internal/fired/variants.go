@@ -11,6 +11,7 @@ import (
 // sightings are the watch responses in which etcd sent the change the flag names.
 type sightings struct {
 	typ, key string // the type is PUT, DELETE, CREATE or UPDATE, as the flag says it
+	only     int64  // the one revision that is the target, 0 if any match is: see CheckCluster
 	revision int64
 	next     int64            // of the first change of the key after the target, 0 if there is none
 	messages []record.Message // in the order minus got them
@@ -18,7 +19,7 @@ type sightings struct {
 
 func (s sightings) isTarget(e record.Event) bool {
 	switch {
-	case e.Key != s.key:
+	case e.Key != s.key || (s.only != 0 && e.Revision != s.only):
 		return false
 	case s.typ == "CREATE":
 		return e.Type == record.EventPut && e.Created.N == e.Revision
@@ -57,8 +58,7 @@ func (x index) nextAfter(key string, revision int64) int64 {
 
 // find looks for the target. It must be there, and only once: with two changes to choose
 // from we could not say which one the run was about.
-func (x index) find(typ, key string) (sightings, error) {
-	s := sightings{typ: typ, key: key}
+func (x index) find(s sightings) (sightings, error) {
 	for _, f := range x.order {
 		for _, m := range x.flows[f] {
 			if m.WatchResponse == nil {
@@ -71,7 +71,7 @@ func (x index) find(typ, key string) (sightings, error) {
 				}
 				if s.revision != 0 && s.revision != e.Revision {
 					return s, fmt.Errorf("rule: the target has one revision: %s %s has %d and %d",
-						typ, key, s.revision, e.Revision)
+						s.typ, s.key, s.revision, e.Revision)
 				}
 				s.revision, found = e.Revision, true
 			}
@@ -81,10 +81,10 @@ func (x index) find(typ, key string) (sightings, error) {
 		}
 	}
 	if len(s.messages) == 0 {
-		return s, fmt.Errorf("rule: the target was seen: no watch response from etcd has %s %s", typ, key)
+		return s, fmt.Errorf("rule: the target was seen: no watch response from etcd has %s %s", s.typ, s.key)
 	}
 	slices.SortStableFunc(s.messages, func(a, b record.Message) int { return cmp.Compare(a.TIn, b.TIn) })
-	s.next = x.nextAfter(key, s.revision)
+	s.next = x.nextAfter(s.key, s.revision)
 	return s, nil
 }
 
