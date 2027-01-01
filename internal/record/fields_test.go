@@ -48,12 +48,16 @@ func fullLines(f File) []string {
 		return []string{fullObsRun, fullObsCreate, fullObsDelete, fullObsGet, fullObsList, obsPage, obsExpired, fullObsOpen, obsThird,
 			obsRestart, obsOutage, obsFailed,
 			`{"kind":"end","lines":12}`}
+	case ClusterFile:
+		return clusterLines()
+	case AlertsFile:
+		return alertLines()
 	default:
 		return []string{fullMetRun, metMetric, `{"kind":"end","lines":2}`}
 	}
 }
 
-var allFiles = []File{MinusFile, ObservationFile, MetricsFile}
+var allFiles = []File{MinusFile, ObservationFile, MetricsFile, ClusterFile, AlertsFile}
 
 // What was read is written again byte for byte. That pins the names and the order of the fields.
 func TestGoodFilesAreWrittenAgainByteForByte(t *testing.T) {

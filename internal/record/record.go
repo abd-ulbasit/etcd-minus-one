@@ -1,12 +1,13 @@
 // Package record owns the format of every file a run leaves behind: minus.jsonl, observation.jsonl
-// and metrics.jsonl. It exists so that the programs that write those files and everything that judges
-// a run agree on one format. If it were wrong, a file with a hole could look complete, and a run that
-// proves nothing would be judged as if it did.
+// and metrics.jsonl, and of a cluster run cluster.jsonl, alerts.jsonl and audit.jsonl. It exists so
+// that the programs that write those files and everything that judges a run agree on one format. If
+// it were wrong, a file with a hole could look complete, and a run that proves nothing would be
+// judged as if it did.
 //
-// Each file holds one JSON object per line: a "run" line, the body, and an "end" line that counts
-// the lines before it. The readers check the form of each line, not what it means. Gaps in pos, or
-// times that go back, are for the judges. Values stored in etcd have no field here, so they are
-// never written.
+// Each file but audit.jsonl, which Kubernetes writes, holds one JSON object per line: a "run" line,
+// the body, and an "end" line that counts the lines before it. The readers check the form of each
+// line, not what it means. Gaps in pos, or times that go back, are for the judges. Values stored in
+// etcd have no field here, so they are never written.
 //
 // The run line names the format, 2, and a file that does not is refused. Which fields a message
 // has depends on the method on the open line of its stream.
@@ -17,13 +18,15 @@ import (
 	"unicode/utf8"
 )
 
-// File says which of the three files is meant. They differ in which lines they may hold.
+// File says which of the files is meant. They differ in which lines they may hold.
 type File int
 
 const (
 	MinusFile File = iota + 1
 	ObservationFile
 	MetricsFile
+	ClusterFile
+	AlertsFile
 )
 
 // The parts of a row: A asks etcd's checker, B asks Kubernetes.
@@ -53,6 +56,8 @@ type Setting struct {
 	Flag   string `json:"flag"` // one of the flags below, or ""
 	Target string `json:"target"`
 	LateUS int64  `json:"late_us"`
+	// After is the key given to -after, "" for none. Only a flag can wait for a key.
+	After string `json:"after,omitempty"`
 }
 
 // The flags of minus.
@@ -78,8 +83,12 @@ func (End) kind() string { return "end" }
 func (r *Run) UnmarshalJSON(data []byte) error {
 	type plain Run
 	setting := []string{"flag", "target", "late_us"}
-	found, err := strict(data, (*plain)(r), []string{"run", "part", "commit"}, append([]string{"format"}, setting...)...)
+	optional := append([]string{"format", "after"}, setting...)
+	found, err := strict(data, (*plain)(r), []string{"run", "part", "commit"}, optional...)
 	if err != nil {
+		return err
+	}
+	if err := refuseEmpty(found, "after"); err != nil {
 		return err
 	}
 	switch format, ok := found["format"]; {
@@ -97,13 +106,16 @@ func (e *End) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-// checkRun also checks that the line fits the file: only minus has a flag.
+// checkRun also checks that the line fits the file: only minus has a flag, and a cluster run
+// has no part A.
 func checkRun(f File, r Run) error {
 	switch {
-	case f < MinusFile || f > MetricsFile:
+	case f < MinusFile || f > AlertsFile:
 		return fmt.Errorf("unknown file type %d", f)
 	case (r.Setting != nil) != (f == MinusFile):
 		return fmt.Errorf("flag, target and late_us belong in minus.jsonl, and only there")
+	case (f == ClusterFile || f == AlertsFile) && r.Part != PartB:
+		return fmt.Errorf("the files of a cluster run are of part B, not %q", r.Part)
 	}
 	return r.check()
 }
@@ -118,7 +130,10 @@ func (r Run) check() error {
 		if r.LateUS < 0 {
 			return fmt.Errorf("late_us is below 0")
 		}
-		if err := utf8Text("target", r.Target); err != nil {
+		if r.After != "" && r.Flag == "" {
+			return fmt.Errorf("after without a flag: %q", r.After)
+		}
+		if err := first(utf8Text("target", r.Target), utf8Text("after", r.After)); err != nil {
 			return err
 		}
 	}
@@ -139,6 +154,12 @@ func (f File) takes(line Line) bool {
 		return ok
 	case ObservationFile:
 		_, ok := line.(ObservationLine)
+		return ok
+	case ClusterFile:
+		_, ok := line.(ClusterLine)
+		return ok
+	case AlertsFile:
+		_, ok := line.(Reading)
 		return ok
 	default:
 		_, ok := line.(Metric)

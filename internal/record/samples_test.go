@@ -32,6 +32,10 @@ func goodLines(f File) []string {
 		return []string{logRun, logOpen, logRequest, logHidden, logClose, `{"kind":"end","lines":5}`}
 	case ObservationFile:
 		return []string{obsRun, obsWrite, obsGet, obsList, obsOpen, obsAdded, obsRestart, `{"kind":"end","lines":7}`}
+	case ClusterFile:
+		return clusterLines()
+	case AlertsFile:
+		return alertLines()
 	default:
 		return []string{metRun, metMetric, `{"kind":"end","lines":2}`}
 	}
