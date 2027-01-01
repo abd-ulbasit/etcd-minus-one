@@ -45,6 +45,10 @@ type fakeNode struct {
 
 	boxes []box     // the containers of Pods that were created
 	sbs   []sandbox // and their sandboxes
+	life  life      // restarts, and what else a whole run needs
+	// bodies are those of the creates and patches, as they came.
+	bodies []string
+	out    string // the cluster.jsonl of a test that makes its own client
 	// connections counts those the server accepted.
 	connections atomic.Int64
 }
@@ -94,7 +98,7 @@ func (f *fakeNode) client(out *record.Writer) *Client {
 		run = f.execute
 	}
 	c, err := New(Config{Execute: run, Server: f.server.URL, CA: f.pki[0], Cert: f.pki[1], Key: f.pki[2], Row: row,
-		Now: record.NewClock().Now, Out: out})
+		Now: record.NewClock().Now, Out: out, Image: "pause:1"})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -135,6 +139,9 @@ func (f *fakeNode) serve(w http.ResponseWriter, r *http.Request) {
 	f.urls = append(f.urls, r.URL.String())
 	fault := f.fault
 	f.mu.Unlock()
+	if f.live(what, w, r) {
+		return
+	}
 	if fault != nil && fault(what, w) {
 		return
 	}
