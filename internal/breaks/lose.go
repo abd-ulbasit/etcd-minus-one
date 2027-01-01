@@ -160,12 +160,24 @@ func (s *Stream) hideLost(now time.Time, response []byte, events []*mvccpb.Event
 
 // waitForBoth blocks the stream. It is called with b.mu held and returns with it held.
 func (b *Break) waitForBoth() error {
-	if !b.unknown() {
-		return nil
+	if !b.waitWhile(b.unknown) {
+		return fmt.Errorf("a change of %s waited %v and it is still not known whether it is to be hidden: "+
+			"%d creates are not answered, the accepted one is at revision %d, the delete at %d. etcd says "+
+			"no more of a create that the client gave up on, so nobody knows whether it made the key",
+			b.flag.Key, b.lost.limit, b.lost.onTheWay, b.revision, b.lost.deleted)
+	}
+	return nil
+}
+
+// waitWhile waits until still is false, and says whether that was within the limit. It is called,
+// and calls still, with b.mu held.
+func (b *Break) waitWhile(still func() bool) bool {
+	if !still() {
+		return true
 	}
 	limit := time.NewTimer(b.lost.limit)
 	defer limit.Stop()
-	for b.unknown() {
+	for still() {
 		changed := b.lost.changed
 		b.mu.Unlock()
 		select {
@@ -173,11 +185,8 @@ func (b *Break) waitForBoth() error {
 			b.mu.Lock()
 		case <-limit.C:
 			b.mu.Lock()
-			return fmt.Errorf("a change of %s waited %v and it is still not known whether it is to be hidden: "+
-				"%d creates are not answered, the accepted one is at revision %d, the delete at %d. etcd says "+
-				"no more of a create that the client gave up on, so nobody knows whether it made the key",
-				b.flag.Key, b.lost.limit, b.lost.onTheWay, b.revision, b.lost.deleted)
+			return false
 		}
 	}
-	return nil
+	return true
 }
