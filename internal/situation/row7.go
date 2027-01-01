@@ -1,0 +1,106 @@
+package situation
+
+import (
+	"fmt"
+	"math"
+	"slices"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+)
+
+// checkRan is row 7: the Pod made between the two stops ran and was Ready before the second one,
+// and no outage restarted the API server. In a clean run the same without stops.
+func (s *story) checkRan(variant fired.Variant) error {
+	i := slices.IndexFunc(s.row.Pods, func(p rows.ClusterPod) bool { return p.Name != "keep" })
+	if i < 0 {
+		return fmt.Errorf("checking row %d: it names no Pod beside keep", s.row.Number)
+	}
+	ghost := object{record.ResourcePods, s.row.Pods[i].Name}
+	created, err := s.theCreate(ghost)
+	if err != nil {
+		return err
+	}
+	restart := s.restartOfAPIServer()
+	from, until := created.end, restart
+	stops := s.outages()
+	if variant != fired.Clean {
+		from, until = max(from, stops[0].Ready), stops[1].Start
+	}
+	if !slices.ContainsFunc(s.rounds(), func(r record.Round) bool {
+		return r.Start >= from && r.End <= until && ranAndReady(r, ghost.name)
+	}) {
+		return fmt.Errorf("rule: a round has %s running on the node and Ready in a get, before the second stop: "+
+			"none between %d and %d, created at revision %s", ghost, from, until, created.version)
+	}
+	before, after := created.start, from
+	if variant != fired.Clean {
+		before, after = stops[0].Start, stops[1].Ready
+	}
+	return s.checkSameAPIServer(before, after, restart)
+}
+
+// restartOfAPIServer is when the first restart that we asked for began, which is the first step of
+// healing.
+func (s *story) restartOfAPIServer() int64 {
+	at := int64(math.MaxInt64)
+	for _, line := range s.files.Cluster.Lines {
+		if step, ok := line.(record.Step); ok && step.What == record.StepAPIServer {
+			at = min(at, step.Start)
+		}
+	}
+	return at
+}
+
+func (s *story) rounds() []record.Round {
+	var all []record.Round
+	for _, line := range s.files.Cluster.Lines {
+		if r, ok := line.(record.Round); ok {
+			all = append(all, r)
+		}
+	}
+	return all
+}
+
+// ranAndReady wants the same Pod, by its UID, running on the node and Ready in the get.
+func ranAndReady(r record.Round, name string) bool {
+	return slices.ContainsFunc(r.Gets, func(g record.Get) bool {
+		if g.Resource != record.ResourcePods || g.Name != name || !g.OK || g.Pod == nil || !g.Pod.Ready {
+			return false
+		}
+		return r.Node.OK && slices.ContainsFunc(r.Node.Items, func(p record.NodePod) bool {
+			return p.Name == name && p.UID == g.Pod.UID && slices.ContainsFunc(p.Containers,
+				func(c record.Container) bool { return c.State == record.StateRunning })
+		})
+	})
+}
+
+// checkSameAPIServer wants every reading of the programs until our restart to show one attempt of
+// the API server, with a reading before the time "before" and one after "after".
+func (s *story) checkSameAPIServer(before, after, restart int64) error {
+	var first *record.StaticPod
+	early, late := false, false
+	rounds := s.rounds()
+	slices.SortFunc(rounds, func(a, b record.Round) int { return int(a.Start - b.Start) })
+	for _, r := range rounds {
+		p := r.Programs
+		if !p.OK || p.End > restart {
+			continue
+		}
+		early, late = early || p.End <= before, late || p.Start >= after
+		if first == nil {
+			first = &p.Programs.APIServer
+			continue
+		}
+		if a := p.Programs.APIServer; a.Attempt != first.Attempt || a.Start != first.Start {
+			return fmt.Errorf("rule: no outage restarted the API server: attempt %d from %d, and at %d attempt "+
+				"%d from %d", first.Attempt, first.Start, p.Start, a.Attempt, a.Start)
+		}
+	}
+	if !early || !late {
+		return fmt.Errorf("rule: the API server was read before %d and after %d: before %v, after %v",
+			before, after, early, late)
+	}
+	return nil
+}
