@@ -1,0 +1,5 @@
+{"kind":"run","run":"try-twin-53160996825","part":"B","commit":"c4ea0d9cf5683e17f6f33380eb0e83b220bbd868","format":2}
+{"kind":"request","start":1798818480442782,"end":1798818480455616,"who":"client","op":"create","resource":"pods","name":"keep","mark":"w1","ok":true,"version":"478","error":""}
+{"kind":"request","start":1798818495535176,"end":1798818495541091,"who":"client","op":"create","resource":"configmaps","name":"ghost","mark":"w1","ok":true,"version":"525","error":""}
+{"kind":"request","start":1798818495541127,"end":1798818495547676,"who":"client","op":"create","resource":"pods","name":"reader","mark":"w1","ok":true,"version":"526","error":""}
+{"kind":"end","lines":4}

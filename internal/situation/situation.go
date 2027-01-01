@@ -1,10 +1,12 @@
-// Package situation lists the confirmed writes of a run in a cluster, from the log of minus and the
-// audit log of the API server. It exists because two programs that saw the same writes have to say
-// so before a run is judged. If it were wrong, a run whose cluster went around minus would be judged
-// by a list that lacks writes, and an old object could pass as the newest.
+// Package situation says, from the log of minus and the audit log of the API server, whether the
+// situation of a cluster row really occurred, and lists the confirmed writes of the run. It exists
+// because a run in which the situation did not occur looks like a cluster that survived it, and two
+// programs that saw the same writes have to say so. If it were wrong, such a run, or one whose
+// cluster went around minus, would be judged and its row would be about nothing.
 //
 // To be read in this order: calls.go and requests.go read the two logs, pair.go matches them,
-// writes.go makes the list and what holds for every run.
+// writes.go makes the list and what holds for every run, check.go and then row1.go to row7.go say
+// what each row needs.
 //
 // Every time is from one clock, in microseconds. Nothing depends on the order of the lines.
 package situation
@@ -14,6 +16,7 @@ import (
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/cluster"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
 // Files are the three logs of one run B, as the readers of internal/record accept them.
@@ -37,6 +40,7 @@ func Writes(f Files) ([]cluster.Write, error) {
 // story is what both logs of an accepted run say.
 type story struct {
 	files    Files
+	row      rows.ClusterRow // set by Check only
 	calls    calls
 	requests []*request
 }

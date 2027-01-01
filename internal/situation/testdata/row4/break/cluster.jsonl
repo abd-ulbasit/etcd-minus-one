@@ -1,0 +1,5 @@
+{"kind":"run","run":"try-break-53160996825","part":"B","commit":"c4ea0d9cf5683e17f6f33380eb0e83b220bbd868","format":2}
+{"kind":"request","start":1798818483500652,"end":1798818483530191,"who":"client","op":"create","resource":"pods","name":"keep","mark":"w1","ok":true,"version":"481","error":""}
+{"kind":"request","start":1798818498609874,"end":1798818498616138,"who":"client","op":"create","resource":"configmaps","name":"ghost","mark":"w1","ok":true,"version":"530","error":""}
+{"kind":"request","start":1798818498616187,"end":1798818498622861,"who":"client","op":"create","resource":"pods","name":"reader","mark":"w1","ok":true,"version":"531","error":""}
+{"kind":"end","lines":4}
