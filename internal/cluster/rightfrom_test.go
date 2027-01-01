@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
 func TestRightFrom(t *testing.T) {
@@ -77,5 +78,93 @@ func TestReason(t *testing.T) {
 	report := m.judge()
 	if slices.ContainsFunc(report.Steps[1:], func(s StepReport) bool { return s.Confirmed.Reason != "" }) {
 		t.Error("a reason with a yes")
+	}
+}
+
+// onNodeBefore makes the node run a Pod too many in every round read before a time.
+func (m *made) onNodeBefore(t int64) {
+	m.getNothing("stray")
+	for i := range m.rounds {
+		if rd := &m.rounds[i]; rd.Node.Start < t {
+			rd.Node.Items = extra("stray", "w2")(slices.Clone(rd.Node.Items))
+		}
+	}
+}
+
+// The node is right from 179 or 181 seconds after the last request or restart: yes or no, and
+// both with that time.
+func TestRightFromTheNode(t *testing.T) {
+	for _, w := range waits {
+		for after, want := range map[int64]verdict{at(179): Y, at(181): N} {
+			m := build(t, w.row())
+			if after > at(180) {
+				m.placeRound(at(w.from) + at(180))
+			}
+			from := m.placeRound(at(w.from) + after).Start
+			m.onNodeBefore(at(w.from) + after)
+			got := m.judge()
+			if runsVerdicts(got)[w.step] != want || got.Steps[w.step].RightFrom != from {
+				t.Errorf("%s, right from %d: %+v, want %v from %d", w.name, after, got.Steps[w.step], want, from)
+			}
+		}
+	}
+}
+
+func TestRightFromOverAllQuestions(t *testing.T) {
+	// Shown as not running while it runs: only question 6 sees that.
+	reader := bothLists(phase("reader", record.PhasePending), nil)
+	listed := func(rd *record.Round) { differing(rd, cms) }
+	cases := []struct {
+		name   string
+		change func(*made)
+		step   int
+		want   float64
+	}{
+		// The lists count from 35.2: this one is looked at all the same.
+		{"get and list before they count", func(m *made) { listed(m.roundAt(12)) }, 0, 17},
+		{"get and list", func(m *made) { listed(m.roundAt(302)) }, 0, 307},
+		{"one round of the node and the lists", func(m *made) { reader.in(m.roundAt(302)) }, 0, 7},
+		{"two of them", func(m *made) { reader.in(m.roundAt(302)); reader.in(m.roundAt(307)) }, 0, 312},
+		{"two before the node counts", func(m *made) { reader.in(m.roundAt(22)); reader.in(m.roundAt(27)) }, 0, 32},
+		{"two in two steps", func(m *made) { reader.in(m.roundAt(397)); reader.in(m.roundAt(402)) }, 1, 462},
+		{"the last round alone", func(m *made) { reader.in(m.roundAt(797)) }, 1, 462},
+		{"the last two", func(m *made) { reader.in(m.roundAt(792)); reader.in(m.roundAt(797)) }, 1, 0},
+		{"the node before it counts", func(m *made) { extraOn(m, 22) }, 0, 27},
+		// A round in which no get or list was answered still shows what the node runs.
+		{"the node during our restart", func(m *made) { extraOn(m, 457) }, 1, 462},
+		{"lists during our restart", func(m *made) { reader.in(m.roundAt(452)); reader.in(m.roundAt(457)) }, 1, 462},
+	}
+	for _, c := range cases {
+		m := build(t, row4())
+		m.getNothing("stray")
+		c.change(m)
+		if got := m.judge().Steps[c.step].RightFrom; got != at(c.want) {
+			t.Errorf("%s: right from %d, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func extraOn(m *made, second float64) {
+	m.editNode(second, extra("stray", "w1"))
+}
+
+// A node that is wrong in a round with no answers of its own counts against what came before it.
+func TestRightFromAfterARoundWithoutAnswers(t *testing.T) {
+	m := build(t, row4())
+	m.getNothing("stray")
+	rd := m.roundAt(302)
+	rd.Before.Pods.OK, rd.Before.Objects.OK, rd.After.Pods.OK, rd.After.Objects.OK = false, false, false, false
+	for i := range rd.Gets {
+		rd.Gets = slices.Clone(rd.Gets)
+		rd.Gets[i].OK = false
+	}
+	extraOn(m, 302)
+	r, err := readRunOf(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wrong := r.runs(0)
+	if got := r.rightFrom(0, wrong); got != at(307) {
+		t.Errorf("right from %d", got)
 	}
 }

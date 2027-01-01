@@ -205,6 +205,15 @@ func object(o record.Object) record.ClusterObject {
 	return record.ClusterObject{Name: o.Name, UID: "u-" + o.Name, Version: o.Version, Marks: o.Marks}
 }
 
+// rolled gives a StatefulSet or Deployment its numbers.
+func rolled(resource string, o record.Object) record.ClusterObject {
+	c := object(o)
+	if resource != cms {
+		c.Rollout = &record.Rollout{Wanted: 1, Generation: 1}
+	}
+	return c
+}
+
 func (c *client) podList(start, end float64) record.PodList {
 	asked, state := c.asked(start, end, true)
 	list := record.PodList{Asked: asked}
@@ -222,7 +231,7 @@ func (c *client) objectList(start, end float64) record.ObjectList {
 	asked, state := c.asked(start, end, false)
 	list := record.ObjectList{Resource: c.m.row.Object.Resource, Asked: asked}
 	if o, there := state[id{list.Resource, c.m.row.Object.Name}]; there {
-		list.Items = record.ClusterObjects{object(o)}
+		list.Items = record.ClusterObjects{rolled(list.Resource, o)}
 	}
 	return list
 }
@@ -241,7 +250,7 @@ func (c *client) get(resource, name string, start, end float64) record.Get {
 		p.UID = uid(c.changes, name, c.moment(start, end))
 		get.Pod = &p
 	case there:
-		p := object(o)
+		p := rolled(resource, o)
 		get.Object = &p
 	}
 	return get
@@ -279,6 +288,15 @@ func runsVerdicts(r Report) [steps]verdict {
 	var all [steps]verdict
 	for i, s := range r.Steps {
 		all[i] = s.Runs.Verdict
+	}
+	return all
+}
+
+// agreesVerdicts are the three answers to question 6.
+func agreesVerdicts(r Report) [steps]verdict {
+	var all [steps]verdict
+	for i, s := range r.Steps {
+		all[i] = s.Agrees.Verdict
 	}
 	return all
 }
