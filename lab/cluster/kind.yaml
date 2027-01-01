@@ -10,6 +10,10 @@ nodes:
   - {hostPath: "@DIR@/minus.service", containerPath: /etc/systemd/system/minus.service, readOnly: true}
   - {hostPath: "@DIR@/20-minus.conf", containerPath: /etc/systemd/system/kubelet.service.d/20-minus.conf, readOnly: true}
   kubeadmConfigPatches:
+  # "crictl logs" reads only the newest file of a container's log: 1000 MB before a new one is begun.
+  - |
+    kind: KubeletConfiguration
+    containerLogMaxSize: "1000Mi"
   - |
     kind: ClusterConfiguration
     apiServer:
