@@ -36,7 +36,7 @@ func (m *made) tamper(t testing.TB, step int, where place, resource, name string
 		editGet(&m.pairs[step].Get, change)
 		return
 	}
-	i := slices.IndexFunc(m.rounds, func(rd record.Round) bool { return rd.Start == at(roundOfStep[step]) })
+	i := slices.IndexFunc(m.rounds, func(rd record.Round) bool { return rd.Start == at(m.planted[step]) })
 	rd := &m.rounds[i]
 	lists := &rd.Before
 	if where == afterList {

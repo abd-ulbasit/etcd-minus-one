@@ -13,7 +13,7 @@ import (
 
 // A made up run is a store that is always right and a client that asks it. Times are in seconds.
 // The API server is restarted from 400 to 460, the kubelet from 800 to 820, and the run ends at
-// 1100, so that each step lasts long enough for the node to count. A round begins at 2, 7, 12 and
+// 1200, so that each step lasts long enough for the node to count. A round begins at 2, 7, 12 and
 // so on and takes 0.9.
 
 const (
@@ -99,6 +99,8 @@ type made struct {
 	restarts []record.Step
 	outages  []record.Outage
 	writes   []Write
+	// planted is the round of each step in which tamper changes an answer.
+	planted [steps]float64
 }
 
 func (m *made) judge() Report { return Judge(m.cluster(), m.writes, m.row) }
@@ -137,7 +139,7 @@ func build(t testing.TB, s script) *made {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &made{row: row, outages: s.outages, restarts: []record.Step{
+	m := &made{row: row, outages: s.outages, planted: roundOfStep, restarts: []record.Step{
 		{What: record.StepAPIServer, Start: at(400), Ready: at(460)},
 		{What: record.StepKubelet, Start: at(800), Ready: at(820)}}}
 	changes := numbered(s.changes)
@@ -154,7 +156,7 @@ func build(t testing.TB, s script) *made {
 		}
 	}
 	client := &client{m: m, s: s, changes: changes, pods: podNames}
-	for second := 2; second < 1100; second += 5 {
+	for second := 2; second < 1200; second += 5 {
 		m.rounds = append(m.rounds, client.round(float64(second)))
 	}
 	for _, o := range s.outages {
@@ -270,6 +272,15 @@ func (c *client) round(t float64) record.Round {
 		rd.Gets = append(rd.Gets, get)
 	}
 	return rd
+}
+
+// runsVerdicts are the three answers to question 5.
+func runsVerdicts(r Report) [steps]verdict {
+	var all [steps]verdict
+	for i, s := range r.Steps {
+		all[i] = s.Runs.Verdict
+	}
+	return all
 }
 
 // verdicts are the three answers to question 1.

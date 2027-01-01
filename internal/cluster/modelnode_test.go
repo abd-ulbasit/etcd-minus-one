@@ -58,8 +58,8 @@ func firstPrograms() record.Programs {
 	service := func(start float64) record.Service {
 		return record.Service{State: record.ServiceActive, Start: at(start)}
 	}
-	return record.Programs{Etcd: static(0.2), APIServer: static(0.3), ControllerManager: static(0.4),
-		Scheduler: static(0.5), Kubelet: service(0.6), Minus: service(0.1)}
+	return record.Programs{Etcd: static(0.02), APIServer: static(0.03), ControllerManager: static(0.04),
+		Scheduler: static(0.05), Kubelet: service(0.06), Minus: service(0.01)}
 }
 
 // programs is what the programs are at a moment: the ones that we restart are away for a while

@@ -2,16 +2,14 @@
 // cluster.jsonl and the list of all confirmed writes, for each of the three steps of healing.
 // Question 1: does every get and list show our confirmed writes, no version older than the object's
 // last confirmed write, whoever made it, and no object whose removal was confirmed?
+// Question 5: does the node run exactly the Pods that were asked for, each with its mark?
 //
 // It exists so that what a cluster showed is judged by fixed rules and not by someone reading a
 // file. If it were wrong one way, a cluster that kept an old object would get three times yes. If it
 // were wrong the other way, other programs' writes or our own slow recording would be told as a
 // broken promise. So a run with a hole is "cannot judge" and never yes.
 //
-// A yes of this package is not yet final. Not looked at yet: a new attempt or start time of a
-// program that nobody asked for (etcd, minus, the API server, the scheduler and the others), a node
-// or programs that were never read or not between the two lists, and a Pod that the node names and
-// no get asks for. Questions 5 and 6 are not asked yet either.
+// A yes of this package is not yet final: question 6 is not asked yet.
 //
 // Every time is from one clock, in microseconds. "Confirmed before" is about the start of the get
 // or list, "began after" about its end: a write that is under way may be shown or not.
@@ -38,11 +36,14 @@ type Write struct {
 
 // StepReport is the answers for one step.
 type StepReport struct {
-	Confirmed questions.Result
+	Confirmed questions.Result // question 1
+	Runs      questions.Result // question 5
 	// RightFrom is when the first round began from which on every answer in the step was right. The
 	// pair after an outage counts as a round. It is 0 when the last round has a wrong answer, and
 	// when the step has a hole.
 	RightFrom int64
+	// Restarts are those of the controller manager and the scheduler that are excused.
+	Restarts []Restart
 }
 
 // Report has the steps in order: the first, the one that begins with the restart of the API
@@ -58,7 +59,7 @@ func Judge(c record.Cluster, writes []Write, row rows.ClusterRow) Report {
 	r, err := readRun(c, writes, row)
 	for step := range report.Steps {
 		if err != nil {
-			report.Steps[step].Confirmed = cannot(err.Error())
+			report.Steps[step] = unjudged(err.Error())
 			continue
 		}
 		report.Steps[step] = r.judge(step)
@@ -70,10 +71,17 @@ func Judge(c record.Cluster, writes []Write, row rows.ClusterRow) Report {
 // a run with one is not accepted, whatever else it shows.
 func (r *run) judge(step int) StepReport {
 	if hole := r.hole(step); hole != "" {
-		return StepReport{Confirmed: cannot(hole)}
+		report := unjudged(hole)
+		report.Restarts = r.restarted[step]
+		return report
 	}
 	confirmed, rightFrom := r.confirmed(step)
-	return StepReport{Confirmed: confirmed, RightFrom: rightFrom}
+	return StepReport{Confirmed: confirmed, Runs: r.runs(step), RightFrom: rightFrom, Restarts: r.restarted[step]}
+}
+
+// unjudged is a step of which no question can be answered, and why.
+func unjudged(reason string) StepReport {
+	return StepReport{Confirmed: cannot(reason), Runs: cannot(reason)}
 }
 
 func yes() questions.Result { return questions.Result{Verdict: questions.Yes} }

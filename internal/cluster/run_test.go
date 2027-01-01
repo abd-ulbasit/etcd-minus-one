@@ -80,13 +80,14 @@ func TestRunThatCannotBeJudged(t *testing.T) {
 				Node: rd.Node, Programs: rd.Programs}
 		}, "times go back"},
 		{"a round with nothing in it that ends as it starts", row1, func(m *made) {
-			m.rounds = append(m.rounds, record.Round{Start: at(1200), End: at(1200),
-				Node:     record.NodeReading{Asked: record.Asked{Start: at(1200), End: at(1200), OK: true}},
-				Programs: record.ProgramReading{Asked: record.Asked{Start: at(1200), End: at(1200), OK: true}},
-				Before: record.Lists{Objects: record.ObjectList{Resource: sets, Asked: record.Asked{Start: at(1200), End: at(1200)}},
-					Pods: record.PodList{Asked: record.Asked{Start: at(1200), End: at(1200)}}},
-				After: record.Lists{Objects: record.ObjectList{Asked: record.Asked{Start: at(1200), End: at(1200)}},
-					Pods: record.PodList{Asked: record.Asked{Start: at(1200), End: at(1200)}}}})
+			m.rounds = append(m.rounds, record.Round{Start: at(1300), End: at(1300),
+				Node: record.NodeReading{Asked: record.Asked{Start: at(1300), End: at(1300), OK: true}},
+				Programs: record.ProgramReading{Asked: record.Asked{Start: at(1300), End: at(1300), OK: true},
+					Programs: m.rounds[len(m.rounds)-1].Programs.Programs},
+				Before: record.Lists{Objects: record.ObjectList{Resource: sets, Asked: record.Asked{Start: at(1300), End: at(1300)}},
+					Pods: record.PodList{Asked: record.Asked{Start: at(1300), End: at(1300)}}},
+				After: record.Lists{Objects: record.ObjectList{Asked: record.Asked{Start: at(1300), End: at(1300)}},
+					Pods: record.PodList{Asked: record.Asked{Start: at(1300), End: at(1300)}}}})
 		}, ""},
 		{"another list", row1, func(m *made) { m.roundAt(12).Before.Objects.Resource = deps }, "lists deployments"},
 		{"a get of another object", row1, func(m *made) { m.roundAt(12).Gets[0].Name = "other" }, "not the object"},

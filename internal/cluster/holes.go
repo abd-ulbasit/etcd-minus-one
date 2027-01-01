@@ -9,7 +9,8 @@ import (
 
 // hole says why a step cannot be judged, or "".
 func (r *run) hole(step int) string {
-	for _, find := range []func(int) string{r.longRestart, r.gap, r.failed, r.notGot, r.notAnswered} {
+	for _, find := range []func(int) string{r.longRestart, r.gap, r.failed, r.unread, r.notBetween, r.notGot,
+		r.notAnswered, r.noCountingRound, r.troubled} {
 		if reason := find(step); reason != "" {
 			return reason
 		}
@@ -72,20 +73,33 @@ func (r *run) failed(step int) string {
 	return ""
 }
 
-// notGot finds a round without a get of a Pod that an earlier request of ours named.
+// notGot finds a round without a get of a Pod that the node in the round before or an earlier
+// request of ours named. Those that its first list names are there: the reader sees to that.
 func (r *run) notGot(step int) string {
+	var onNode record.NodePods // in the round before: none when its reading failed
 	for _, rd := range r.rounds {
-		if r.stepOf(rd.Start) != step {
-			continue
-		}
-		for _, q := range r.requests {
-			asksFor := func(g record.Get) bool { return g.Resource == record.ResourcePods && g.Name == q.Name }
-			if q.Resource == record.ResourcePods && q.Start < rd.Start && !slices.ContainsFunc(rd.Gets, asksFor) {
-				return fmt.Sprintf("the round at %d has no get of the Pod %s, which we asked for", rd.Start, q.Name)
+		if r.stepOf(rd.Start) == step {
+			for _, p := range onNode {
+				if !getsPod(rd, p.Name) {
+					return fmt.Sprintf("the round at %d has no get of the Pod %s, which the node named in the round before",
+						rd.Start, p.Name)
+				}
+			}
+			for _, q := range r.requests {
+				if q.Resource == record.ResourcePods && q.Start < rd.Start && !getsPod(rd, q.Name) {
+					return fmt.Sprintf("the round at %d has no get of the Pod %s, which we asked for", rd.Start, q.Name)
+				}
 			}
 		}
+		onNode = rd.Node.Items
 	}
 	return ""
+}
+
+func getsPod(rd record.Round, name string) bool {
+	return slices.ContainsFunc(rd.Gets, func(g record.Get) bool {
+		return g.Resource == record.ResourcePods && g.Name == name
+	})
 }
 
 // notAnswered finds an object of ours about which the step has no answer. It wants both lists,

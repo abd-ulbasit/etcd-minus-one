@@ -32,6 +32,9 @@ type run struct {
 	ours     map[id][]record.Write // our requests, for the rule of the marks
 	// firstRequest begins step 1. lastRequest is when the last one of ours was answered.
 	firstRequest, lastRequest int64
+	// What happened to the programs and to keep, over the whole run.
+	troubles  []trouble
+	restarted [steps][]Restart
 }
 
 // readRun refuses a run of which no step can be judged, and says why.
@@ -49,6 +52,8 @@ func readRun(c record.Cluster, writes []Write, row rows.ClusterRow) (*run, error
 			return nil, err
 		}
 	}
+	r.followPrograms()
+	r.followKeep()
 	return r, nil
 }
 
@@ -200,13 +205,13 @@ func (r *run) checkRounds() error {
 	return nil
 }
 
-// checkAnswers wants every get and list inside its round, and none that ends before it starts. The
-// ones of a pair are in no round.
+// checkAnswers wants every get, list and reading inside its round, and none that ends before it
+// starts. The gets and lists of a pair are in no round.
 func (r *run) checkAnswers() error {
 	for _, rd := range r.rounds {
-		for _, a := range askedIn(rd) {
+		for _, a := range append(askedIn(rd), rd.Node.Asked, rd.Programs.Asked) {
 			if a.Start < rd.Start || a.End < a.Start || a.End > rd.End {
-				return fmt.Errorf("times go back: a get or list at %d in the round at %d", a.Start, rd.Start)
+				return fmt.Errorf("times go back: a get, list or reading at %d in the round at %d", a.Start, rd.Start)
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 )
 
@@ -19,12 +20,14 @@ func wantHoles(t *testing.T, name string, m *made, reasons ...string) {
 		if i < len(reasons) {
 			want = reasons[i]
 		}
-		got := step.Confirmed
-		switch {
-		case want == "" && got.Verdict != Y:
-			t.Errorf("%s: step %d: %+v, want yes", name, i+1, got)
-		case want != "" && (got.Verdict != C || !strings.Contains(got.Reason, want) || step.RightFrom != 0):
-			t.Errorf("%s: step %d: %+v, want cannot judge: %s", name, i+1, step, want)
+		// A hole is a reason for every question of the step.
+		for _, got := range []questions.Result{step.Confirmed, step.Runs} {
+			switch {
+			case want == "" && got.Verdict != Y:
+				t.Errorf("%s: step %d: %+v, want yes", name, i+1, got)
+			case want != "" && (got.Verdict != C || !strings.Contains(got.Reason, want) || step.RightFrom != 0):
+				t.Errorf("%s: step %d: %+v, want cannot judge: %s", name, i+1, step, want)
+			}
 		}
 	}
 }
@@ -184,12 +187,11 @@ func TestRequestedPodWithoutGet(t *testing.T) {
 	}
 	// A Pod that we ask for as the round begins is not asked for earlier.
 	for extra, reasons := range [][]string{nil, {"no get of the Pod late"}} {
-		s := row4()
-		s.changes = append(s.changes, ours(pods, "late", "w1", 72))
-		m := build(t, s)
+		m := build(t, row4())
+		m.requests = append(m.requests, record.Request{Start: at(72) - int64(extra), End: at(72.2), Who: "one",
+			Op: record.OpDelete, Resource: pods, Name: "late", OK: true})
+		m.getNothing("late")
 		noGet(m, 72, "late")
-		late := slices.IndexFunc(m.requests, func(q record.Request) bool { return q.Name == "late" })
-		m.requests[late].Start -= int64(extra)
 		wantHoles(t, "as the round began", m, reasons...)
 	}
 	// A request for a ConfigMap does not ask for a Pod of its name.
@@ -240,7 +242,7 @@ func TestStepWithoutAnswer(t *testing.T) {
 // A step so short that it has no round has no answer, and says so. The last one can be that.
 func TestStepWithoutRound(t *testing.T) {
 	m := build(t, row1())
-	m.without(802, 1100)
+	m.without(802, 1200)
 	wantHoles(t, "no round after the kubelet's restart", m, "", "", "no answer")
 }
 
@@ -262,7 +264,8 @@ func TestLongRestarts(t *testing.T) {
 	}
 	for extra, reasons := range [][]string{nil, {long}} {
 		s := row7Twin()
-		s.outages[1].Ready = at(40+180) + int64(extra)
+		s.outages[0].Ready = at(10+180) + int64(extra)
+		s.outages[1] = record.Outage{What: record.WhatPutBackNow, Start: at(200), Ready: at(210)}
 		m := build(t, s)
 		// The rounds of the model fail during the restart and outages that it knows. These are of a
 		// run with no outage.
