@@ -9,6 +9,7 @@ import (
 	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/mvccpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -153,9 +154,15 @@ func readWatch(data []byte) (*record.WatchResponse, error) {
 	}
 	fields := &record.WatchResponse{Watch: decoded.WatchId, Revision: decoded.GetHeader().GetRevision()}
 	for _, e := range decoded.Events {
+		created := e.GetKv().GetCreateRevision()
+		if e.GetType() == mvccpb.Event_DELETE {
+			// etcd leaves the create out of a delete, kine names it, and the log wants 0. Only the log
+			// changes. A put without its create is not mended: that fault of a store must not vanish.
+			created = 0
+		}
 		fields.EventsIn = append(fields.EventsIn, record.Event{
 			Type: e.GetType().String(), Key: string(e.GetKv().GetKey()), Revision: e.GetKv().GetModRevision(),
-			Created: record.Number{Set: true, N: e.GetKv().GetCreateRevision()},
+			Created: record.Number{Set: true, N: created},
 		})
 	}
 	return fields, nil
