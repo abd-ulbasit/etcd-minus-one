@@ -194,3 +194,56 @@ func TestNothingToCompare(t *testing.T) {
 		}
 	}
 }
+
+// A list of the Pods that was not answered is compared with no get, before or after.
+func TestNoPodListToCompare(t *testing.T) {
+	for name, fail := range map[string]func(*record.Round) *record.PodList{
+		"the list before": func(rd *record.Round) *record.PodList { return &rd.Before.Pods },
+		"the list after":  func(rd *record.Round) *record.PodList { return &rd.After.Pods },
+	} {
+		m := build(t, row1())
+		m.getNothing(other)
+		rd := m.roundAt(302)
+		// Both lists show it, so a get that finds nothing is a "no" if they are compared.
+		answersOf(rd, pods, shows{"a", "500"}, nothing, shows{"a", "510"})
+		list := fail(rd)
+		*list = record.PodList{Asked: list.Asked}
+		list.OK = false
+		for _, c := range comparisons(*rd) {
+			if c.result.Verdict != Y {
+				t.Errorf("%s failed: %+v", name, c.result)
+			}
+		}
+	}
+}
+
+// A later get that fits does not make up for one that does not.
+func TestWrongGetThenARightOne(t *testing.T) {
+	m := build(t, row1())
+	m.getNothing(other)
+	rd := m.roundAt(302)
+	answersOf(rd, pods, nothing, nothing, nothing)
+	keep := slices.IndexFunc(rd.Gets, func(g record.Get) bool { return g.Resource == pods && g.Name == "keep" })
+	setGet(&rd.Gets[keep], nothing)
+	if got := m.judge().Steps[0].Agrees; got.Verdict != N {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A version that is no number is seen also when the list before shows nothing.
+func TestNoNumberAfterNothing(t *testing.T) {
+	if got := between(nil, &instance{"a", "x"}, &instance{"a", "510"}); got.Verdict != C {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A restart may begin between the two lists of a round. Each comparison belongs to the step of its
+// own lists.
+func TestRoundOfTwoStepsIsComparedInBoth(t *testing.T) {
+	m := build(t, row1())
+	m.restarts[0].Start = at(397.05)
+	differing(m.roundAt(397), sets)
+	if got := m.judge(); got.Steps[1].Agrees.Verdict != N {
+		t.Errorf("%+v", got.Steps[1].Agrees)
+	}
+}

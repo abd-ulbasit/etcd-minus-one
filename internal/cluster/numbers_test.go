@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -55,5 +56,31 @@ func TestNumbersThatAreNotThere(t *testing.T) {
 	last := m.judge().Steps[2]
 	if last.Confirmed.Verdict != C || last.Numbers == nil || last.Numbers.ReadyReplicas != 7 {
 		t.Errorf("failed: %+v, %+v", last.Confirmed, last.Numbers)
+	}
+}
+
+// The order of the gets in a round is the client's.
+func TestNumbersWhateverTheOrderOfTheGets(t *testing.T) {
+	m := build(t, row1())
+	ready(m, 397, 3)
+	rd := m.roundAt(397)
+	rd.Gets = slices.Clone(rd.Gets)
+	slices.Reverse(rd.Gets)
+	if got := m.judge().Steps[0].Numbers; got == nil || got.ReadyReplicas != 3 {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A step without an answered get of the object has no numbers, not those of the step before.
+func TestNumbersOfItsOwnStepOnly(t *testing.T) {
+	m := build(t, row1())
+	for i := range m.rounds {
+		if rd := &m.rounds[i]; rd.Start >= at(800) {
+			rd.Gets = slices.Clone(rd.Gets)
+			rd.Gets[0].OK = false
+		}
+	}
+	if got := m.judge().Steps[2].Numbers; got != nil {
+		t.Errorf("%+v", got)
 	}
 }

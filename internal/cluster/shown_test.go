@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -243,5 +244,51 @@ func TestNoDifferenceToSee(t *testing.T) {
 		if got := differences(failed); len(got) != 0 {
 			t.Errorf("%s failed: %+v", name, got)
 		}
+	}
+}
+
+// While we have etcd stopped again the node counts no longer, and what it counted before stays. A
+// round that does not count makes no pair with one that does.
+func TestSecondRoundDoesNotCount(t *testing.T) {
+	m := build(t, row7())
+	m.outages[1] = record.Outage{What: record.WhatPutBackOld, Start: at(302.5), Ready: at(310)}
+	m.getNothing("stray")
+	for _, second := range []float64{297, 302} {
+		m.editNode(second, extra("stray", "w1"))
+	}
+	r, err := readRunOf(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.nodeAndLists(0, map[int]bool{}); got.Verdict != Y {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The step has one round that counts, its last one. The round before shows the same difference and
+// is too early, so the last is alone.
+func TestOneCountingRoundShowsADifference(t *testing.T) {
+	m := build(t, row4())
+	m.placeRound(at(820) + at(175))
+	m.placeRound(at(820) + at(180))
+	m.nothingBetween(at(995), at(1000))
+	m.rounds = slices.DeleteFunc(m.rounds, func(rd record.Round) bool { return rd.Node.Start > at(1000) })
+	m.getNothing("stray")
+	for i := range m.rounds {
+		if rd := &m.rounds[i]; rd.Node.Start >= at(995) {
+			rd.Node.Items = extra("stray", "w1")(slices.Clone(rd.Node.Items))
+		}
+	}
+	if got := m.judge().Steps[2].Agrees; got.Verdict != C {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The reason told is that of the first pair of rounds.
+func TestFirstPairIsTold(t *testing.T) {
+	reader := lacking("reader")
+	got := agreeing(t, map[float64]seen{302: reader, 307: reader, 352: reader, 357: reader})
+	if reason := got.Steps[0].Agrees.Reason; !strings.Contains(reason, "at 307550000") {
+		t.Error(reason)
 	}
 }

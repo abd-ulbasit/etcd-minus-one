@@ -168,3 +168,46 @@ func TestRightFromAfterARoundWithoutAnswers(t *testing.T) {
 		t.Errorf("right from %d", got)
 	}
 }
+
+// The first two rounds of all are a pair like any other.
+func TestRightFromAfterTheFirstPair(t *testing.T) {
+	m := build(t, row4())
+	pending := bothLists(phase("keep", record.PhasePending), nil)
+	pending.in(m.roundAt(2))
+	pending.in(m.roundAt(7))
+	if got := m.judge().Steps[0].RightFrom; got != at(12) {
+		t.Errorf("right from %d", got)
+	}
+}
+
+// The last round of a step and the first of the next are no pair.
+func TestNoPairOverTwoSteps(t *testing.T) {
+	m := build(t, row4())
+	pending := bothLists(phase("reader", record.PhasePending), nil)
+	pending.in(m.roundAt(797))
+	pending.in(m.roundAt(802))
+	if got := m.judge().Steps[2].RightFrom; got != at(802) {
+		t.Errorf("right from %d", got)
+	}
+}
+
+// An answer that only question 1 cannot judge is not right either: get and lists agree on it.
+func TestRightFromAfterWhatNoWriteHas(t *testing.T) {
+	m := build(t, row1())
+	for _, where := range []place{beforeList, oneGet, afterList} {
+		m.tamper(t, 1, where, sets, "web", showAs("web", 5, "w1", "w2"))
+	}
+	got := m.judge().Steps[1]
+	if got.Confirmed.Verdict != C || got.Agrees.Verdict != Y || got.RightFrom != at(707) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A reading of the node that failed before it counts says nothing wrong about the node.
+func TestRightFromWithAFailedReading(t *testing.T) {
+	m := build(t, row4())
+	failNode(m.roundAt(22))
+	if got := m.judge().Steps[0].RightFrom; got != at(7) {
+		t.Errorf("right from %d", got)
+	}
+}

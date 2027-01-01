@@ -23,8 +23,8 @@ func differences(rd record.Round) []podID {
 	}
 	before, after := shownRunning(rd.Before.Pods.Items), shownRunning(rd.After.Pods.Items)
 	onNode := runningOn(rd.Node.Items)
+	// A Pod that only the list after shows as running is one about which the lists differ.
 	all := maps.Clone(before)
-	maps.Copy(all, after)
 	maps.Copy(all, onNode)
 	var differ []podID
 	for p := range all {
@@ -57,22 +57,17 @@ func runningOn(node record.NodePods) map[podID]bool {
 	return running
 }
 
-// lastRead is the last round whose node was read, or not, in a step.
-func (r *run) lastRead(step int) int {
-	last := -1
-	for i, rd := range r.rounds {
-		if r.stepOf(rd.Node.Start) == step {
-			last = i
-		}
-	}
-	return last
+// lastOfItsStep says whether the node of the next round, if there is one, was read in a later step.
+func (r *run) lastOfItsStep(i int) bool {
+	return i+1 == len(r.rounds) || r.stepOf(r.rounds[i+1].Node.Start) != r.stepOf(r.rounds[i].Node.Start)
 }
 
 // nodeAndLists is the second part of question 6 for one step. A difference counts when two rounds
 // in a row show it for the same Pod, because the kubelet starts a container before it reports it.
-// It marks the rounds of such a pair as wrong, also those too early to count.
+// It marks the later round of such a pair as wrong, also one too early to count: the time from
+// which all was right is after it.
 func (r *run) nodeAndLists(step int, wrong map[int]bool) questions.Result {
-	result, last := yes(), r.lastRead(step)
+	result := yes()
 	for i, rd := range r.rounds {
 		if r.stepOf(rd.Node.Start) != step {
 			continue
@@ -84,7 +79,7 @@ func (r *run) nodeAndLists(step int, wrong map[int]bool) questions.Result {
 		for _, p := range differences(rd) {
 			twice := slices.Contains(previous, p)
 			if twice {
-				wrong[i-1], wrong[i] = true, true
+				wrong[i] = true
 			}
 			if !r.counts(rd, step) {
 				continue
@@ -93,7 +88,7 @@ func (r *run) nodeAndLists(step int, wrong map[int]bool) questions.Result {
 			switch {
 			case twice && r.counts(r.rounds[i-1], step):
 				result = worse(result, no(told+", and in the round before"))
-			case i == last:
+			case r.lastOfItsStep(i):
 				result = worse(result, cannot(told+", in the last round of the step alone"))
 			}
 		}
