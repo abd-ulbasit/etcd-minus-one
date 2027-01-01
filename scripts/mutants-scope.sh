@@ -7,19 +7,20 @@
 
 # Each line is one part of the CI job. They are spread by their time in CI, to stay well under the
 # limit of 20 minutes for each, which is there to end a job that hangs. The slowest, agree:negation, took
-# 14 and then 15 on two machines of GitHub. agree, fired, questions and table take longest, so each is in
-# two or three shares in as many parts. "takes" in scripts/mutants.sh says what each share is.
+# 14 and then 15 on two machines of GitHub. agree, cluster, fired, questions and table are in two or three
+# shares in as many parts: cluster in one piece took its part 27 to 36 minutes, and the job has 40.
+# "takes" in scripts/mutants.sh says what each share is.
 parts=(
   "agree:swaps"
   "agree:negation"
-  "questions:rest noticed"
+  "questions:rest noticed cluster:negation"
   "record storejudge runfolder follow rows kinds"
   "fired:rest"
   "fired:negation"
   "questions:negation breaks"
   "agree:others runshape"
-  "table:negation situation"
-  "table:rest cluster"
+  "table:negation situation clusterverdict"
+  "table:rest cluster:rest"
 )
 read -ra packages <<<"${parts[*]}"
 
