@@ -121,10 +121,12 @@ jobs:
     runs-on: ubuntu-latest
     # "fuzz" tries a fixed number of inputs. That took 11 minutes on one machine and more than 20 on
     # another, half as fast: https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/53143983827
+    # A mutation part needs less, and has the same limit.
     timeout-minutes: 40
     strategy:
-      # On main one at a time: nobody waits for it, and the next pull request needs the room.
-      max-parallel: ${{ github.event_name == 'push' && 1 || 5 }}
+      # On main one at a time: nobody waits for it, and the next pull request needs the room. On a pull
+      # request ten at once: with five, the last part began up to 15 minutes after the first.
+      max-parallel: ${{ github.event_name == 'push' && 1 || 10 }}
       fail-fast: false
       matrix:
         part: ["part 1 10", "part 2 10", "part 3 10", "part 4 10", "part 5 10", "part 6 10", "part 7 10", "part 8 10", "part 9 10", "part 10 10", "fuzz"]

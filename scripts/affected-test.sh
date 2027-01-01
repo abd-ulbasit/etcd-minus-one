@@ -164,7 +164,7 @@ want=$(
       - run: make baseline
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mutants != 'false') }}
-      max-parallel: ${{ github.event_name == 'push' && 1 || 5 }}
+      max-parallel: ${{ github.event_name == 'push' && 1 || 10 }}
       matrix:
           fetch-depth: 0 # "affected" compares the head of a pull request with its base
       - run: make mutants PART="${{ matrix.part }} $AFFECTED"
