@@ -1,0 +1,35 @@
+# The two users that alerts.sh makes, and what each may do. Nothing else, and no Secrets.
+# kube-state-metrics: list and watch of the kinds that the rules need, and of the Lease of the node.
+# alerts.sh tells the same kinds to --resources.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: em1-kube-state-metrics}
+rules:
+- {apiGroups: [""], resources: [pods, nodes, persistentvolumes, resourcequotas], verbs: [list, watch]}
+- {apiGroups: [apps], resources: [deployments, statefulsets, daemonsets], verbs: [list, watch]}
+- {apiGroups: [batch], resources: [jobs], verbs: [list, watch]}
+- {apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: [list, watch]}
+- {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [list, watch]}
+- {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: em1-kube-state-metrics}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: em1-kube-state-metrics}
+subjects:
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: kube-state-metrics}
+---
+# Prometheus at the kubelet: its /metrics and no other part of it.
+# https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: em1-prometheus-kubelet}
+rules:
+- {apiGroups: [""], resources: [nodes/metrics], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: em1-prometheus-kubelet}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: em1-prometheus-kubelet}
+subjects:
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: em1-prometheus-kubelet}
