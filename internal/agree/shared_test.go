@@ -38,3 +38,10 @@ func TestOnlyCallsInsideTheTimeMakeAPair(t *testing.T) {
 		})
 	}
 }
+
+// The first call inside has none before it, also when its own time is 5 minutes.
+func TestOneCallIsNoPair(t *testing.T) {
+	if between, found := FiveMinutesApart([]int64{5 * time.Minute.Microseconds()}, 0, 20*time.Minute.Microseconds()); between != 1 || found {
+		t.Errorf("got %d, %v, want 1, false", between, found)
+	}
+}
