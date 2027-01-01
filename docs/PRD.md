@@ -2,7 +2,7 @@
 
 Status: accepted by the owner on 2026-12-23. Milestones 0 to 2 are built. Milestone 3 is being built since 2027-01-01:
 see decision 10 [below](#decisions). Milestones 4 and 5 follow after it: see decision 11.
-Three points of milestone 3 and two of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
+Three points of milestone 3 and three of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
 ## In one minute
@@ -289,13 +289,13 @@ Written down on 2027-01-01. The quoted words are the owner's. What they mean for
 
 Taken by the owner on 2027-01-01, for milestone 4. It makes the judge milder in one way, on kine only.
 
-12. **On kine, the two kinds of answers of decision 8 are taken out before etcd's checker judges the rest of a run.** They are an old answer that has every write confirmed before it was asked, and a "you are up to date" that is true but late. Decision 8 gave them a line of their own. But etcd's checker stops at the first of them, so nothing behind it is judged. Now they are counted and shown first, then taken out, and the checker looks at the rest. So a run that it refused as a whole can still show that a promise was kept, or that one was broken. Three things always hold:
+12. **On kine, the two kinds of answers of decision 8 are taken out before etcd's checker judges the rest of a run A.** Decision 8 says what belongs to them, with all its limits. Of the old answers, only lists are taken out, because the owner was asked about lists. After one of these answers the checker skips its later checks. Now each one is counted and shown, then taken out, and the checker looks at the rest. So a run that it refused as a whole can still count for a promise or against one. How many runs that takes stays as decision 7 says. Three things always hold:
 
-    - Where something was taken out, the results say "kept, apart from these answers", with their number.
+    - Where something was taken out and the rest shows nothing against the promise, the results say "kept, apart from these answers", with their number, and never only "kept".
     - The results also say what the checker said about the whole run, before anything was taken out.
-    - This is for kine only. For etcd nothing changes.
+    - This is for kine only. For etcd nothing changes, also where it is the control for kine, and in the clusters of milestone 3. No answer of Kubernetes is taken out.
 
-    Only these two kinds are covered, as decision 8 describes them. To take out anything else is a new question for the owner.
+    To take out anything else is a new question for the owner. Our reading: this is about what a run may count for. The judge may still look at a failed run without an accused answer, to find out which promise that answer broke. An answer taken out for that never makes a promise count as kept.
 
 ## Evidence
 
