@@ -5,9 +5,7 @@ package clusterverdict
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -550,7 +548,10 @@ func TestFewerAlertRulesThanTheClustersLoad(t *testing.T) {
 	for name, c := range map[string]struct {
 		dir  string
 		read int
-	}{"one": {rulesFolder(t, 0, mismatch), 1}, "one short": {rulesFolder(t, 34, mismatch), 35}} {
+	}{"one": {rulesFolder(t, 0, mismatch), 1}, "one short": {rulesFolder(t, 34, mismatch), 35},
+		// lab/cluster holds the script that wrote rules.yaml, with one of the alerts in it once more.
+		"one short and one twice": {rulesFolder(t, 34, mismatch, mismatch), 35},
+	} {
 		row := combine(1, nine(t, 1), c.dir)
 		only(t, name, row, fmt.Sprintf("rule: the alert rules are at least those the clusters load: "+
 			"read %d, want 36 or more", c.read))
@@ -569,13 +570,10 @@ func TestFewerAlertRulesThanTheClustersLoad(t *testing.T) {
 
 // The number is that of lab/cluster/rules.yaml, which is what the Prometheus of a cluster loads.
 func TestTheNumberOfRulesThatTheClustersLoad(t *testing.T) {
-	data, err := os.ReadFile("../../lab/cluster/rules.yaml")
-	if errors.Is(err, fs.ErrNotExist) {
-		t.Skip("lab/cluster/rules.yaml is not there yet: it comes with the branch of the alerts")
-	}
-	check(t, err)
-	if got := len(alertLine.FindAll(data, -1)); got != loadedAlerts {
-		t.Errorf("the clusters load %d alerts, and a row wants %d", got, loadedAlerts)
+	for _, path := range []string{"../../lab/cluster/rules.yaml", "../../lab/cluster"} {
+		if got, err := countAlertRules(path); err != nil || got != loadedAlerts {
+			t.Errorf("%s: %d alerts and %v, and a row wants %d", path, got, err, loadedAlerts)
+		}
 	}
 }
 

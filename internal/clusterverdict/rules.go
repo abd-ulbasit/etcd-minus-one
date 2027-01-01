@@ -16,18 +16,21 @@ import (
 const loadedAlerts = 36
 
 // alertLine begins an alert, as package noticed reads it.
-var alertLine = regexp.MustCompile(`(?m)^\s*- alert:\s*\S`)
+var alertLine = regexp.MustCompile(`(?m)^\s*- alert:\s*(\S+)`)
 
-// countAlertRules counts the alerts in every file below dir.
+// countAlertRules counts the names of alerts in every file below dir. A name counts once: lab/cluster
+// also holds the script that writes the rules, and one alert stands in it too.
 func countAlertRules(dir string) (int, error) {
-	count := 0
+	names := map[string]bool{}
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		text, err := os.ReadFile(path)
-		count += len(alertLine.FindAll(text, -1))
+		for _, found := range alertLine.FindAllSubmatch(text, -1) {
+			names[string(found[1])] = true
+		}
 		return err
 	})
-	return count, err
+	return len(names), err
 }
