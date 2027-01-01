@@ -204,8 +204,8 @@ func TestNoPodListToCompare(t *testing.T) {
 		m := build(t, row1())
 		m.getNothing(other)
 		rd := m.roundAt(302)
-		// Both lists show it, so a get that finds nothing is a "no" if they are compared.
-		answersOf(rd, pods, shows{"a", "500"}, nothing, shows{"a", "510"})
+		// The get shows a UID that neither list has, so it fits neither of them.
+		answersOf(rd, pods, shows{"a", "500"}, shows{"b", "505"}, shows{"a", "510"})
 		list := fail(rd)
 		*list = record.PodList{Asked: list.Asked}
 		list.OK = false

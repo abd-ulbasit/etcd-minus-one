@@ -211,3 +211,16 @@ func TestRightFromWithAFailedReading(t *testing.T) {
 		t.Errorf("right from %d", got)
 	}
 }
+
+// A round that is too early to count is still looked at for every Pod, not only for the first.
+func TestRightFromAfterALaterPodOfAnEarlyRound(t *testing.T) {
+	m := build(t, row4())
+	reader := bothLists(phase("reader", record.PhasePending), nil)
+	reader.in(m.roundAt(22))
+	reader.in(m.roundAt(27))
+	// keep differs in the second round alone, and is looked at before reader.
+	bothLists(phase("keep", record.PhasePending), nil).in(m.roundAt(27))
+	if got := m.judge().Steps[0].RightFrom; got != at(32) {
+		t.Errorf("right from %d", got)
+	}
+}
