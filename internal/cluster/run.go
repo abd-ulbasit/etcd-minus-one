@@ -108,9 +108,8 @@ func (r *run) checkRequests() error {
 			return fmt.Errorf("the %s of %s %s failed: %s", q.Op, q.Resource, q.Name, q.Error)
 		}
 		key := id{q.Resource, q.Name}
-		same := func(w written) bool { return w.Version == q.Version }
 		// A delete may be answered without a version.
-		if q.Version != "" && !slices.ContainsFunc(r.history[key], same) {
+		if q.Version != "" && !r.answered(key, q) {
 			return fmt.Errorf("our %s of %s %s at version %s is not in the list of writes",
 				q.Op, q.Resource, q.Name, q.Version)
 		}
@@ -120,6 +119,22 @@ func (r *run) checkRequests() error {
 			Start: q.Start, End: q.End, Op: q.Op, Name: q.Name, Mark: q.Mark, Version: q.Version})
 	}
 	return nil
+}
+
+// answered finds the write of our request in the list: it has the version and was asked during the
+// request, because in row 7 a version can come twice. Our client may have the answer some
+// microseconds before the time in the audit log. From then on the write is confirmed: without this,
+// an answer asked in between could lack it and be called right.
+func (r *run) answered(key id, q record.Request) bool {
+	i := slices.IndexFunc(r.history[key], func(w written) bool {
+		return w.Version == q.Version && w.Asked >= q.Start && w.Asked <= q.End
+	})
+	if i < 0 {
+		return false
+	}
+	w := &r.history[key][i]
+	w.Confirmed = min(w.Confirmed, q.End)
+	return true
 }
 
 // checkRestarts wants the two restarts that make the three steps.

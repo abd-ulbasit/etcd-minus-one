@@ -8,8 +8,10 @@ import (
 )
 
 // judgeObject is the rule of question 1 for what one answer, asked at start and here at end, shows
-// of one object. shown is nil when it shows that the object is not there. The order matters: a "no"
-// that holds whatever we do not know about the writes goes before a "cannot judge".
+// of one object. shown is nil when it shows that the object is not there. The order matters: an
+// object or a mark that is missing is a "no" even when a write was under way at a stop of etcd. Two
+// things go before a "no" that may be certain: an object of ours that others removed, and a version
+// that no write has. Then something is wrong with the run or with the list, not only with etcd.
 func (r *run) judgeObject(key id, start, end int64, shown *record.Object) questions.Result {
 	history := r.history[key]
 	if r.removedByOthers(key, end) {
