@@ -31,7 +31,7 @@ func clusterShape(row rows.ClusterRow) (func(view) error, error) {
 	case 1:
 		return func(h view) error { return h.wantAroundMarker(key, row.After, 2, 3) }, nil
 	case 4:
-		return createdOnly, nil
+		return func(h view) error { return h.wantChangesOf(key, "create") }, nil
 	case 5:
 		return func(h view) error { return h.raceAfterMarker(key, row.After) }, nil
 	case 7:

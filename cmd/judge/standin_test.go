@@ -124,6 +124,11 @@ func (s *standIn) answer(request *pb.WatchRequest) []*pb.WatchResponse {
 // the changes that the watch was given. A row below 0 is that row of a cluster.
 func against(t *testing.T, s *standIn, row int, outages ...string) (*story, []int64, error) {
 	t.Helper()
+	return againstPlan(t, s, planned(t, row), outages...)
+}
+
+func againstPlan(t *testing.T, s *standIn, p plan, outages ...string) (*story, []int64, error) {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +157,7 @@ func against(t *testing.T, s *standIn, row int, outages ...string) (*story, []in
 		t.Cleanup(func() { _ = clients[i].Close() })
 	}
 	story := &story{ctx: ctx, writer: clients[0], second: clients[0], mod: map[string]int64{}, outages: outages}
-	story.use(planned(t, row))
+	story.use(p)
 	// etcd is not stopped here. A step is refused if the watch was not up to date when it was taken.
 	story.stopEtcd = func(_ context.Context, what string) error {
 		if story.watch.change < story.last || story.watch.progress < story.last {

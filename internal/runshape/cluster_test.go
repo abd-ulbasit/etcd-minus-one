@@ -213,3 +213,23 @@ func TestRow5WantsBothWritesSentAfterGOWasAnswered(t *testing.T) {
 		}
 	}
 }
+
+// The key of row 4 is the one that the table names, as in the other rows of a cluster.
+func TestRow4OfAClusterTakesItsKeyFromTheTable(t *testing.T) {
+	const other = "/registry/configmaps/default/other"
+	row, err := rows.ClusterByNumber(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Target = "CREATE:" + other
+	for made, accepted := range map[string]bool{other: true, Ghost: false} {
+		story := newTale(fired.Twin, "")
+		story.put(Keep, "v1")
+		story.put(made, "v1")
+		story.put(Keep, LastValue)
+		err := CheckCluster(row, fired.Twin, story.reports(), story.stored)
+		if (err == nil) != accepted || err != nil && !strings.Contains(err.Error(), "the changes of "+other) {
+			t.Errorf("%s created: %v", made, err)
+		}
+	}
+}

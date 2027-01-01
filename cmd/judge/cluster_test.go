@@ -107,3 +107,16 @@ func TestTrafficOfRow7OfAClusterCreatesThePod(t *testing.T) {
 		t.Errorf("etcd has %v", s.keys)
 	}
 }
+
+// Row 4 creates the key of its plan, which clusterPlan takes from the table.
+func TestTrafficOfRow4OfAClusterCreatesTheKeyOfItsPlan(t *testing.T) {
+	p := planned(t, -4)
+	p.key = "/registry/configmaps/default/other"
+	s := &standIn{}
+	if _, _, err := againstPlan(t, s, p); err != nil {
+		t.Fatal(err)
+	}
+	if s.keys[p.key] == nil || s.keys[ghost] != nil {
+		t.Errorf("etcd has %v", s.keys)
+	}
+}

@@ -21,8 +21,7 @@ func clusterPlan(number int) (plan, error) {
 	if err != nil {
 		return plan{}, err
 	}
-	p := plan{cluster: &row, row: rows.Row{Number: row.Number, Flag: row.Flag, Target: row.Target,
-		Late: row.Late, Name: row.Name, Steps: row.Steps,
+	p := plan{cluster: &row, row: rows.Row{Number: row.Number, Name: row.Name, Steps: row.Steps,
 		BreakOutages: row.BreakOutages, TwinOutages: row.TwinOutages}}
 	// The key that the part of the row is about. Row 7 has no target: it makes a Pod.
 	_, p.key, _ = strings.Cut(row.Target, ":")
@@ -33,10 +32,10 @@ func clusterPlan(number int) (plan, error) {
 }
 
 // clusterParts are the parts of the rows of a cluster. Rows 4 and 7 take the steps of milestone
-// 2, row 7 with the key of the Pod that fired.CheckCluster looks for.
+// 2, with the key of the plan. For row 7 that is the Pod that fired.CheckCluster looks for.
 var clusterParts = map[int]func(*story){
 	1: (*story).rollPod,
-	4: parts[4],
+	4: func(s *story) { s.put(s.key, "made") },
 	5: (*story).scaleAndRoll,
 	7: func(s *story) { s.restore(s.key) },
 }
