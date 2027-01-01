@@ -2,7 +2,7 @@
 
 Status: accepted by the owner on 2026-12-23. Milestones 0 to 2 are built. Milestone 3 is being built since 2027-01-01:
 see decision 10 [below](#decisions). Milestones 4 and 5 follow after it: see decision 11.
-Three points of milestone 3 and two of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
+Three points of milestone 3 and three of milestone 4 were decided later, by the owner: see [Decisions](#decisions).
 Written 2026-12-23. Facts marked (spike) were measured that day; see [Evidence](#evidence).
 
 ## In one minute
@@ -290,6 +290,18 @@ Written down on 2027-01-01. The quoted words are the owner's. What they mean for
 11. **Work goes on to the end of the plan.** Later on 2027-01-01 the owner wrote "continue till etcd minus one milestone 3 is complete", and in the same message "go ahead with these projects to completion , if you can...". We read it as the yes to milestones 4 and 5 that decision 10 asks for. Milestone 3 is finished first. The design of milestone 4 may be written beside it, but none of its code before that design is reviewed.
 
     Some things still need the owner's own yes, each time: anything sent to another project, the post of milestone 5, and the offer of its alert rule. Releases and tags of this repository do not: the owner said yes to them the same evening. Each one still has to pass its checks first. The rules for when to stop, [above](#risks-and-when-to-stop), stay as they are.
+
+Taken by the owner on 2027-01-01, for milestone 4. It makes the judge milder in one way, on kine only.
+
+12. **On kine, the two kinds of answers of decision 8 are taken out before etcd's checker judges the rest of a run A.** Decision 8 says what belongs to them, with all its limits. Of the old answers, only lists are taken out, because the owner was asked about lists. After one of these answers the checker skips its later checks. Now each one is counted and shown, then taken out, and the checker looks at the rest. So a run that it refused as a whole can still count for a promise or against one. How many runs that takes stays as decision 7 says. Three things always hold:
+
+    - Where something was taken out and the rest shows nothing against the promise, the results say "kept, apart from these answers", with their number, and never only "kept".
+    - The results also say what the checker said about the whole run, before anything was taken out.
+    - This is for kine only. For etcd nothing changes, also where it is the control for kine, and in the clusters of milestone 3. No answer of Kubernetes is taken out.
+
+    To take out anything else is a new question for the owner.
+
+    Our reading, not the owner's words: to find out which promise was broken, the judge may look at a failed run again without accused answers. The run stays failed, whatever that shows, and no promise counts as kept because of it.
 
 ## Evidence
 
