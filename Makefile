@@ -60,6 +60,7 @@ baseline: ## real API server and etcd: compare the request list, run etcd's chec
 	lab/baseline.sh
 	lab/test.sh
 	lab/test-evidence.sh
+	lab/test-cluster.sh quick
 
 rows: ## any rows, 20 minutes: make rows ROWS="2 5". Break, twin and clean: 3 API servers a row
 	@ROWS_QUICK= ROWS_MINUTES=20 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin $(r):clean)
