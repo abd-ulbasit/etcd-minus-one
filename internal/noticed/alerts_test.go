@@ -219,6 +219,11 @@ func TestWhySaysWhen(t *testing.T) {
 	if got := hear(window(), a.Lines).Why; got != "data is false 10m30s after the delete" {
 		t.Errorf("got %q", got)
 	}
+	// The earlier of two troubles is the one that is named.
+	b := changed(heardAll(), func(s int, r *record.Reading) bool { r.Data = s != 630; return s < 300 || s > 360 })
+	if got := hear(window(), b.Lines).Why; got != "no reading for more than 45s, from 4m30s after the delete" {
+		t.Errorf("a gap before a reading without data: got %q", got)
+	}
 }
 
 // An alert that needs longer than the window is only pending when the API server is restarted.
