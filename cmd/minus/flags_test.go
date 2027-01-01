@@ -66,6 +66,17 @@ func TestReadsTheFlags(t *testing.T) {
 		{"-lose-write UPDATE:/k", "want CREATE:key"},
 		{"-answer-compacted CREATE:/k", "starting with /"},
 		{"-lose-write CREATE:/k -answer-compacted /registry/", "only one promise flag"},
+		{"-skip-change UPDATE:/k -after /go", ""},
+		{"-skip-change UPDATE:/k", "UPDATE only with -after"},
+		{"-skip-change CREATE:/k -after /go", "want PUT:key or DELETE:key"},
+		{"-drop-condition UPDATE:/k -after /go -late 2s", ""},
+		{"-after /go", "-after needs a promise flag"},
+		{"-after /go -late 2s", "needs a promise flag"},
+		{"-answer-compacted /registry/ -after /go", "every time"},
+		{"-skip-change UPDATE:/k -after=", "starting with /"},
+		{"-skip-change UPDATE:/k -after go", "starting with /"},
+		{"-skip-change UPDATE:/k -after /go,/stop", "without spaces or commas"},
+		{"-skip-change UPDATE:/k -after /go -after /go", "given twice"},
 	}
 	for _, c := range cases {
 		_, err := parse(strings.Fields(c.args))
@@ -96,6 +107,20 @@ func TestKeepsWhatTheFlagsSay(t *testing.T) {
 	}
 }
 
+// The run line says what the flag waits for, and the break waits for it.
+func TestTheRunLineSaysAfter(t *testing.T) {
+	o, err := parse(strings.Fields("-skip-change UPDATE:/k -after /go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line := o.runLine("c"); line.After != "/go" || o.flag.After != "/go" {
+		t.Errorf("run line %+v, flag %+v", line.Setting, o.flag)
+	}
+	if o, err = parse(strings.Fields("-skip-change " + skip)); err != nil || o.runLine("c").After != "" {
+		t.Errorf("without -after: %v %+v", err, o.runLine("c").Setting)
+	}
+}
+
 // The log names the flag, and the judge looks for the name of the row.
 func TestEveryFlagNamesItselfInTheRunLine(t *testing.T) {
 	for _, row := range rows.All() {
@@ -105,6 +130,15 @@ func TestEveryFlagNamesItselfInTheRunLine(t *testing.T) {
 		o, err := parse([]string{"-" + row.Flag, row.Target})
 		if line := o.runLine("c"); err != nil || line.Flag != row.Flag || line.Target != row.Target {
 			t.Errorf("row %d: %v %+v", row.Number, err, line.Setting)
+		}
+	}
+	for _, row := range rows.Cluster() {
+		if row.After == "" {
+			continue
+		}
+		o, err := parse([]string{"-" + row.Flag, row.Target, "-after", row.After})
+		if line := o.runLine("c"); err != nil || line.Flag != row.Flag || line.After != row.After {
+			t.Errorf("row %d of a cluster: %v %+v", row.Number, err, line.Setting)
 		}
 	}
 	for i := range 4 {
