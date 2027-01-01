@@ -23,8 +23,13 @@ func history(r *rand.Rand) script {
 	s := script{number: 1, when: between, changes: []change{
 		write(pods, "keep", "w1", 0.5), write(sets, "web", "w1", 3), write(pods, "web-0", "", 4)}}
 	marks := 1
-	for asked := between(8, 20); asked < 390; asked += between(0.5, 12) {
-		switch r.IntN(5) {
+	for asked := between(8, 20); asked < 1090; asked += between(0.5, 12) {
+		what := r.IntN(5)
+		// We stop early, so that the node counts in every step.
+		if what == 0 && asked > 180 {
+			what = 1
+		}
+		switch what {
 		case 0:
 			marks++
 			s.changes = append(s.changes, write(sets, "web", "w"+strconv.Itoa(marks), asked))
@@ -52,6 +57,11 @@ func old(r *rand.Rand, m *made, changes []change) int {
 		round, get int
 		was        record.Object
 	}
+	// The state just before each change took effect, worked out once.
+	before := make([]map[id]record.Object, len(changes))
+	for i, c := range changes {
+		before[i] = stateAt(changes, c.effect-0.0000005)
+	}
 	var picks []pick
 	for i, rd := range m.rounds {
 		for j, get := range rd.Gets {
@@ -59,12 +69,12 @@ func old(r *rand.Rand, m *made, changes []change) int {
 			if !get.OK {
 				continue
 			}
-			for _, c := range changes {
+			for k, c := range changes {
 				if key != (id{c.resource, c.name}) || at(c.confirmed) >= get.Start {
 					continue
 				}
-				// The state just before c took effect, if the object was there.
-				if was, there := stateAt(changes, c.effect-0.0000005)[key]; there {
+				// The object as it was before c, if it was there.
+				if was, there := before[k][key]; there {
 					picks = append(picks, pick{i, j, was})
 				}
 			}
@@ -74,9 +84,9 @@ func old(r *rand.Rand, m *made, changes []change) int {
 	get := &m.rounds[p.round].Gets[p.get]
 	editGet(get, func(*record.Object) *record.Object { return &p.was })
 	switch {
-	case get.Start < at(100):
+	case get.Start < at(400):
 		return 0
-	case get.Start < at(300):
+	case get.Start < at(800):
 		return 1
 	}
 	return 2

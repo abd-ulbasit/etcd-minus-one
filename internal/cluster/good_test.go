@@ -69,7 +69,7 @@ func TestGoodRuns(t *testing.T) {
 			if got := verdicts(report); got != only(0, Y) {
 				t.Fatalf("got %+v", report.Steps)
 			}
-			want := []int64{at(2), at(162), at(302)}
+			want := []int64{at(2), at(462), at(802)}
 			for i, step := range report.Steps {
 				if step.RightFrom != want[i] || step.Confirmed.Reason != "" {
 					t.Errorf("step %d: %+v, want right from %d and no reason", i+1, step, want[i])

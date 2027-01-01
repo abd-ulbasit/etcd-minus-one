@@ -20,7 +20,7 @@ const (
 )
 
 // roundOfStep is a round in each step in which every request was answered.
-var roundOfStep = [steps]float64{72, 202, 352}
+var roundOfStep = [steps]float64{302, 702, 1052}
 
 // An edit is given what an answer shows of an object, nil for nothing, and says what it is to show.
 type edit func(*record.Object) *record.Object

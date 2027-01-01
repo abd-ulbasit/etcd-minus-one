@@ -102,7 +102,7 @@ func TestMissingMarksAndObjects(t *testing.T) {
 		everywhere(t, o, mistake{name: "a mark nobody asked for", want: N,
 			make: func(int) edit { return addMark("w8") }})
 		// Asked long after every answer here.
-		later := []change{ours(o.resource, o.name, "w9", 380)}
+		later := []change{ours(o.resource, o.name, "w9", 1080)}
 		everywhere(t, o, mistake{name: "the mark of a write that had not begun", extra: later, want: N,
 			make: func(int) edit { return addMark("w9") }})
 	}
@@ -156,7 +156,7 @@ func TestOneHigher(t *testing.T) {
 		latest := highest(t, base, o)
 		// Asked before every answer in which it is shown, and confirmed after all of them. It
 		// takes effect too late for the good run to show it.
-		other := change{resource: o.resource, name: o.name, asked: 13.5, effect: 500, confirmed: 501,
+		other := change{resource: o.resource, name: o.name, asked: 13.5, effect: 5000, confirmed: 5001,
 			version: latest + 1}
 		s := o.row()
 		for step := range steps {

@@ -102,7 +102,7 @@ func TestOurWriteIsInTheList(t *testing.T) {
 func TestWrongPairThenWrongRound(t *testing.T) {
 	m := build(t, row7())
 	m.tamper(t, 1, pairGet, pods, "keep", gone)
-	editPods(&m.roundAt(97).After.Pods.Items, "keep", gone)
+	editPods(&m.roundAt(397).After.Pods.Items, "keep", gone)
 	if got := m.judge().Steps[0].RightFrom; got != 0 {
 		t.Errorf("right from %d, and the last round of the step is wrong", got)
 	}

@@ -35,7 +35,7 @@ func TestRow7LaterWriteWithALowerNumber(t *testing.T) {
 func TestRightFromIsByRounds(t *testing.T) {
 	m := build(t, row1())
 	for i := range m.rounds {
-		if m.rounds[i].Start < at(100) {
+		if m.rounds[i].Start < at(400) {
 			m.rounds[i].Before.Pods.Items = nil
 		}
 	}
@@ -114,15 +114,15 @@ func TestShownPodThatNoWriteKnows(t *testing.T) {
 func TestHoleAndWrongAnswer(t *testing.T) {
 	m := build(t, row1())
 	m.tamper(t, 1, oneGet, sets, "web", gone)
-	m.without(222, 262)
+	m.without(522, 562)
 	wantHoles(t, "both", m, "", noRound)
 }
 
 // An answer belongs to the step in which it was asked, not the one in which it was here.
 func TestAnswerAcrossTwoSteps(t *testing.T) {
 	m := build(t, row1())
-	rd := m.roundAt(97)
-	rd.End, rd.Gets[0].End = at(100.5), at(100.5)
+	rd := m.roundAt(397)
+	rd.End, rd.Gets[0].End = at(400.5), at(400.5)
 	editGet(&rd.Gets[0], gone)
 	if got := verdicts(m.judge()); got != only(0, N) {
 		t.Errorf("%+v", m.judge().Steps)
@@ -260,8 +260,8 @@ func TestRightFromWithAPair(t *testing.T) {
 // asked from then on of step 2, in whatever order the round has them.
 func TestRoundAcrossTwoSteps(t *testing.T) {
 	m := build(t, row1())
-	m.restarts[0].Start = at(72.25)
-	editGet(&m.roundAt(72).Gets[1], gone)
+	m.restarts[0].Start = at(397.25)
+	editGet(&m.roundAt(397).Gets[1], gone)
 	if got := verdicts(m.judge()); got != only(1, N) {
 		t.Errorf("%+v", m.judge().Steps)
 	}

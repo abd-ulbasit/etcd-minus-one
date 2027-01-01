@@ -52,7 +52,7 @@ func shift(rd *record.Round, start int64) {
 	rd.Start, rd.End = start, rd.End+by
 	rd.Gets = slices.Clone(rd.Gets)
 	asked := []*record.Asked{&rd.Before.Pods.Asked, &rd.Before.Objects.Asked, &rd.After.Pods.Asked,
-		&rd.After.Objects.Asked}
+		&rd.After.Objects.Asked, &rd.Node.Asked, &rd.Programs.Asked}
 	for i := range rd.Gets {
 		asked = append(asked, &rd.Gets[i].Asked)
 	}
@@ -70,15 +70,15 @@ func TestGaps(t *testing.T) {
 		start         float64 // when that one begins, for a gap of just 30 seconds
 		reasons       []string
 	}{
-		// The round at 197 ends at 197.9.
-		{"within a step", 202, 227, 227, 227.9, []string{"", noRound}},
+		// The round at 497 ends at 497.9.
+		{"within a step", 502, 527, 527, 527.9, []string{"", noRound}},
 		{"from the first request, at 1", 2, 27, 27, 31, []string{noRound}},
-		// The round at 92 ends at 92.9, and the API server is away from 100 to 160.
-		{"around our restart", 97, 182, 182, 182.9, []string{noRound, noRound}},
-		// The round at 102 ends at 102.9, in the restart.
-		{"from inside our restart", 107, 187, 187, 190, []string{"", noRound}},
-		// The round at 272 ends at 272.9, and the kubelet is away from 300 to 320.
-		{"around the kubelet's", 277, 322, 322, 322.9, []string{"", noRound, noRound}},
+		// The round at 392 ends at 392.9, and the API server is away from 400 to 460.
+		{"around our restart", 397, 482, 482, 482.9, []string{noRound, noRound}},
+		// The round at 402 ends at 402.9, in the restart.
+		{"from inside our restart", 407, 487, 487, 490, []string{"", noRound}},
+		// The round at 772 ends at 772.9, and the kubelet is away from 800 to 820.
+		{"around the kubelet's", 777, 822, 822, 822.9, []string{"", noRound, noRound}},
 	}
 	for _, c := range cases {
 		for extra, reasons := range [][]string{nil, c.reasons} {
@@ -100,7 +100,7 @@ func TestRoundBeforeTheFirstRequest(t *testing.T) {
 	m.rounds = append([]record.Round{early}, m.rounds...)
 	wantHoles(t, "an early round", m)
 	// And the gaps after it are still seen.
-	m.without(202, 237)
+	m.without(502, 537)
 	wantHoles(t, "an early round and a gap", m, "", noRound)
 	// One that begins with the first request counts.
 	m = build(t, row1())
@@ -114,6 +114,17 @@ func TestRoundBeforeTheFirstRequest(t *testing.T) {
 func failIn(rd *record.Round, a *record.Asked, start, end int64) {
 	rd.Start, rd.End = min(rd.Start, start), max(rd.End, end)
 	*a = record.Asked{Start: start, End: end, Error: "refused"}
+	// The node stays between the two lists.
+	if a == &rd.Before.Pods.Asked || a == &rd.Before.Objects.Asked {
+		rd.Node.Start, rd.Node.End = max(rd.Node.Start, end), max(rd.Node.End, end)
+		for _, later := range []*record.Asked{&rd.After.Pods.Asked, &rd.After.Objects.Asked} {
+			later.Start, later.End = max(later.Start, end), max(later.End, end)
+		}
+		rd.End = max(rd.End, rd.After.Objects.End)
+	}
+	if a == &rd.After.Pods.Asked || a == &rd.After.Objects.Asked {
+		rd.Node.Start, rd.Node.End = min(rd.Node.Start, start), min(rd.Node.End, start)
+	}
 }
 
 // fail makes the first get of the round that is on at start fail.
@@ -141,11 +152,11 @@ func TestFailedRequests(t *testing.T) {
 		{"one microsecond early", at(35.2) - 1, at(35.3), nil},
 		{"after 30 seconds", at(35.2), at(35.3), []string{failed}},
 		{"31 seconds after", at(36.2), at(36.3), []string{failed}},
-		{"before we stopped anything", at(99), at(100) - 1, []string{failed}},
-		{"as the restart began", at(99), at(100), nil},
-		{"as it was ready again", at(159), at(160), nil},
-		{"after it was ready again", at(160), at(160) + 1, []string{"", failed}},
-		{"in step 3", at(330), at(331), []string{"", "", failed}},
+		{"before we stopped anything", at(399), at(400) - 1, []string{failed}},
+		{"as the restart began", at(399), at(400), nil},
+		{"as it was ready again", at(459), at(460), nil},
+		{"after it was ready again", at(460), at(460) + 1, []string{"", failed}},
+		{"in step 3", at(830), at(831), []string{"", "", failed}},
 	}
 	for part, asked := range parts {
 		for _, c := range cases {
@@ -210,7 +221,7 @@ func TestStepWithoutAnswer(t *testing.T) {
 	for want, change := range lose {
 		m := build(t, row4())
 		for i := range m.rounds {
-			if m.rounds[i].Start >= at(100) && m.rounds[i].Start < at(300) {
+			if m.rounds[i].Start >= at(400) && m.rounds[i].Start < at(800) {
 				change(&m.rounds[i])
 			}
 		}
@@ -229,18 +240,18 @@ func TestStepWithoutAnswer(t *testing.T) {
 // A step so short that it has no round has no answer, and says so. The last one can be that.
 func TestStepWithoutRound(t *testing.T) {
 	m := build(t, row1())
-	m.without(302, 400)
+	m.without(802, 1100)
 	wantHoles(t, "no round after the kubelet's restart", m, "", "", "no answer")
 }
 
 func TestLongRestarts(t *testing.T) {
 	const long = "more than 3 minutes"
-	for step, second := range []float64{100, 300} {
+	for step, second := range []float64{400, 800} {
 		for _, extra := range []int64{-1_000_000, 0, 1, 1_000_000} {
 			m := build(t, row1())
 			m.restarts[step].Ready = at(second+180) + extra
 			if step == 0 {
-				m.restarts[1] = record.Step{What: record.StepKubelet, Start: at(300), Ready: at(320)}
+				m.restarts[1] = record.Step{What: record.StepKubelet, Start: at(800), Ready: at(820)}
 			}
 			reasons := []string{"", "", ""}
 			if extra > 0 {
@@ -253,7 +264,6 @@ func TestLongRestarts(t *testing.T) {
 		s := row7Twin()
 		s.outages[1].Ready = at(40+180) + int64(extra)
 		m := build(t, s)
-		m.restarts[0] = record.Step{What: record.StepAPIServer, Start: at(230), Ready: at(260)}
 		// The rounds of the model fail during the restart and outages that it knows. These are of a
 		// run with no outage.
 		m.rounds = build(t, script{number: 7, changes: s.changes}).rounds
