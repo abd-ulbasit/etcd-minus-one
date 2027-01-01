@@ -126,6 +126,18 @@ func TestNamesVersion(t *testing.T) {
 		{"etcd: not found", "3.7.0", false},
 		{"", "3.7.0", false},
 		{"kine version v0.18.0", "", false},
+		{"etcd Version: ", "", false},
+		{"kine version  (6083c49)", "", false},
+		// Lines that hold the version and are not the line that names it.
+		{"etcd 3.7.0 not found", "3.7.0", false},
+		{"error: want 3.7.0 got 3.6.11", "3.7.0", false},
+		{"etcdctl version: 3.7.0", "3.7.0", false},
+		{"docker: cannot start kine v0.18.0 : no such image", "v0.18.0", false},
+		{"kine version v0.17.7 (91acbf2) wanted v0.18.0", "v0.18.0", false},
+		{"sh: kine:v0.18.0: not found", "v0.18.0", false},
+		{"sh: kine version v0.18.0 (6083c49)", "v0.18.0", false},
+		// The whole of what etcd --version prints is not one line of it.
+		{"etcd Version: 3.7.0\nGit SHA: 4d71f7c\nGo Version: go1.26.5\nGo OS/Arch: darwin/arm64", "3.7.0", false},
 	} {
 		if got := NamesVersion(c.line, c.version); got != c.want {
 			t.Errorf("%q names %q: got %v", c.line, c.version, got)

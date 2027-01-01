@@ -116,6 +116,7 @@ func TestRefusesStoreFiles(t *testing.T) {
 		{g + "{}", "something after the object"},
 		{g[:len(g)-1], "the file ends in the object"},
 		{`{"version":`, "the file ends in the object"},
+		{`{"version":"ki`, `the file ends in the object, at the value in field "version"`},
 		{`{"version"`, "the file ends in the object"},
 		{`{"version":"a",`, "the file ends in the object"},
 		{`{`, "the file ends in the object"},

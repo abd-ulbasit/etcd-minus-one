@@ -74,7 +74,7 @@ const (
 	BrokenThroughMinus = 2 // runs that show it, for "broken"
 	BrokenDirect       = 2 // the same without minus
 	// ControlRuns are the runs of the control of a kind, both ways together. "Broken" needs them to
-	// have been made and accepted, and not only that none of them failed.
+	// have been made, AcceptedAtLeast of each RepeatsEachWay accepted, and not only that none failed.
 	ControlRuns           = 20
 	BrokenInControlAtMost = 0 // of the ControlRuns
 	PlantedRuns           = 1 // for each flag, and one for its twin
@@ -202,10 +202,13 @@ func (k Kind) EnoughWrites(store string, confirmed int) error {
 	return nil
 }
 
-// NamesVersion says whether the line of kine --version or etcd --version names the version, as a word
-// of its own: "v0.17.70" does not name "v0.17.7".
+// NamesVersion says whether line is the line of kine --version or etcd --version that names the
+// version. It compares the form of the whole line (issue 153): an error text may hold the version
+// too, and for etcd nothing else would notice. etcd prints "etcd Version: 3.7.0", and kine
+// "kine version v0.18.0 (" and its commit.
 func NamesVersion(line, version string) bool {
-	return slices.Contains(strings.Fields(line), version)
+	return version != "" &&
+		(line == "etcd Version: "+version || strings.HasPrefix(line, "kine version "+version+" ("))
 }
 
 // Versions returns the versions of the store that a kind is run with on it: those of kine, or on etcd
