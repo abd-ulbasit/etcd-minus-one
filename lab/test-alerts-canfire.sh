@@ -1,8 +1,15 @@
 # shellcheck shell=bash
-# Can each loaded rule fire at all? Sourced by lab/test-alerts-fire.sh, which has T and ask.
+# Does every metric that a loaded rule reads have a series? Sourced by lab/test-alerts-fire.sh, which has T and ask.
 #
 # It exists because an alert that reads a metric which nobody collects stays quiet for ever, and looks
 # like an alert with nothing to say. If it were wrong, "no alert" could come from such a rule.
+#
+# It sees the name of a metric under its job, and no labels: a rule whose labels match nothing passes.
+# So passing does not say that every alert can fire. With one kube-state-metrics two never can:
+# KubeStateMetricsShardingMismatch asks how far the shards differ (stdvar), which is 0 for one number,
+# and KubeStateMetricsShardsMissing asks whether 2^shards - 1 differs from the sum of 2^ordinal, and
+# for one shard both are 1. And without the job "kubelet", KubeletDown does not stay quiet: it fires
+# for ever, because the metric of that job is behind "unless".
 # shellcheck disable=SC2154 # the variables are those of the scripts that source this
 
 # Metrics that may have no series, and why.
@@ -32,6 +39,6 @@ canfire() {
     ! grep -qE "^${selector%%\{*} " <<<"$may_lack" || continue
     ask "$name" "$T/$name.count" /api/v1/query --data-urlencode "query=count($selector)"
     jq -e '.data.result | length > 0' "$T/$name.count" >/dev/null && continue
-    awk -v sel="$selector" '$2 == sel { print $1 " cannot fire: " sel " has no series" }' "$T/$name.reads" | sort -u
+    awk -v sel="$selector" '$2 == sel { print $1 " reads " sel ", which has no series" }' "$T/$name.reads" | sort -u
   done < <(cut -d' ' -f2 "$T/$name.reads" | sort -u)
 }

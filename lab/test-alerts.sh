@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check lab/cluster/alerts.sh.
 # Usage: lab/test-alerts.sh        what counts as measured, on two real clusters, about 20 minutes
-#        lab/test-alerts.sh fire   whether every loaded alert can fire, on one real cluster, about 10
+#        lab/test-alerts.sh fire   whether what every loaded rule reads is collected, on one real cluster, about 10
 #        lab/test-alerts.sh quick  with stand-ins for Docker and kind, needs jq: "make baseline" runs it
 # The two with clusters need Docker, Go and jq, and make and remove clusters named em1-ta-*.
 #

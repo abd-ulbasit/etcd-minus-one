@@ -60,6 +60,9 @@ done
 for f in noload job broken; do
   awk '/^- job_name: kubelet$/ { exit } 1' "$ROOT/lab/cluster/prometheus.yml" >"$T/$f/prometheus.yml"
 done
+mkdir -p "$T/oneport"
+cp "$ROOT/lab/cluster/rules.yaml" "$ROOT/lab/cluster/users.yaml" "$T/oneport/"
+sed 's/, "@KSM@:8081"//' "$ROOT/lab/cluster/prometheus.yml" >"$T/oneport/prometheus.yml"
 sed -i.bak '/^rule_files:/d' "$T/noload/prometheus.yml"
 sed -i.bak 's/^- job_name: kube-state-metrics$/- job_name: ksm/' "$T/job/prometheus.yml"
 cat >>"$T/broken/rules.yaml" <<'END'
@@ -73,7 +76,7 @@ cat >>"$T/broken/rules.yaml" <<'END'
   - alert: PlantedBroken
     expr: kube_pod_info * on (namespace) kube_pod_info
 END
-for f in noload/prometheus.yml job/prometheus.yml broken/prometheus.yml broken/rules.yaml; do
+for f in noload/prometheus.yml job/prometheus.yml broken/prometheus.yml broken/rules.yaml oneport/prometheus.yml; do
   ! cmp -s "$T/$f" "$ROOT/lab/cluster/${f#*/}" || bad "the plant $f changed nothing"
 done
 
@@ -133,6 +136,14 @@ caught "evaluations failed" measured ta-b "$from_b"
 while [ $(($(now) - reviews_from)) -lt 360 ]; do sleep 10; done
 echo "access reviews in $(($(now) - reviews_from))s: $(($(reviews ta-a) - reviews_a)) with the job kubelet," \
   "$(($(reviews ta-b) - reviews_b)) without"
+
+# The second port of kube-state-metrics taken out: nothing but "up" shows it.
+restart_alerts ta-b "$T/oneport"
+from_b=$(mark ta-b)
+wait_for 180 "two samples of keep in ta-b" sampled ta-b "$from_b" 2
+caught "no sample of up of kube-state-metrics:8081" measured ta-b "$from_b"
+problems ta-b "$from_b" >"$T/found"
+[ "$(cat "$T/found")" = "no sample of up of kube-state-metrics:8081" ] || bad "more than up shows it: $(cat "$T/found")"
 restart_alerts ta-b "$ROOT/lab/cluster"
 restarted_b=$(now)
 
@@ -225,7 +236,8 @@ measured ta-b "$from_b" || bad "ta-b does not count as measured before the API s
 node ta-b mv /etc/kubernetes/manifests/kube-apiserver.yaml /etc/kubernetes/held.yaml
 wait_for 240 "the Lease to stand still" says ta-b "$from_b" "the Lease of the node stands still"
 caught "the Lease of the node stands still" measured ta-b "$from_b"
-! grep -E "of keep|of our rule|not ok|missed|failed" "$T/found" || bad "more than the Lease shows the stop"
+# Both ports of kube-state-metrics answer without the API server. The kubelet's "up" is not asked here.
+! grep -E "of keep|of our rule|of up of kube-state|not ok|missed|failed" "$T/found" || bad "more than the Lease shows the stop"
 echo "with the API server stopped, only this shows it: $(cat "$T/found")"
 node ta-b mv /etc/kubernetes/held.yaml /etc/kubernetes/manifests/kube-apiserver.yaml
 back=$(now)

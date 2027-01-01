@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# The part of lab/test-alerts.sh that shows that the loaded alerts can fire. Sourced by it, which has T,
-# bad and caught. It is in no workflow, like the other test with clusters.
+# The part of lab/test-alerts.sh that shows that the metrics which the loaded rules read are collected,
+# and some alerts firing. Sourced by it, which has T, bad and caught. It is in no workflow, like the other test with clusters.
 #
 # It exists because the other test shows only that data arrives. If this one were wrong, an alert that
 # nobody can ever raise could be counted as one that had nothing to say.
@@ -107,9 +107,9 @@ END
 wait_for 60 "a Pod in the namespace with a quota" kube ta-c -n em1-quota run one "--image=$pause" --image-pull-policy=Never
 
 all_can() { local found; found=$(canfire ta-c) && [ -z "$found" ] || { echo "$found"; return 1; }; }
-wait_for 300 "every loaded rule to be able to fire" all_can
-echo "every loaded rule can fire: $(cut -d' ' -f1 "$T/ta-c.reads" | sort -u | wc -l | tr -d ' ') rules," \
-  "$(cut -d' ' -f2 "$T/ta-c.reads" | sort -u | wc -l | tr -d ' ') things that they read"
+wait_for 300 "every metric that a loaded rule reads to have a series" all_can
+echo "every metric that the $(cut -d' ' -f1 "$T/ta-c.reads" | sort -u | wc -l | tr -d ' ') rules read is collected:" \
+  "$(cut -d' ' -f2 "$T/ta-c.reads" | sort -u | wc -l | tr -d ' ') of them"
 
 firing() { # ALERT
   ask ta-c "$T/firing" /api/v1/query --data-urlencode "query=ALERTS{alertname=\"$1\",alertstate=\"firing\"}"
@@ -133,7 +133,7 @@ twice=$(jq -r '[.data.result[].metric.__name__] | sort | join(" ")' "$T/twice")
 echo "given by both ports: $twice, which Prometheus adds to every target"
 
 # What each group needs is taken away.
-cannot() { # TEXT: the check fails and one of its lines says TEXT
+lacks() { # TEXT: the check fails and one of its lines says TEXT
   local found
   found=$(canfire ta-c)
   grep -E -- "$1" <<<"$found" || return 0
@@ -148,19 +148,19 @@ says_all() { # TEXT...: the lines of the check have each of these
 }
 restart_alerts ta-c "$T/lacking"
 allowed='kube_resourcequota|namespace_(cpu|memory):|kubelet'
-wait_for 300 "the check to name what is lacking" says_all 'KubeQuotaExceeded cannot fire: kube_resourcequota' \
-  'KubeCPUOvercommit cannot fire: namespace_cpu:' 'KubeMemoryOvercommit cannot fire: namespace_memory:' \
-  'KubeletDown cannot fire: up[{]job="kubelet"[}]' 'KubeletTooManyPods cannot fire: kubelet_running_pods'
-caught "KubeQuotaExceeded cannot fire" cannot 'KubeQuotaExceeded cannot fire'
-caught "KubeCPUOvercommit cannot fire" cannot 'KubeCPUOvercommit cannot fire'
-caught "KubeletTooManyPods cannot fire" cannot 'KubeletTooManyPods cannot fire'
+wait_for 300 "the check to name what is lacking" says_all 'KubeQuotaExceeded reads kube_resourcequota' \
+  'KubeCPUOvercommit reads namespace_cpu:' 'KubeMemoryOvercommit reads namespace_memory:' \
+  'KubeletDown reads up[{]job="kubelet"[}], which has no series' 'KubeletTooManyPods reads kubelet_running_pods'
+caught "KubeQuotaExceeded reads" lacks 'KubeQuotaExceeded reads'
+caught "KubeCPUOvercommit reads" lacks 'KubeCPUOvercommit reads'
+caught "KubeletTooManyPods reads" lacks 'KubeletTooManyPods reads'
 for alert in KubeletDown KubeStateMetricsListErrors; do
   wait_for 240 "$alert" firing "$alert"
   echo "fires when it should: $alert"
 done
 restart_alerts ta-c "$T/oneport"
 allowed='kube_state_metrics_'
-wait_for 240 "the check to name the second port" says_all 'KubeStateMetricsWatchErrors cannot fire: kube_state_metrics_watch_total'
-caught "KubeStateMetricsWatchErrors cannot fire" cannot 'KubeStateMetricsWatchErrors cannot fire'
+wait_for 240 "the check to name the second port" says_all 'KubeStateMetricsWatchErrors reads kube_state_metrics_watch_total'
+caught "KubeStateMetricsWatchErrors reads" lacks 'KubeStateMetricsWatchErrors reads'
 "$alerts" stop ta-c
 "$down" ta-c >"$T/out" 2>&1 || { cat "$T/out" >&2; bad "down.sh of ta-c failed"; }

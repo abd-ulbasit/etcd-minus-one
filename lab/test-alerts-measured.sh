@@ -48,12 +48,19 @@ problems() {
   range "$name" "$T/$name.keep" "kube_pod_created{job=\"kube-state-metrics\",namespace=\"default\",pod=\"keep\",uid=\"$(cat "$T/$name.uid")\"}" "$seconds"
   range "$name" "$T/$name.alerts" ALERTS "$seconds"
   range "$name" "$T/$name.lease" 'kube_lease_renew_time{namespace="kube-node-lease"}' "$seconds"
+  range "$name" "$T/$name.up" up "$seconds"
   ask "$name" "$T/$name.rules" /api/v1/rules
   ask "$name" "$T/$name.metrics" /metrics
 
   covers keep "$(times "$T/$name.keep" true)" "$from" "$to"
   covers "our rule" "$(times "$T/$name.alerts" '.metric.alertname == "EtcdMinusOneKeepExists" and .metric.alertstate == "firing"')" "$from" "$to"
   covers "the Lease" "$(times "$T/$name.lease" true)" "$from" "$to"
+  # A target that is never read gives no alert and no error, so that each has to be seen.
+  for got in kube-state-metrics:8080 kube-state-metrics:8081 kubelet:10250; do
+    covers "up of $got" "$(jq -c --arg job "${got%:*}" --arg port ":${got#*:}" '[.data.result[] |
+      select(.metric.job == $job and (.metric.instance | endswith($port))) |
+      .values[] | select(.[1] == "1") | .[0]] | sort' "$T/$name.up")" "$from" "$to"
+  done
   # The node renews its Lease every 10 s. An old time means that kube-state-metrics no longer hears the
   # API server, and gives its old objects.
   jq -r '[.data.result[].values[] | .[0] - (.[1] | tonumber)] | max // 0 | select(. > 60) |
