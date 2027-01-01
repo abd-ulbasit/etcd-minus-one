@@ -1,0 +1,172 @@
+package runshape
+
+import (
+	"strings"
+	"testing"
+
+	clientv3 "go.etcd.io/etcd/client/v3"
+
+	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
+)
+
+// The keys, written out by hand: a mistake in how they are read from internal/rows shows here.
+const (
+	webPod     = "/registry/pods/default/web-0"
+	webDeploy  = "/registry/deployments/default/web"
+	ghostPod   = "/registry/pods/default/ghost"
+	goMarker   = "/registry/configmaps/default/go"
+	otherWrite = "/registry/configmaps/default/other"
+)
+
+// tellCluster is tell for a row of a cluster: the same frame, with the part of that row.
+func tellCluster(t *testing.T, number int, variant fired.Variant, mistake string) error {
+	t.Helper()
+	row, err := rows.ClusterByNumber(number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	story := newTale(variant, mistake)
+	story.get(Keep)
+	story.put(Keep, "v1")
+	older := story.mod[Keep]
+	story.put(Keep, "v2")
+	call, ret := story.next()
+	story.txn(story.writer, Keep, older, clientv3.OpPut(Keep, "stale"), false, call, ret)
+	clusterTales[number](story)
+	story.unless("no last write", func() { story.put(Keep, LastValue) })
+	return CheckCluster(row, variant, story.reports(), story.stored)
+}
+
+var clusterTales = map[int]func(*tale){
+	1: (*tale).rollPod,
+	4: func(t *tale) { tales[4](t) },
+	5: (*tale).raceAfterMarker,
+	7: func(t *tale) { t.restore(ghostPod) },
+}
+
+// updates writes the key n times.
+func (t *tale) updates(key string, n int) {
+	for range n {
+		t.put(key, "v"+strings.Repeat("x", int(t.revision)))
+	}
+}
+
+func (t *tale) rollPod() {
+	before, after := 2, 3
+	switch {
+	case t.is("one update after GO"):
+		after = 1
+	case t.is("four updates after GO"):
+		after = 4
+	case t.is("no update before GO"):
+		before, after = 0, 5
+	case t.is("one update before GO"):
+		before, after = 1, 4
+	case t.is("GO after the updates"):
+		before, after = 5, 0
+	}
+	t.unless("no create", func() { t.put(webPod, "v1") })
+	t.updates(webPod, before)
+	t.unless("no GO", func() { t.put(goMarker, "go") })
+	if t.is("GO twice") {
+		t.put(goMarker, "again")
+	}
+	t.updates(webPod, after)
+}
+
+func (t *tale) raceAfterMarker() {
+	t.put(webDeploy, "v1")
+	t.unless("no update before GO", func() { t.put(webDeploy, "v2") })
+	switch {
+	case t.is("GO after the race"):
+		t.race(webDeploy)
+		t.put(goMarker, "go")
+	default:
+		t.unless("no GO", func() { t.put(goMarker, "go") })
+		t.race(webDeploy)
+	}
+}
+
+func TestClusterTrafficAsItShouldComeOutIsAccepted(t *testing.T) {
+	for _, number := range []int{1, 4, 5, 7} {
+		for _, variant := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
+			if err := tellCluster(t, number, variant, ""); err != nil {
+				t.Errorf("row %d, %s: %v", number, variant, err)
+			}
+		}
+	}
+}
+
+func TestClusterTrafficWithAMistakeIsRefused(t *testing.T) {
+	order := "the changes of " + webPod + " and GO are"
+	for _, c := range []struct {
+		number        int
+		variant       fired.Variant
+		mistake, want string
+	}{
+		{1, fired.Break, "one update after GO", order},
+		{1, fired.Twin, "one update after GO", order},
+		{1, fired.Break, "four updates after GO", order},
+		{1, fired.Break, "no update before GO", order},
+		{1, fired.Clean, "one update before GO", order},
+		{1, fired.Break, "GO after the updates", order},
+		{1, fired.Break, "no GO", order},
+		{1, fired.Break, "GO twice", order},
+		{1, fired.Break, "no create", "create"},
+		{1, fired.Break, "no last write", "after the row's part"},
+		{5, fired.Break, "second after the first came back", "never both in flight"},
+		{5, fired.Twin, "second after the first came back", "never both in flight"},
+		{5, fired.Break, "second as the first came back", "never both in flight"},
+		{5, fired.Break, "second too soon", "less than"},
+		{5, fired.Break, "one client", "only one client"},
+		{5, fired.Clean, "another revision", "not from one"},
+		{5, fired.Break, "one update", "the changes of " + webDeploy},
+		{5, fired.Break, "no update before GO", "the changes of " + webDeploy},
+		{5, fired.Break, "no GO", "the changes of " + webDeploy},
+		{5, fired.Break, "GO after the race", "the changes of " + webDeploy},
+		{4, fired.Break, "updated too", "want"},
+		{7, fired.Break, "four updates", "4 of the 5 updates"},
+		{7, fired.Break, "copy after the create", "did not keep"},
+		{7, fired.Twin, "lost in a twin", "did not keep"},
+		{7, fired.Break, "no read", ghostPod},
+		{7, fired.Break, "no write after the put-back", "0 writes"},
+	} {
+		err := tellCluster(t, c.number, c.variant, c.mistake)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("row %d, %s, %q: want an error with %q, got %v", c.number, c.variant, c.mistake, c.want, err)
+		}
+	}
+}
+
+// The traffic of a row of milestone 2 must not pass as that of the cluster row with its number.
+func TestTrafficOfMilestone2IsNotThatOfTheCluster(t *testing.T) {
+	for _, number := range []int{1, 5, 7} {
+		row, err := rows.ClusterByNumber(number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reports, stored := tell(number, fired.Break, "")
+		if CheckCluster(row, fired.Break, reports, stored) == nil {
+			t.Errorf("row %d: accepted", number)
+		}
+	}
+}
+
+func TestCheckClusterRefusesARowItHasNoRuleFor(t *testing.T) {
+	for _, row := range []rows.ClusterRow{{Number: 2}, {Number: 7}} {
+		if err := CheckCluster(row, fired.Break, nil, nil); err == nil {
+			t.Errorf("row %d: accepted %+v", row.Number, row)
+		}
+	}
+}
+
+// GO that is stored says nothing about when the writes could know of it: a client must be told.
+func TestRow5WantsGOToldToAClient(t *testing.T) {
+	story := newTale(fired.Break, "")
+	clusterTales[5](story)
+	h := viewOf(story, nil)
+	if err := h.raceAfterMarker(webDeploy, goMarker); err == nil || !strings.Contains(err.Error(), "told that GO") {
+		t.Errorf("got %v", err)
+	}
+}

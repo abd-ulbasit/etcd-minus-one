@@ -19,7 +19,7 @@ var shapes = map[int]func(view) error{
 	4: createdOnly,
 	5: twoFromOneRevision,
 	6: createdThenRead,
-	7: restored,
+	7: func(h view) error { return restored(h, Ghost) },
 	8: oldListAfterCompaction,
 	9: updatedThenReadTwice,
 }
