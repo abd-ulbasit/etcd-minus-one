@@ -24,13 +24,29 @@ func late(m *made, op, resource, name string, start int64) {
 
 func end(m *made, start int64) { late(m, record.OpCreate, cms, "end", start) }
 
-// unchanged wants the same report, every field of it, with the create of end as without.
+// endLast is the file of a run in the order of a real one: the create of end is its last line.
+func endLast(m *made) record.Cluster {
+	c := m.cluster()
+	i := slices.IndexFunc(c.Lines, func(line record.ClusterLine) bool {
+		q, ok := line.(record.Request)
+		return ok && q.Name == "end"
+	})
+	line := c.Lines[i]
+	c.Lines = append(slices.Delete(c.Lines, i, i+1), line)
+	return c
+}
+
+// unchanged wants the same report, every field of it, with the create of end as without, wherever
+// its line stands.
 func unchanged(t *testing.T, name string, m *made) {
 	t.Helper()
 	want := m.judge()
 	end(m, at(1200))
 	if got := m.judge(); !reflect.DeepEqual(got, want) {
 		t.Errorf("%s: with end %+v, without %+v", name, got.Steps, want.Steps)
+	}
+	if got := Judge(endLast(m), m.writes, m.row); !reflect.DeepEqual(got, want) {
+		t.Errorf("%s: with end as the last line %+v, without %+v", name, got.Steps, want.Steps)
 	}
 }
 
@@ -100,6 +116,13 @@ func TestTheEndIsStillARequest(t *testing.T) {
 	if got := m.judge(); got.Steps[0].Confirmed.Verdict != C {
 		t.Errorf("end without a write: %+v", got.Steps[0])
 	}
+	// One that failed has no version and no write.
+	m = build(t, row4())
+	end(m, at(1200))
+	m.writes = m.writes[:len(m.writes)-1]
+	q := &m.requests[len(m.requests)-1]
+	q.OK, q.Error, q.Version = false, "refused", ""
+	wantHoles(t, "end failed", m, fromThenOn(0, "of configmaps end failed")...)
 }
 
 func TestWhichLineIsTheEnd(t *testing.T) {
@@ -112,11 +135,9 @@ func TestWhichLineIsTheEnd(t *testing.T) {
 		want  int
 	}{
 		"nothing":                  {nil, -1},
-		"no round":                 {[]record.ClusterLine{create(30)}, -1},
 		"after the round":          {[]record.ClusterLine{create(21), round}, 0},
-		"the earlier of two":       {[]record.ClusterLine{round, create(40), create(30)}, 2},
-		"the first of one time":    {[]record.ClusterLine{round, create(30), create(30)}, 1},
-		"after the latest round":   {[]record.ClusterLine{create(25), round, record.Round{Start: 30, End: 40}}, -1},
+		"the first of two":         {[]record.ClusterLine{round, create(30), create(40)}, 1},
+		"before the latest round":  {[]record.ClusterLine{create(25), record.Round{Start: 30, End: 40}, round}, -1},
 		"one before and one after": {[]record.ClusterLine{round, create(5), create(30)}, 2},
 	} {
 		if got := EndWrite(c.lines); got != c.want {
