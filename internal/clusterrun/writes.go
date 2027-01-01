@@ -79,11 +79,7 @@ func (c *Client) write(ctx context.Context, q record.Request, method, path strin
 
 // writtenVersion checks that a success is one: the answer is the object, with our mark.
 func writtenVersion(q record.Request, body []byte) (string, error) {
-	kind := "ConfigMap"
-	if q.Resource == record.ResourcePods {
-		kind = "Pod"
-	}
-	o, err := readAnswer(body, kind)
+	o, err := readAnswer(body, kindOf(q.Resource))
 	switch {
 	case err != nil:
 		return "", err

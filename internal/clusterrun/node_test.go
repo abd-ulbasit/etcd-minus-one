@@ -179,3 +179,11 @@ func TestAProgramIsOneOfKubeSystem(t *testing.T) {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
+
+// A Pod of a template carries the mark of the template, and rows 1 and 5 are judged by it. Beside
+// it the mark of an earlier request may stand.
+func TestTheMarkOfATemplateOnTheNode(t *testing.T) {
+	if got := nodeMark(map[string]string{"em1/template": "w2", "em1/w1": ""}); got != "w2" {
+		t.Errorf("%q", got)
+	}
+}

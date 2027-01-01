@@ -1,6 +1,7 @@
 package clusterrun
 
-// The steps of row 4: ghost, and at once a Pod that mounts it. Then the three steps of healing.
+// The steps of row 4: ghost, and at once a Pod that mounts it. And what other rows use too: the
+// waiting for quiet before their steps, and the healing after them.
 
 import (
 	"context"
@@ -18,7 +19,7 @@ const (
 	endName = "end"
 
 	every = 5 * time.Second // from the start of one round to that of the next
-	// burst is how long after the last create the rounds follow each other without a pause. A list
+	// burst is how long after the last request of the row the rounds follow each other without a pause. A list
 	// makes the API server ask etcd how far its watch is, and that answer is the later message
 	// that has to wait behind the held one.
 	burst = 3 * time.Second
@@ -35,20 +36,9 @@ const (
 // request, the others from the moment the restarted program is ready again.
 type Lengths struct{ First, AfterAPIServer, AfterKubelet time.Duration }
 
-// Run does row 4. The break, the twin and the clean run take the same steps: they differ in what
-// minus does.
+// Run does the steps of the row, the healing and the last write.
 func (c *Client) Run(ctx context.Context, l Lengths) error {
-	if _, err := c.create(ctx, record.ResourcePods, keep, ""); err != nil {
-		return err
-	}
-	if err := c.waitQuiet(ctx, keep); err != nil {
-		return err
-	}
-	// Nothing between the two creates: the change is held for 2 seconds.
-	if _, err := c.create(ctx, c.config.Row.Object.Resource, c.config.Row.Object.Name, ""); err != nil {
-		return err
-	}
-	last, err := c.create(ctx, record.ResourcePods, reader, c.config.Row.Object.Name)
+	last, err := c.steps(ctx)
 	if err != nil {
 		return err
 	}
@@ -58,6 +48,22 @@ func (c *Client) Run(ctx context.Context, l Lengths) error {
 	// The last write, in no round: it shows that both logs go on to the end.
 	_, err = c.create(ctx, record.ResourceConfigMaps, endName, "")
 	return err
+}
+
+// row4 gives the last request of the row.
+func (c *Client) row4(ctx context.Context) (record.Request, error) {
+	var none record.Request
+	if _, err := c.create(ctx, record.ResourcePods, keep, ""); err != nil {
+		return none, err
+	}
+	if err := c.waitQuiet(ctx, keep); err != nil {
+		return none, err
+	}
+	// Nothing between the two creates: the change is held for 2 seconds.
+	if _, err := c.create(ctx, c.config.Row.Object.Resource, c.config.Row.Object.Name, ""); err != nil {
+		return none, err
+	}
+	return c.create(ctx, record.ResourcePods, reader, c.config.Row.Object.Name)
 }
 
 // heal does the three steps of healing. last is when our last request was answered.
@@ -124,15 +130,17 @@ func (c *Client) roundsBeforeStop(ctx context.Context, end int64) error {
 	return err
 }
 
-// waitQuiet makes rounds until the Pod runs and what the lists show has not changed for 10 seconds.
-func (c *Client) waitQuiet(ctx context.Context, pod string) error {
+// waitQuiet makes rounds until the Pods run, are Ready, and what the lists show has not changed for
+// 10 seconds.
+func (c *Client) waitQuiet(ctx context.Context, pods ...string) error {
 	began := c.config.Now()
 	var since int64
 	var before string
 	gaveUp := false
 	err := c.rounds(ctx, func(r record.Round) bool {
 		shown := view(r.Before)
-		if shown != view(r.After) || shown != before || !runs(r, pod) {
+		stopped := slices.ContainsFunc(pods, func(pod string) bool { return !runs(r, pod) })
+		if shown != view(r.After) || shown != before || stopped {
 			since = r.Start
 		}
 		before = view(r.After)
@@ -140,7 +148,8 @@ func (c *Client) waitQuiet(ctx context.Context, pod string) error {
 		return gaveUp || r.Start-since >= quietFor.Microseconds()
 	})
 	if err == nil && gaveUp {
-		err = fmt.Errorf("waiting for %s: it does not run, or something in default keeps changing", pod)
+		err = fmt.Errorf("waiting for %s: not all run and are Ready, or something in default keeps changing",
+			strings.Join(pods, " and "))
 	}
 	return err
 }
@@ -160,7 +169,9 @@ func view(l record.Lists) string {
 	return strings.Join(all, "\n")
 }
 
-// runs says whether the node has a running container of this Pod and the list shows it running.
+// runs says whether the node has a running container of this Pod and the list shows it running and
+// Ready. The judge does not ask for Ready. We do, before a row: the write that makes a Pod Ready is
+// an update of that Pod, and after GO minus would take it for the one it is to change.
 func runs(r record.Round, pod string) bool {
 	onNode := slices.ContainsFunc(r.Node.Items, func(p record.NodePod) bool {
 		return p.Name == pod && slices.ContainsFunc(p.Containers, func(c record.Container) bool {
@@ -168,6 +179,6 @@ func runs(r record.Round, pod string) bool {
 		})
 	})
 	return onNode && slices.ContainsFunc(r.After.Pods.Items, func(p record.Pod) bool {
-		return p.Name == pod && p.Phase == record.PhaseRunning
+		return p.Name == pod && p.Phase == record.PhaseRunning && p.Ready
 	})
 }
