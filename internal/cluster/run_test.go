@@ -12,7 +12,7 @@ func TestRunThatCannotBeJudged(t *testing.T) {
 		return func(m *made) { m.writes = append(m.writes, w) }
 	}
 	// A write that no rule could trip over, but for what the case says about it.
-	other := Write{pods, "other", "7000", at(390), at(391), false}
+	other := Write{pods, "other", "7000", at(1090), at(1091), false}
 	with := func(change func(*Write)) func(*made) {
 		w := other
 		change(&w)
@@ -55,8 +55,8 @@ func TestRunThatCannotBeJudged(t *testing.T) {
 		{"a restart before we began", row1, restart(0, func(s *record.Step) { s.Start = at(1) - 1 }), "times go back"},
 		{"ready as it started", row1, restart(1, func(s *record.Step) { s.Ready = s.Start }), ""},
 		{"ready before it started", row1, restart(1, func(s *record.Step) { s.Ready = s.Start - 1 }), "times go back"},
-		{"the kubelet as the API server is ready", row1, restart(1, func(s *record.Step) { s.Start = at(160) }), ""},
-		{"the kubelet before", row1, restart(1, func(s *record.Step) { s.Start = at(160) - 1 }), "times go back"},
+		{"the kubelet as the API server is ready", row1, restart(1, func(s *record.Step) { s.Start = at(460) }), ""},
+		{"the kubelet before", row1, restart(1, func(s *record.Step) { s.Start = at(460) - 1 }), "times go back"},
 		{"an outage in a row without", row1, func(m *made) {
 			m.outages = []record.Outage{{What: record.WhatCopy, Start: at(10), Ready: at(11)}}
 			m.pairs = []record.Pair{{Outage: record.WhatCopy}}
@@ -69,21 +69,25 @@ func TestRunThatCannotBeJudged(t *testing.T) {
 		{"an outage as the one before ends", row7, outage(1, func(o *record.Outage) { o.Start = at(15) }), ""},
 		{"an outage inside the one before", row7, outage(1, func(o *record.Outage) { o.Start = at(15) - 1 }),
 			"times go back"},
-		{"an outage up to the restart", row7, outage(1, func(o *record.Outage) { o.Ready = at(100) }), ""},
-		{"an outage into the restart", row7, outage(1, func(o *record.Outage) { o.Ready = at(100) + 1 }),
+		{"an outage up to the restart", row7, outage(1, func(o *record.Outage) { o.Ready = at(400) }), ""},
+		{"an outage into the restart", row7, outage(1, func(o *record.Outage) { o.Ready = at(400) + 1 }),
 			"did not end before"},
 		{"a round as the one before ends", row1, func(m *made) { m.roundAt(12).Start = at(7.9) }, ""},
 		{"a round inside the one before", row1, func(m *made) { m.roundAt(12).Start = at(7.9) - 1 }, "times go back"},
 		{"a round that ends before", row1, func(m *made) {
-			rd := m.roundAt(397)
-			*rd = record.Round{Start: rd.Start, End: rd.Start - 1, Before: rd.Before, After: rd.After}
+			rd := m.roundAt(1097)
+			*rd = record.Round{Start: rd.Start, End: rd.Start - 1, Before: rd.Before, After: rd.After,
+				Node: rd.Node, Programs: rd.Programs}
 		}, "times go back"},
 		{"a round with nothing in it that ends as it starts", row1, func(m *made) {
-			m.rounds = append(m.rounds, record.Round{Start: at(500), End: at(500),
-				Before: record.Lists{Objects: record.ObjectList{Resource: sets, Asked: record.Asked{Start: at(500), End: at(500)}},
-					Pods: record.PodList{Asked: record.Asked{Start: at(500), End: at(500)}}},
-				After: record.Lists{Objects: record.ObjectList{Asked: record.Asked{Start: at(500), End: at(500)}},
-					Pods: record.PodList{Asked: record.Asked{Start: at(500), End: at(500)}}}})
+			m.rounds = append(m.rounds, record.Round{Start: at(1300), End: at(1300),
+				Node: record.NodeReading{Asked: record.Asked{Start: at(1300), End: at(1300), OK: true}},
+				Programs: record.ProgramReading{Asked: record.Asked{Start: at(1300), End: at(1300), OK: true},
+					Programs: m.rounds[len(m.rounds)-1].Programs.Programs},
+				Before: record.Lists{Objects: record.ObjectList{Resource: sets, Asked: record.Asked{Start: at(1300), End: at(1300)}},
+					Pods: record.PodList{Asked: record.Asked{Start: at(1300), End: at(1300)}}},
+				After: record.Lists{Objects: record.ObjectList{Asked: record.Asked{Start: at(1300), End: at(1300)}},
+					Pods: record.PodList{Asked: record.Asked{Start: at(1300), End: at(1300)}}}})
 		}, ""},
 		{"another list", row1, func(m *made) { m.roundAt(12).Before.Objects.Resource = deps }, "lists deployments"},
 		{"a get of another object", row1, func(m *made) { m.roundAt(12).Gets[0].Name = "other" }, "not the object"},

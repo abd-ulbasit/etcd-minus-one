@@ -12,7 +12,7 @@ import (
 // after is a write of another program that begins once the copy is back, at this number. It is
 // under way while the steps' answers are read, and only an answer that is made to show it does.
 func after(resource, name string, version int) change {
-	return change{resource: resource, name: name, asked: 60, effect: 500, confirmed: 501, version: version}
+	return change{resource: resource, name: name, asked: 60, effect: 5000, confirmed: 5001, version: version}
 }
 
 // showingAll shows count or ghost with all its marks at a version.

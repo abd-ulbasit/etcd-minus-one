@@ -101,10 +101,36 @@ func TestMissingMarksAndObjects(t *testing.T) {
 		}
 		everywhere(t, o, mistake{name: "a mark nobody asked for", want: N,
 			make: func(int) edit { return addMark("w8") }})
-		// Asked long after every answer here.
-		later := []change{ours(o.resource, o.name, "w9", 380)}
-		everywhere(t, o, mistake{name: "the mark of a write that had not begun", extra: later, want: N,
-			make: func(int) edit { return addMark("w9") }})
+		markNotBegun(t, o)
+	}
+}
+
+// markNotBegun shows the mark of a write of ours that is asked only after the answer. Such a
+// request starts the wait for the node anew, so the answers are early ones in their step.
+func markNotBegun(t *testing.T, o target) {
+	t.Helper()
+	for step, second := range []float64{72, 462, 822} {
+		s := o.row()
+		s.changes = append(s.changes, ours(o.resource, o.name, "w9", second+8))
+		for _, where := range []place{beforeList, oneGet, afterList, pairList, pairGet} {
+			pair := where == pairList || where == pairGet
+			// As in everywhere, the pairs are those of row 7 that show the object.
+			if pair && (step > 0 || o.row().number != 7 || o.resource != pods || where == pairGet && o.name != "keep") {
+				continue
+			}
+			m := build(t, s)
+			m.planted[step] = second
+			i := step
+			if pair {
+				i = 1
+			}
+			name := o.name
+			m.tamper(t, i, where, o.resource, name, addMark("w9"))
+			// The later request leaves other steps without a round that counts.
+			if got := m.judge(); got.Steps[step].Confirmed.Verdict != N {
+				t.Errorf("%s %s, not begun, in %s of step %d: %+v", o.resource, o.name, where, step+1, got.Steps[step])
+			}
+		}
 	}
 }
 
@@ -156,7 +182,7 @@ func TestOneHigher(t *testing.T) {
 		latest := highest(t, base, o)
 		// Asked before every answer in which it is shown, and confirmed after all of them. It
 		// takes effect too late for the good run to show it.
-		other := change{resource: o.resource, name: o.name, asked: 13.5, effect: 500, confirmed: 501,
+		other := change{resource: o.resource, name: o.name, asked: 13.5, effect: 5000, confirmed: 5001,
 			version: latest + 1}
 		s := o.row()
 		for step := range steps {
@@ -237,19 +263,21 @@ func TestNeverShown(t *testing.T) {
 
 // An update of ours is under way while a round is asked: the answers may show it or not.
 func TestAskedBeforeConfirmed(t *testing.T) {
-	for step, second := range roundOfStep {
+	// Early in each step, so that the node still counts in it after our update.
+	for step, second := range []float64{72, 462, 822} {
 		s := row1()
 		s.changes = append(s.changes, change{resource: pods, name: "keep", mark: "w7",
 			asked: second - 0.05, effect: second + 1, confirmed: second + 1.5})
 		m := build(t, s)
-		if got := verdicts(m.judge()); got != only(0, Y) {
+		m.planted[step] = second
+		if got := m.judge().Steps[step].Confirmed; got.Verdict != Y {
 			t.Errorf("step %d, the old one: %+v", step+1, m.judge().Steps)
 		}
 		version := versionOf(t, m, pods, "keep", second-0.05)
 		for _, where := range []place{beforeList, oneGet, afterList} {
 			m.tamper(t, step, where, pods, "keep", showAs("keep", version, "w1", "w7"))
 		}
-		if got := verdicts(m.judge()); got != only(0, Y) {
+		if got := m.judge().Steps[step].Confirmed; got.Verdict != Y {
 			t.Errorf("step %d, the new one: %+v", step+1, m.judge().Steps)
 		}
 	}

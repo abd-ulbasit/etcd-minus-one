@@ -32,6 +32,9 @@ type run struct {
 	ours     map[id][]record.Write // our requests, for the rule of the marks
 	// firstRequest begins step 1. lastRequest is when the last one of ours was answered.
 	firstRequest, lastRequest int64
+	// What happened to the programs and to keep, over the whole run.
+	troubles  []trouble
+	restarted [steps][]Restart
 }
 
 // readRun refuses a run of which no step can be judged, and says why.
@@ -49,6 +52,9 @@ func readRun(c record.Cluster, writes []Write, row rows.ClusterRow) (*run, error
 			return nil, err
 		}
 	}
+	r.followPrograms()
+	r.readBeforeStops()
+	r.followKeep()
 	return r, nil
 }
 
@@ -188,6 +194,10 @@ func (r *run) checkRounds() error {
 			return fmt.Errorf("times go back: the round at %d", rd.Start)
 		}
 		ended = rd.End
+		if s, ok := r.partlyIn(rd); ok {
+			return fmt.Errorf("the round at %d lies partly inside a stop or restart of ours at %d and partly outside",
+				rd.Start, s.start)
+		}
 		if rd.Before.Objects.Resource != object.Resource {
 			return fmt.Errorf("the round at %d lists %s, not %s", rd.Start, rd.Before.Objects.Resource, object.Resource)
 		}
@@ -200,13 +210,27 @@ func (r *run) checkRounds() error {
 	return nil
 }
 
-// checkAnswers wants every get and list inside its round, and none that ends before it starts. The
-// ones of a pair are in no round.
+// partlyIn gives a stop of ours that a round lies neither wholly inside nor wholly outside of. Such
+// a round has lists that failed or that come after the stop. What it saw before the stop could then
+// not be held against them, and a wrong answer would go unseen.
+func (r *run) partlyIn(rd record.Round) (stop, bool) {
+	for _, s := range r.stops() {
+		inside := rd.Start >= s.start && rd.End <= s.ready
+		outside := rd.End <= s.start || rd.Start >= s.ready
+		if !inside && !outside {
+			return s, true
+		}
+	}
+	return stop{}, false
+}
+
+// checkAnswers wants every get, list and reading inside its round, and none that ends before it
+// starts. The gets and lists of a pair are in no round.
 func (r *run) checkAnswers() error {
 	for _, rd := range r.rounds {
-		for _, a := range askedIn(rd) {
+		for _, a := range append(askedIn(rd), rd.Node.Asked, rd.Programs.Asked) {
 			if a.Start < rd.Start || a.End < a.Start || a.End > rd.End {
-				return fmt.Errorf("times go back: a get or list at %d in the round at %d", a.Start, rd.Start)
+				return fmt.Errorf("times go back: a get, list or reading at %d in the round at %d", a.Start, rd.Start)
 			}
 		}
 	}

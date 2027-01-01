@@ -66,12 +66,12 @@ func TestGoodRuns(t *testing.T) {
 	for name, s := range all() {
 		t.Run(name, func(t *testing.T) {
 			report := build(t, s()).judge()
-			if got := verdicts(report); got != only(0, Y) {
+			if verdicts(report) != only(0, Y) || runsVerdicts(report) != only(0, Y) {
 				t.Fatalf("got %+v", report.Steps)
 			}
-			want := []int64{at(2), at(162), at(302)}
+			want := []int64{at(2), at(462), at(802)}
 			for i, step := range report.Steps {
-				if step.RightFrom != want[i] || step.Confirmed.Reason != "" {
+				if step.RightFrom != want[i] || step.Confirmed.Reason != "" || step.Runs.Reason != "" || len(step.Restarts) != 0 {
 					t.Errorf("step %d: %+v, want right from %d and no reason", i+1, step, want[i])
 				}
 			}

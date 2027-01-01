@@ -17,10 +17,10 @@ func TestRightFrom(t *testing.T) {
 		wrong []float64
 		want  int64
 	}{
-		{"none wrong", nil, at(162)},
-		{"two rounds", []float64{172, 202}, at(207)},
-		{"the last round but one", []float64{292}, at(297)},
-		{"the last round", []float64{297}, 0},
+		{"none wrong", nil, at(462)},
+		{"two rounds", []float64{472, 502}, at(507)},
+		{"the last round but one", []float64{792}, at(797)},
+		{"the last round", []float64{797}, 0},
 	}
 	for _, c := range cases {
 		m := build(t, row1())
@@ -35,7 +35,7 @@ func TestRightFrom(t *testing.T) {
 	// An answer that cannot be judged is not right either.
 	m := build(t, row1())
 	m.tamper(t, 1, oneGet, sets, "web", showAs("web", 5, "w1", "w2"))
-	if got := m.judge().Steps[1]; got.RightFrom != at(207) || got.Confirmed.Verdict != C {
+	if got := m.judge().Steps[1]; got.RightFrom != at(707) || got.Confirmed.Verdict != C {
 		t.Errorf("after one that cannot be judged: %+v", got)
 	}
 }
@@ -69,7 +69,7 @@ func TestReason(t *testing.T) {
 	m := build(t, row1())
 	m.tamper(t, 0, oneGet, sets, "web", gone)
 	reason := m.judge().Steps[0].Confirmed.Reason
-	for _, part := range []string{"get", sets, "72200000", "web"} {
+	for _, part := range []string{"get", sets, "302200000", "web"} {
 		if !strings.Contains(reason, part) {
 			t.Errorf("%q lacks %q", reason, part)
 		}
