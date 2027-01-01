@@ -30,7 +30,7 @@ func TellRun(dir, file string, out, stderr io.Writer) int {
 func TellRow(number int, dirs []string, rulesDir, file string, out, stderr io.Writer) int {
 	// Without a file, tell says so, which is the first thing to set right.
 	if file != "" && rulesDir == "" {
-		fmt.Fprintln(stderr, "a row of a cluster is judged with the alert rules: give -rules DIR")
+		fmt.Fprintln(stderr, "a row of a cluster is judged with the alert rules: give -rules DIR, the folder of the pinned chart (lab/fetch.sh rules)")
 		return agree.ExitUsage
 	}
 	return tell(file, out, stderr, func() (string, any, bool) {

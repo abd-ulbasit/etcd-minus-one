@@ -5,7 +5,9 @@ package clusterverdict
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -528,53 +530,74 @@ func rulesFolder(t *testing.T, many int, more ...string) string {
 	return dir
 }
 
-const mismatch = "- alert: Mismatch\n  expr: mismatch_total > 0\n"
+const (
+	mismatch = "- alert: Mismatch\n  expr: mismatch_total > 0\n"
+	// The alert of the chart that a row asks for by its name: it reads a counter of the API server.
+	terminated = "- alert: KubeAPITerminatedRequests\n  expr: terminated_total > 0\n"
+)
 
+// A folder like the chart has 140 names of alerts, the one of the API server among them.
 func TestTheAlertRules(t *testing.T) {
 	t.Parallel()
-	row := combine(1, nine(t, 1), rulesFolder(t, 35, mismatch))
-	if !row.Accepted || row.AlertRules != 36 || len(row.Signals) != 2 ||
+	row := combine(1, nine(t, 1), rulesFolder(t, 138, mismatch, terminated))
+	if !row.Accepted || row.AlertNames != 140 || len(row.Signals) != 2 ||
 		!slices.Equal(row.Signals[1].Alerts, []string{"Mismatch"}) || row.Signals[0].Alerts != nil {
-		t.Errorf("%q, %d rules, %+v", row.Refusals, row.AlertRules, row.Signals)
+		t.Errorf("%q, %d names, %+v", row.Refusals, row.AlertNames, row.Signals)
 	}
 	for name, none := range map[string]string{"an empty folder": t.TempDir(), "no folder": ""} {
 		only(t, name, combine(1, nine(t, 1), none), "rule: the alert rules can be read")
 	}
 }
 
-// A folder with one rule would answer "no alert names this metric" for every metric.
-func TestFewerAlertRulesThanTheClustersLoad(t *testing.T) {
+// With part of the chart, "no alert names this metric" would be said where nobody looked.
+func TestOnlyAPartOfTheChart(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		dir  string
-		read int
-	}{"one": {rulesFolder(t, 0, mismatch), 1}, "one short": {rulesFolder(t, 34, mismatch), 35},
-		// lab/cluster holds the script that wrote rules.yaml, with one of the alerts in it once more.
-		"one short and one twice":                 {rulesFolder(t, 34, mismatch, mismatch), 35},
-		"one short and one that is commented out": {rulesFolder(t, 35, "# - alert: Off\n#   expr: off_total > 0\n"), 35},
+		read string
+	}{
+		"one":       {rulesFolder(t, 0, mismatch), "read 1 names, without"},
+		"one short": {rulesFolder(t, 137, mismatch, terminated), "read 139 names, with"},
+		// The chart has more rules than names: a name counts once.
+		"one short and one twice": {rulesFolder(t, 137, mismatch, mismatch, terminated), "read 139 names, with"},
+		"one short and one that is commented out": {rulesFolder(t, 138, terminated, "# - alert: Off\n"),
+			"read 139 names, with"},
+		"all but the one of the API server": {rulesFolder(t, 139, mismatch), "read 140 names, without"},
+		// What the Prometheus of a cluster loads reads no counter of the API server.
+		"lab/cluster": {"../../lab/cluster", "read 36 names, without"},
 	} {
 		row := combine(1, nine(t, 1), c.dir)
-		only(t, name, row, fmt.Sprintf("rule: the alert rules are at least those the clusters load: "+
-			"read %d, want 36 or more", c.read))
-		if row.AlertRules != c.read {
-			t.Errorf("%s: the row says %d", name, row.AlertRules)
+		only(t, name, row, "rule: who noticed is said with all the alert rules of the pinned chart: 140 names or "+
+			"more, KubeAPITerminatedRequests among them. Give -rules the folder that lab/fetch.sh rules makes, "+
+			"not lab/cluster: "+c.read+" KubeAPITerminatedRequests")
+		if !strings.Contains(c.read, fmt.Sprintf("read %d ", row.AlertNames)) {
+			t.Errorf("%s: the row says %d", name, row.AlertNames)
 		}
 	}
 	// A rule in a folder below counts too, and a recording rule does not.
-	dir := rulesFolder(t, 35, "- record: a:b\n  expr: 1\n")
+	dir := rulesFolder(t, 138, terminated, "- record: a:b\n  expr: 1\n")
 	check(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o700))
 	check(t, os.WriteFile(filepath.Join(dir, "sub", "more.yaml"), []byte("  "+mismatch), 0o600))
-	if row := combine(1, nine(t, 1), dir); !row.Accepted || row.AlertRules != 36 {
-		t.Errorf("%q, %d rules", row.Refusals, row.AlertRules)
+	if row := combine(1, nine(t, 1), dir); !row.Accepted || row.AlertNames != 140 {
+		t.Errorf("%q, %d names", row.Refusals, row.AlertNames)
 	}
 }
 
-// The number is that of lab/cluster/rules.yaml, which is what the Prometheus of a cluster loads.
-func TestTheNumberOfRulesThatTheClustersLoad(t *testing.T) {
-	for _, path := range []string{"../../lab/cluster/rules.yaml", "../../lab/cluster"} {
-		if got, err := countAlertRules(path); err != nil || got != loadedAlerts {
-			t.Errorf("%s: %d alerts and %v, and a row wants %d", path, got, err, loadedAlerts)
-		}
+// The numbers are those of the chart that lab/fetch.sh pins. A new chart has to be counted again.
+func TestTheNamesOfThePinnedChart(t *testing.T) {
+	fetch, err := os.ReadFile("../../lab/fetch.sh")
+	check(t, err)
+	const chart = "kube-prometheus-stack-96.9.4"
+	if !strings.Contains(string(fetch), "chart="+chart+"\n") {
+		t.Fatalf("lab/fetch.sh pins another chart than %s: count its alerts again", chart)
+	}
+	dir := "../../.lab/" + chart
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the chart is not here: lab/fetch.sh rules")
+	}
+	names, err := readAlertNames(dir)
+	if err != nil || len(names) != chartAlerts || !names[apiServerAlert] {
+		t.Errorf("%d names, %s among them: %v, and %v", len(names), apiServerAlert, names[apiServerAlert], err)
 	}
 }
 

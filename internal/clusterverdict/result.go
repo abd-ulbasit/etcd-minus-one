@@ -156,8 +156,9 @@ type Row struct {
 	Commit        string         `json:"commit"`
 	Kubernetes    string         `json:"kubernetes"`
 	Etcd          string         `json:"etcd"`
-	// AlertRules is how many alert rules were read for who noticed.
-	AlertRules int `json:"alert_rules_read"`
+	// AlertNames is how many names the alerts have that were read for who noticed. The folder is
+	// that of the pinned chart, never lab/cluster.
+	AlertNames int `json:"alert_names_read"`
 	// Signals and Alerts say who noticed. They are empty for a row that is not Accepted.
 	Signals []SignalCount       `json:"signals"`
 	Alerts  noticed.AlertReport `json:"alerts"` // its methods say it in words

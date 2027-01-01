@@ -51,7 +51,7 @@ func TestTelling(t *testing.T) {
 	file = filepath.Join(t.TempDir(), "row.json")
 	code = TellRow(1, []string{dir}, "", file, &out, &stderr)
 	if _, err := os.Stat(file); code != agree.ExitUsage || err == nil || out.String() != "" ||
-		!strings.Contains(stderr.String(), "give -rules DIR") {
+		!strings.Contains(stderr.String(), "the folder of the pinned chart") {
 		t.Errorf("without rules: %d, %v, %q", code, err, stderr.String())
 	}
 	code = TellRow(1, []string{dir}, rules, file, &out, &stderr)

@@ -69,7 +69,7 @@ func (r *Row) whoNoticed(rulesDir string) {
 		}
 		r.refuse("rule: the alert rules can be read: %s", reason)
 	} else {
-		r.checkRuleCount(rulesDir)
+		r.checkRules(rulesDir)
 	}
 	if len(r.Refusals) > 0 {
 		return
@@ -93,19 +93,4 @@ func (r *Row) whoNoticed(rulesDir string) {
 		r.Signals = append(r.Signals, count)
 	}
 	r.Alerts = compared.Alerts
-}
-
-// checkRuleCount wants at least as many rules as the clusters load, and says in the row how many
-// there were.
-func (r *Row) checkRuleCount(rulesDir string) {
-	var err error
-	if r.AlertRules, err = countAlertRules(rulesDir); err != nil {
-		// No test reaches this: package noticed has just read every file of the folder.
-		r.refuse("rule: the alert rules can be counted: %s", shortened(err.Error(), rulesDir))
-		return
-	}
-	if r.AlertRules < loadedAlerts {
-		r.refuse("rule: the alert rules are at least those the clusters load: read %d, want %d or more",
-			r.AlertRules, loadedAlerts)
-	}
 }

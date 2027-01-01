@@ -34,7 +34,8 @@ ROW is the number of a row. Without it the folders are those of row 1.
 A folder whose name is a number is written ./NAME.
 With -o the verdict goes into FILE, which must be new. Rows 2 to 9 need it.
 A folder whose want.json says "cluster" is of a whole cluster. Its verdict is JSON and needs -o,
-and that of a row needs -rules too.
+and that of a row needs -rules too: the folder of the pinned chart that lab/fetch.sh rules makes,
+not lab/cluster.
 table and stop-rule take the folders of all nine rows. table replaces FILE.
 `
 
