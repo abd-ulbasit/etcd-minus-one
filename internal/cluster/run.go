@@ -30,7 +30,8 @@ type run struct {
 	outages  []record.Outage
 	history  map[id][]written      // all confirmed writes, by object
 	ours     map[id][]record.Write // our requests, for the rule of the marks
-	// firstRequest begins step 1. lastRequest is when the last one of ours was answered.
+	// firstRequest begins step 1. lastRequest is when the last one of ours was answered, without
+	// the one that EndWrite finds.
 	firstRequest, lastRequest int64
 	// What happened to the programs and to keep, over the whole run.
 	troubles  []trouble
@@ -40,8 +41,12 @@ type run struct {
 // readRun refuses a run of which no step can be judged, and says why.
 func readRun(c record.Cluster, writes []Write, row rows.ClusterRow) (*run, error) {
 	r := &run{row: row, history: map[id][]written{}, ours: map[id][]record.Write{}}
-	for _, line := range c.Lines {
+	end := EndWrite(c.Lines)
+	for i, line := range c.Lines {
 		r.add(line)
+		if q, ok := line.(record.Request); ok && i != end {
+			r.lastRequest = max(r.lastRequest, q.End)
+		}
 	}
 	// Each check may rely on the ones before it.
 	for _, check := range []func() error{
@@ -120,7 +125,6 @@ func (r *run) checkRequests() error {
 				q.Op, q.Resource, q.Name, q.Version)
 		}
 		r.firstRequest = min(r.firstRequest, q.Start)
-		r.lastRequest = max(r.lastRequest, q.End)
 		r.ours[key] = append(r.ours[key], record.Write{
 			Start: q.Start, End: q.End, Op: q.Op, Name: q.Name, Mark: q.Mark, Version: q.Version})
 	}
