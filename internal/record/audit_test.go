@@ -49,7 +49,7 @@ func TestAuditEventsAreReadAsTheseValues(t *testing.T) {
 	want := []AuditEvent{
 		{Verb: "delete", User: "system:node:n", Resource: "pods", Namespace: "default", Name: "web-0", Stage: StageResponseComplete,
 			URI: "/api/v1/namespaces/default/pods/web-0", Start: 1000002, End: 1000005, Code: 200,
-			Answer: &AuditAnswer{Version: "300", UID: "u1", Deleted: 9000000}},
+			Answer: &AuditAnswer{Name: "web-0", Version: "300", UID: "u1", Deleted: 9000000}},
 		{Verb: "watch", User: "kubelet", Resource: "configmaps", Stage: StageResponseStarted,
 			URI: "/api/v1/namespaces/default/configmaps?sendInitialEvents=true&watch=true", Start: 2000000, End: 3000000, Code: 200},
 		{Verb: "update", User: "c", Resource: "deployments", Namespace: "default", Name: "web", Subresource: "status", Stage: StagePanic,
