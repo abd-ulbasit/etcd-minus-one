@@ -51,10 +51,10 @@ func (h view) checkRace(key string, since int64) error {
 	return nil
 }
 
-// restored is row 7, with made as the key that is created between the stops. After the old copy is put back, what etcd stored no longer holds what was
-// written after that copy was made: that is all that says where the copy was. So in the break exactly
-// the 5 updates of keep and the create of made are missing. In a twin or a clean run nothing is,
-// and where their copy was made cannot be seen here.
+// restored is row 7, and made is the key that is created between the two stops. After the old copy is
+// put back, what etcd stored no longer holds what was written after that copy was made: that is all
+// that says where the copy was. So in the break exactly the 5 updates of keep and the create of made
+// are missing. In a twin or a clean run nothing is, and where their copy was made cannot be seen here.
 func restored(h view, made string) error {
 	created := slices.IndexFunc(h.requests, func(r request) bool { return r.wrote(made) })
 	if created < 0 {

@@ -76,8 +76,9 @@ func update(ctx context.Context, c *client.RecordingClient, key string, mod int6
 	return 0, fmt.Errorf("updating %s to %q: refused twice, last at revision %d", key, value, mod)
 }
 
-// restore is row 7, with made as the key that is created between the stops. etcd's folder is copied, more is written, and a copy is put back. The watch must
-// have each change before etcd is stopped: after the copy that shows it was open again.
+// restore is row 7. etcd's folder is copied, more is written, and a copy is put back. made is the
+// key that is created between the two stops. The watch must have each change before etcd is stopped:
+// after the copy that shows it was open again.
 func (s *story) restore(made string) {
 	s.seen()
 	s.outage()
