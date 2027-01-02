@@ -170,7 +170,7 @@ func TestWhatRow7CannotDo(t *testing.T) {
 				return true
 			}
 		},
-		"younger than 4m0s": func(f *fakeNode, _ *Config) {
+		"younger than 4m45s": func(f *fakeNode, _ *Config) {
 			f.born = epoch - youngest.Microseconds()
 			f.containers()
 		},

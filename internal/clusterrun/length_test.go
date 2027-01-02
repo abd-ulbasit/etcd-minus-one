@@ -75,7 +75,7 @@ func judgeTheLength(t *testing.T, row rows.ClusterRow, variant string, l Lengths
 	}
 }
 
-// The default is what the 36 runs get.
+// lab/cluster/run.sh asks for the same numbers, and its test holds them.
 func TestAFullRunIsNotShorterThanTheJudgeWants(t *testing.T) {
 	if Full.First < agree.Watched || Full.AfterAPIServer < 5*time.Minute || Full.AfterKubelet < 5*time.Minute {
 		t.Errorf("full lengths %+v", Full)
