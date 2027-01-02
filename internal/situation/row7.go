@@ -11,8 +11,9 @@ import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
-// checkRan is row 7: the Pod made between the two stops ran and was Ready before the second one,
-// and no outage restarted the API server. In a clean run the same without stops.
+// checkRan is row 7: count was changed between the two stops, and the Pod made there ran and was
+// Ready before the second one, and no outage restarted the API server. In a clean run the same
+// without stops.
 func (s *story) checkRan(variant fired.Variant) error {
 	i := slices.IndexFunc(s.row.Pods, func(p rows.ClusterPod) bool { return p.Name != "keep" })
 	if i == -1 {
@@ -39,7 +40,52 @@ func (s *story) checkRan(variant fired.Variant) error {
 	if variant != fired.Clean {
 		before, after = stops[0].Start, stops[1].Ready
 	}
+	if err := s.checkUpdated(variant, stops, created); err != nil {
+		return err
+	}
 	return s.checkSameAPIServer(before, after, restart)
+}
+
+// checkUpdated wants the object of the row created before the first stop, and updated as often as
+// the row says between the end of that stop and the create of ghost. A copy that is taken after the
+// updates has them all: etcd still goes back behind ghost, and the run shows nothing about the object.
+func (s *story) checkUpdated(variant fired.Variant, stops []record.Outage, ghost *request) error {
+	count := object{s.row.Object.Resource, s.row.Object.Name}
+	created, err := s.theCreate(count)
+	if err != nil {
+		return err
+	}
+	from := created.end
+	if variant != fired.Clean {
+		if created.end >= stops[0].Start {
+			return fmt.Errorf("rule: %s was there before the first stop: created at %d, the stop at %d",
+				count, created.end, stops[0].Start)
+		}
+		from = stops[0].Ready
+	}
+	updates := 0
+	for _, r := range s.requests {
+		if r.object != count || !r.confirmed || r == created {
+			continue
+		}
+		if r.verb == verbDelete || r.start < from || r.end > ghost.start {
+			return fmt.Errorf("rule: %s is changed only by updates after the first stop (in a clean run after its "+
+				"create) and before the create of %s: %v is not between %d and %d", count, ghost.object, r, from,
+				ghost.start)
+		}
+		updates++
+	}
+	want := 0
+	for _, step := range s.row.Steps {
+		if step == rows.Update {
+			want++
+		}
+	}
+	if updates != want {
+		return fmt.Errorf("rule: %s is updated %d times before the create of %s: the audit log has %d",
+			count, want, ghost.object, updates)
+	}
+	return nil
 }
 
 // restartOfAPIServer is when the first restart that we asked for began, which is the first step of
