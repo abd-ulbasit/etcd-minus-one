@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -121,11 +122,13 @@ func TestWhatIsNoAnswer(t *testing.T) {
 		"deadline exceeded": {code: 200, body: "{}", wait: true},
 		"unexpected EOF":    {code: 200, body: "{}", cut: io.ErrUnexpectedEOF},
 	} {
-		c := &Client{config: Config{Prometheus: "http://prom"}, prom: &http.Client{Transport: a},
-			promTimeout: 20 * time.Millisecond}
-		if _, err := c.promGet(context.Background(), "/x", url.Values{}); err == nil || !strings.Contains(err.Error(), says) {
-			t.Errorf("error %v, want %q in it", err, says)
-		}
+		// The clock is that of synctest: a slow machine cannot turn one case into another.
+		synctest.Test(t, func(t *testing.T) {
+			c := &Client{config: Config{Prometheus: "http://prom"}, prom: &http.Client{Transport: a}, promTimeout: askTimeout}
+			if _, err := c.promGet(context.Background(), "/x", url.Values{}); err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("error %v, want %q in it", err, says)
+			}
+		})
 	}
 }
 
