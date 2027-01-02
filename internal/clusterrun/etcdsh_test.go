@@ -13,57 +13,60 @@ import (
 
 const etcdScript = "../../lab/cluster/etcd.sh"
 
+// The commands of the node, as functions that bash reads before the script, which saves a new
+// process for each call. sleep does nothing: the script's second between two looks is for a real
+// etcd, and would cost each of the hundreds of runs of the mutation tests ten seconds.
+//
 // The etcd of this node runs for two more looks after its manifest is gone, and writes once more
 // before it ends, as one that was asked to end may.
-const fakeEtcdCrictl = `#!/bin/sh
-echo "crictl $*" >>"$EM1_NODE/log"
-[ ! -e "$EM1_NODE/broken" ] || exit 1
-[ ! -e "$EM1_NODE/etc/kubernetes/manifests/etcd.yaml" ] || { echo e1; exit 0; }
-looks=$(cat "$EM1_NODE/looks" 2>/dev/null || echo 0)
-echo $((looks + 1)) >"$EM1_NODE/looks"
-[ "$looks" -lt 2 ] && { echo e1; [ "$looks" -lt 1 ] || echo last >"$EM1_NODE/var/lib/etcd/last"; }
-exit 0
-`
-
-// The mv of this node ends the script, once, right after it moved the folder of etcd away. It notes
-// when the manifest goes back while the folder is not there: etcd would begin with an empty one.
-const fakeMv = `#!/bin/sh
-case "$2" in */manifests/etcd.yaml) [ -e "$EM1_NODE/var/lib/etcd" ] || echo "$*" >>"$EM1_NODE/early" ;; esac
-/bin/mv "$@"
-case "$2" in *replaced) [ ! -e "$EM1_NODE/cut" ] || { rm "$EM1_NODE/cut"; exit 1; } ;; esac
-`
-
-// The cp of this node notes when it is called while etcd may run: the manifest is there, or crictl
-// was not asked until it said that the container is gone. On a full disk it stops half way.
-const fakeCp = `#!/bin/sh
-[ ! -e "$EM1_NODE/etc/kubernetes/manifests/etcd.yaml" ] && [ "$(cat "$EM1_NODE/looks")" -ge 3 ] || echo "$*" >>"$EM1_NODE/early"
-/bin/cp "$@"
-[ ! -e "$EM1_NODE/full" ] || { for last in "$@"; do :; done; rm "$last/first"; exit 1; }
+//
+// mv ends the script, once, right after it moved the folder of etcd away. It notes when the manifest
+// goes back while the folder is not there: etcd would begin with an empty one.
+//
+// cp notes when it is called while etcd may run: the manifest is there, or crictl was not asked
+// until it said that the container is gone. On a full disk it stops half way.
+const fakeCommands = `
+sleep() { :; }
+crictl() {
+  echo "crictl $*" >>"$EM1_NODE/log"
+  [ ! -e "$EM1_NODE/broken" ] || return 1
+  [ ! -e "$EM1_NODE/etc/kubernetes/manifests/etcd.yaml" ] || { echo e1; return 0; }
+  looks=$(cat "$EM1_NODE/looks" 2>/dev/null || echo 0)
+  echo $((looks + 1)) >"$EM1_NODE/looks"
+  [ "$looks" -lt 2 ] && { echo e1; [ "$looks" -lt 1 ] || echo last >"$EM1_NODE/var/lib/etcd/last"; }
+  return 0
+}
+mv() {
+  case "$2" in */manifests/etcd.yaml) [ -e "$EM1_NODE/var/lib/etcd" ] || echo "$*" >>"$EM1_NODE/early" ;; esac
+  command mv "$@"
+  case "$2" in *replaced) [ ! -e "$EM1_NODE/cut" ] || { rm "$EM1_NODE/cut"; return 1; } ;; esac
+}
+cp() {
+  [ ! -e "$EM1_NODE/etc/kubernetes/manifests/etcd.yaml" ] && [ "$(cat "$EM1_NODE/looks")" -ge 3 ] || echo "$*" >>"$EM1_NODE/early"
+  command cp "$@"
+  [ ! -e "$EM1_NODE/full" ] || { for last in "$@"; do :; done; rm "$last/first"; return 1; }
+}
 `
 
 type node struct {
 	t    *testing.T
 	root string
+	env  []string // of the script
 }
 
+// newNode makes a node of its own. Its test can then run beside the others.
 func newNode(t *testing.T) node {
 	t.Helper()
-	n := node{t, t.TempDir()}
-	bin := t.TempDir()
-	// The script's second between two looks is for a real etcd. Here it would cost each of the
-	// hundreds of runs of the mutation tests ten seconds.
-	for name, script := range map[string]string{"crictl": fakeEtcdCrictl, "cp": fakeCp, "mv": fakeMv, "sleep": "#!/bin/sh\n"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("EM1_NODE", n.root)
+	t.Parallel()
+	n := node{t: t, root: t.TempDir()}
+	commands := filepath.Join(n.root, "commands")
+	n.env = []string{"BASH_ENV=" + commands, "EM1_NODE=" + n.root}
 	for _, dir := range []string{"etc/kubernetes/manifests", "var/lib/etcd"} {
 		if err := os.MkdirAll(filepath.Join(n.root, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	n.write("commands", fakeCommands)
 	n.write("etc/kubernetes/manifests/etcd.yaml", "manifest")
 	n.write("var/lib/etcd/first", "first")
 	return n
@@ -89,7 +92,9 @@ func (n node) etcd(args ...string) error {
 	}
 	os.Remove(filepath.Join(n.root, "looks"))
 	there := n.has("etc/kubernetes/manifests/etcd.yaml")
-	out, err := exec.Command("bash", append([]string{etcdScript}, args...)...).CombinedOutput()
+	command := exec.Command("bash", append([]string{etcdScript}, args...)...)
+	command.Env = append(os.Environ(), n.env...)
+	out, err := command.CombinedOutput()
 	if err != nil {
 		n.t.Logf("etcd.sh %s: %s", strings.Join(args, " "), out)
 	}
@@ -141,21 +146,21 @@ func TestPutBackACopyOfNow(t *testing.T) {
 func TestEtcdThatCannotBeDone(t *testing.T) {
 	for name, c := range map[string]struct {
 		args  []string
-		plant func(node)
+		plant func(*node)
 		stops bool // whether etcd was stopped before it failed
 	}{
 		"no such step":            {args: []string{"put-back", "new"}},
 		"put back without a copy": {args: []string{"put-back", "old"}},
-		"crictl fails":            {args: []string{"copy"}, plant: func(n node) { n.write("broken", "") }, stops: true},
+		"crictl fails":            {args: []string{"copy"}, plant: func(n *node) { n.write("broken", "") }, stops: true},
 		"etcd does not end": {args: []string{"copy"}, stops: true,
-			plant: func(n node) { n.t.Setenv("EM1_WAIT", "0") }},
+			plant: func(n *node) { n.env = append(n.env, "EM1_WAIT=0") }},
 		"no manifest": {args: []string{"copy"},
-			plant: func(n node) { os.Remove(filepath.Join(n.root, "etc/kubernetes/manifests/etcd.yaml")) }},
+			plant: func(n *node) { os.Remove(filepath.Join(n.root, "etc/kubernetes/manifests/etcd.yaml")) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := newNode(t)
 			if c.plant != nil {
-				c.plant(n)
+				c.plant(&n)
 			}
 			if err := n.etcd(c.args...); err == nil {
 				t.Error("no error")
