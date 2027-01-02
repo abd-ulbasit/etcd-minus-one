@@ -77,19 +77,22 @@ around_minus() {
 # none. Docker may still be making a container for a kind that has just been stopped. A look that
 # Docker did not answer in full is not one of the three. The network "kind" stays: every kind cluster
 # on the machine shares it.
+# What Docker says goes through "say": its client ends at a message that nobody can read, before it has
+# done anything, also where SIGPIPE is ignored.
 # REMOVE_SECONDS changes its 120 seconds, for the tests.
 remove_ours() {
-  local quiet=0 end=$((SECONDS + ${REMOVE_SECONDS:-120})) ids id found owner
+  local quiet=0 end=$((SECONDS + ${REMOVE_SECONDS:-120})) ids id found owner words
   while [ "$quiet" -lt 3 ]; do
-    [ "$SECONDS" -lt "$end" ] || return 1
+    # The reason, if it is that Docker does not answer: "ask" says it.
+    [ "$SECONDS" -lt "$end" ] || { ASK_SECONDS=0 ask containers >/dev/null || true; return 1; }
     found=""
-    ids=$(containers) || found=1
+    ids=$(containers 2>/dev/null) || found=1
     for id in $ids; do
       owner=0
       ours "$id" 2>/dev/null || owner=$?
       [ "$owner" -ne 1 ] || continue
       found=1
-      [ "$owner" -ne 0 ] || docker rm -f -v "$id" >/dev/null || true # the next look says whether it worked
+      [ "$owner" -ne 0 ] || words=$(docker rm -f -v "$id" 2>&1) || say "$words" # the next look says whether it worked
     done
     if [ -n "$found" ]; then quiet=0; else quiet=$((quiet + 1)); fi
     sleep 1

@@ -134,11 +134,14 @@ func TestWhichLineIsTheEnd(t *testing.T) {
 		lines []record.ClusterLine
 		want  int
 	}{
-		"nothing":                  {nil, -1},
-		"after the round":          {[]record.ClusterLine{create(21), round}, 0},
-		"the first of two":         {[]record.ClusterLine{round, create(30), create(40)}, 1},
-		"before the latest round":  {[]record.ClusterLine{create(25), record.Round{Start: 30, End: 40}, round}, -1},
-		"one before and one after": {[]record.ClusterLine{round, create(5), create(30)}, 2},
+		"nothing":                   {nil, -1},
+		"after the round":           {[]record.ClusterLine{create(21), round}, 0},
+		"the first of two":          {[]record.ClusterLine{round, create(30), create(40)}, 1},
+		"the first of two, on top":  {[]record.ClusterLine{create(30), round, create(40)}, 0},
+		"the first is written last": {[]record.ClusterLine{create(40), round, create(30)}, 2},
+		"two at the same time":      {[]record.ClusterLine{round, create(30), create(30)}, 1},
+		"before the latest round":   {[]record.ClusterLine{create(25), record.Round{Start: 30, End: 40}, round}, -1},
+		"one before and one after":  {[]record.ClusterLine{round, create(5), create(30)}, 2},
 	} {
 		if got := EndWrite(c.lines); got != c.want {
 			t.Errorf("%s: line %d, want %d", name, got, c.want)

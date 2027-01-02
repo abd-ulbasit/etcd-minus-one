@@ -128,6 +128,8 @@ source "$ROOT/lab/test-cluster-standin.sh"
 source "$ROOT/lab/test-cluster-standin-signal.sh"
 # shellcheck source=lab/test-cluster-standin-down.sh
 source "$ROOT/lab/test-cluster-standin-down.sh"
+# shellcheck source=lab/test-cluster-standin-unread.sh
+source "$ROOT/lab/test-cluster-standin-unread.sh"
 # shellcheck source=lab/test-cluster-audit.sh
 source "$ROOT/lab/test-cluster-audit.sh"
 quick_all() {

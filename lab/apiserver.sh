@@ -56,12 +56,13 @@ stop() {
     # While a client still watches, the server takes its whole request timeout of 60s to shut down
     # (seen in our runs). Give it that, so that its log ends the normal way.
     if ! gone "$pid" 70; then
-      echo "kube-apiserver did not stop on SIGTERM, killing it" >&2
+      # "say": in the clean-up of run.sh a message that nobody can read must not end this here.
+      say "kube-apiserver did not stop on SIGTERM, killing it"
       kill -9 -- "-$pid" 2>/dev/null || kill -9 "$pid" 2>/dev/null || true
       gone "$pid" 10 || fail "kube-apiserver (process $pid) is still running"
     fi
   elif kill -0 "$pid" 2>/dev/null; then
-    echo "process $pid is not this run's kube-apiserver, left alone" >&2
+    say "process $pid is not this run's kube-apiserver, left alone"
   fi
   rm -f "$pidfile"
 }
