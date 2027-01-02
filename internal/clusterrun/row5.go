@@ -52,22 +52,47 @@ func keepAndWebRun(r record.Round) bool {
 // restOfApart is how long is still to wait at now, when the first patch was sent at at.
 func restOfApart(now, at int64) time.Duration { return apart - time.Duration(now-at)*time.Microsecond }
 
+// patched is how a patch ended.
+type patched struct {
+	q   record.Request
+	err error
+}
+
+// ahead is a request on its own way: nothing waits for its answer yet.
+type ahead struct {
+	// started gets the time the request was sent at. It is closed once the answer is in done, so
+	// with nothing in it the request failed before it was sent.
+	started chan int64
+	done    chan patched
+}
+
+// sendAhead runs send on its own. send calls started with its start time taken, just before it sends.
+func (c *Client) sendAhead(send func(started func()) (record.Request, error)) ahead {
+	a := ahead{make(chan int64, 1), make(chan patched, 1)}
+	go func() {
+		q, err := send(func() { a.started <- c.config.Now() })
+		a.done <- patched{q, err}
+		close(a.started)
+	}()
+	return a
+}
+
+// sentAt waits until the request is sent and says when. false: it failed before that. It reads
+// started alone: an answer may be here already, and a select of the two would pick one at random.
+func (a ahead) sentAt() (int64, bool) {
+	at, sent := <-a.started
+	return at, sent
+}
+
 // twoPatches sends the second patch without waiting for the answer to the first: in a break and a
 // twin that answer is held back for 2 seconds. It gives the request that was answered last.
 func (c *Client) twoPatches(ctx context.Context) (record.Request, error) {
-	type answered struct {
-		q   record.Request
-		err error
-	}
-	started, done := make(chan int64, 1), make(chan answered, 1)
-	go func() {
-		q, err := c.setTemplate(ctx, record.ResourceDeployments, func() { started <- c.config.Now() })
-		done <- answered{q, err}
-	}()
-	var at int64
-	select {
-	case at = <-started:
-	case first := <-done: // it failed before it could be sent
+	patch := c.sendAhead(func(started func()) (record.Request, error) {
+		return c.setTemplate(ctx, record.ResourceDeployments, started)
+	})
+	at, sent := patch.sentAt()
+	if !sent {
+		first := <-patch.done
 		return first.q, first.err
 	}
 	var second record.Request
@@ -76,7 +101,7 @@ func (c *Client) twoPatches(ctx context.Context) (record.Request, error) {
 		second, err = c.setReplicas(ctx, record.ResourceDeployments, 2)
 	}
 	// Also after an error: the line of the first is written before we go on.
-	first := <-done
+	first := <-patch.done
 	if err := errors.Join(first.err, err); err != nil {
 		return first.q, err
 	}
