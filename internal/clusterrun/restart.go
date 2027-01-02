@@ -86,17 +86,18 @@ func (c *Client) restartKubelet(ctx context.Context) (int64, error) {
 func (c *Client) restart(ctx context.Context, what string, ready func(context.Context) error,
 	name string, args ...string) (int64, error) {
 	step := record.Step{What: what, Start: c.config.Now()}
-	stop := func() error {
+	command := func() error {
 		_, err := c.commandFor(ctx, stopTimeout, name, args...)
 		return err
 	}
-	if err := c.again(ctx, stop); err != nil {
+	if err := c.again(ctx, command); err != nil {
 		return 0, fmt.Errorf("restarting the %s: %w", what, err)
 	}
 	for {
 		err := ready(ctx)
 		step.Ready = c.config.Now()
 		if err == nil {
+			c.stops = append(c.stops, stop{start: step.Start, end: step.Ready, kubelet: what == record.StepKubelet})
 			return step.Ready, c.config.Out.Add(step)
 		}
 		if step.Ready > step.Start+readyLimit.Microseconds() {

@@ -37,8 +37,13 @@ func (c *Client) create(ctx context.Context, resource, name, mounts string) (rec
 		body["kind"], body["spec"] = "Pod", c.podSpec(mounts)
 		c.expect(name)
 	}
-	return c.write(ctx, record.Request{Op: record.OpCreate, Resource: resource, Name: name, Mark: mark},
+	q, err := c.write(ctx, record.Request{Op: record.OpCreate, Resource: resource, Name: name, Mark: mark},
 		http.MethodPost, namespace+resource, body, nil)
+	// Every row makes keep first: from there the alerts are read.
+	if err == nil && resource == record.ResourcePods && name == keep {
+		err = c.startAlerts(ctx)
+	}
+	return q, err
 }
 
 // podSpec is a Pod of the node's pause image. It asks for no token of a service account.

@@ -1,6 +1,6 @@
 // Command clusterrun is the client of run B in a whole cluster. It runs in the node, does the
-// steps of a row, and keeps what it saw in cluster.jsonl and metrics.jsonl, and the API server's
-// logs. The work is in internal/clusterrun.
+// steps of a row, and keeps what it saw in cluster.jsonl, metrics.jsonl and alerts.jsonl, and the
+// API server's logs. The work is in internal/clusterrun.
 //
 // It exists so that a run is one command. If it were wrong, a run could be judged under another
 // run's name or commit, or have other lengths than the command seems to say.
@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -37,7 +38,7 @@ type setup struct {
 
 func parse(args []string, out io.Writer) (setup, error) {
 	var s setup
-	var row, kubeconfig, minutes string
+	var row, kubeconfig, minutes, rules string
 	f := flag.NewFlagSet("clusterrun", flag.ContinueOnError)
 	f.SetOutput(out)
 	text := func(into *string, name, usage string) {
@@ -48,6 +49,8 @@ func parse(args []string, out io.Writer) (setup, error) {
 	text(&s.config.Dir, "out", "folder for the files")
 	text(&s.config.Image, "image", "the node's pause image, for every Pod")
 	text(&kubeconfig, "kubeconfig", "of an administrator (default /etc/kubernetes/admin.conf)")
+	text(&s.config.Prometheus, "prometheus", "where Prometheus answers, as http://host:port")
+	text(&rules, "rules", "the rules file that Prometheus has to have loaded")
 	text(&minutes, "minutes", "length of the three steps of healing (default 20,5,5)")
 	if err := f.Parse(args); err != nil {
 		return s, err
@@ -56,7 +59,8 @@ func parse(args []string, out io.Writer) (setup, error) {
 		return s, fmt.Errorf("these arguments would be ignored: %s", strings.Join(f.Args(), " "))
 	}
 	for _, required := range []struct{ name, value string }{
-		{"row", row}, {"run", s.run.ID}, {"out", s.config.Dir}, {"image", s.config.Image}} {
+		{"row", row}, {"run", s.run.ID}, {"out", s.config.Dir}, {"image", s.config.Image},
+		{"prometheus", s.config.Prometheus}, {"rules", rules}} {
 		if required.value == "" {
 			return s, fmt.Errorf("-%s is missing", required.name)
 		}
@@ -66,6 +70,9 @@ func parse(args []string, out io.Writer) (setup, error) {
 		return s, err
 	}
 	if s.lengths, err = lengthsOf(minutes); err != nil {
+		return s, err
+	}
+	if s.config.Rules, err = ruleNames(rules); err != nil {
 		return s, err
 	}
 	if err := connect(&s.config, kubeconfig); err != nil {
@@ -107,6 +114,27 @@ func lengthsOf(value string) (clusterrun.Lengths, error) {
 		*into = time.Duration(n) * time.Minute
 	}
 	return l, nil
+}
+
+// A line of the rules file that names a rule, one that alerts or one that records, as
+// lab/cluster/render-rules.sh writes it.
+var ruleLine = regexp.MustCompile(`(?m)^(?: *- alert|[ -]*record): (.+)$`)
+
+// ruleNames are the rules that the file has. The client compares them with those that Prometheus
+// says it loaded.
+func ruleNames(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading the rules: %w", err)
+	}
+	var names []string
+	for _, line := range ruleLine.FindAllSubmatch(data, -1) {
+		names = append(names, string(line[1]))
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("the rules file %s names no rule", path)
+	}
+	return names, nil
 }
 
 func connect(c *clusterrun.Config, path string) error {

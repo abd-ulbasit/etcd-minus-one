@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"sync"
 	"time"
 
@@ -40,11 +42,14 @@ type Config struct {
 	Now           func() int64    // record.Clock.Now, or a clock of a test
 	Out           *record.Writer
 
-	// Where Prometheus answers, as http://host:port.
+	// Where Prometheus answers, as http://host:port, and the names of all rules that it has to have.
 	Prometheus string
+	Rules      []string
+	Say        io.Writer // for the lines about alerts; nil means standard error
 
-	// What only a whole run needs. Record sets Out, Metrics and RunID.
+	// What only a whole run needs. Record sets Out, Metrics, Alerts and RunID.
 	Metrics *record.Writer
+	Alerts  *record.Writer
 	RunID   string
 	Dir     string // the folder for the files
 	Health  string // the address of the health check of the kubelet
@@ -72,12 +77,23 @@ type Client struct {
 
 	prom        *http.Client
 	promTimeout time.Duration // of one question to Prometheus
+	askedTo     int64         // the end of the time that alerts.jsonl has
+	counted     [2]*counts    // the counters of Prometheus as last read, and as read before that
+	stops       []stop        // of etcd, the API server and the kubelet, by us
 }
 
 // New takes the certificates. It does not call the server.
 func New(c Config) (*Client, error) {
 	if !built(c.Row.Number) {
 		return nil, fmt.Errorf("making a client: row %d is not built yet", c.Row.Number)
+	}
+	// Without Prometheus or the rules a run could not say which alerts fired.
+	if address, err := url.Parse(c.Prometheus); err != nil || address.Scheme != "http" || address.Host == "" {
+		return nil, fmt.Errorf("making a client: the address of Prometheus is %q, want http://host:port",
+			c.Prometheus)
+	}
+	if len(c.Rules) == 0 {
+		return nil, errors.New("making a client: no names of the rules of Prometheus")
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(c.CA) {
@@ -99,7 +115,10 @@ func New(c Config) (*Client, error) {
 	if c.Execute == nil {
 		c.Execute = execute
 	}
-	return &Client{config: c, http: &http.Client{Transport: transport, CheckRedirect: noRedirect},
+	if c.Say == nil {
+		c.Say = os.Stderr
+	}
+	return &Client{config: c, prom: promClient(), promTimeout: askTimeout, http: &http.Client{Transport: transport, CheckRedirect: noRedirect},
 		marks: map[string]int{}, series: map[string]string{}}, nil
 }
 

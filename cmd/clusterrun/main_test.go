@@ -48,9 +48,34 @@ func kubeconfig(t *testing.T, content string) string {
 	return path
 }
 
+// The form of lab/cluster/rules.yaml: the names of alerts, and other lines.
+const rulesYAML = `groups:
+- name: a
+  rules:
+  - alert: First
+    expr: up == 0
+  - record: not:this
+    expr: sum(up)
+- name: em1
+  rules:
+  - alert: EtcdMinusOneKeepExists
+    annotations:
+      summary: "- alert: NotThis"
+`
+
+func rulesFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestTheCommandLine(t *testing.T) {
 	conf := kubeconfig(t, adminConf)
-	good := []string{"-row", "4", "-run", "r", "-out", "o", "-image", "pause:1", "-kubeconfig", conf}
+	good := []string{"-row", "4", "-run", "r", "-out", "o", "-image", "pause:1", "-kubeconfig", conf,
+		"-prometheus", "http://prom:9090", "-rules", rulesFile(t, rulesYAML)}
 	s, err := parse(good, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +87,9 @@ func TestTheCommandLine(t *testing.T) {
 		s.lengths != (clusterrun.Lengths{First: 20 * time.Minute, AfterAPIServer: 5 * time.Minute, AfterKubelet: 5 * time.Minute}) {
 		t.Errorf("%+v", s)
 	}
+	if c.Prometheus != "http://prom:9090" || !slices.Equal(c.Rules, []string{"First", "not:this", "EtcdMinusOneKeepExists"}) {
+		t.Errorf("Prometheus %q, rules %q", c.Prometheus, c.Rules)
+	}
 	s, err = parse(append(slices.Clone(good), "-minutes", "4,3,2"), io.Discard)
 	if err != nil || s.lengths != (clusterrun.Lengths{First: 4 * time.Minute, AfterAPIServer: 3 * time.Minute, AfterKubelet: 2 * time.Minute}) {
 		t.Errorf("-minutes 4,3,2: %+v, %v", s.lengths, err)
@@ -71,13 +99,17 @@ func TestTheCommandLine(t *testing.T) {
 		"-run is missing":        append(good[:2:2], good[4:]...),
 		"-out is missing":        append(good[:4:4], good[6:]...),
 		"-image is missing":      append(good[:6:6], good[8:]...),
+		"-prometheus is missing": append(good[:10:10], good[12:]...),
+		"-rules is missing":      good[:12],
+		"names no rule":          append(good[:12:12], "-rules", rulesFile(t, "groups: []\n")),
+		"reading the rules":      append(good[:12:12], "-rules", "nothing"),
 		"there is no such row":   append([]string{"-row", "2"}, good[2:]...),
 		"want three":             append(slices.Clone(good), "-minutes", "4,4"),
 		"below 1":                append(slices.Clone(good), "-minutes", "4,0,4"),
 		"invalid syntax":         append(slices.Clone(good), "-minutes", "4,x,4"),
 		"given twice":            append(slices.Clone(good), "-run", "s"),
 		"would be ignored: more": append(slices.Clone(good), "more"),
-		"no such file":           append(good[:8:8], "-kubeconfig", "nothing"),
+		"no such file":           append(append(good[:8:8], good[10:]...), "-kubeconfig", "nothing"),
 		"flag provided but not":  {"-nonsense"},
 	}
 	for says, args := range bad {
@@ -124,7 +156,8 @@ func TestTheCommit(t *testing.T) {
 // A run that cannot reach its server ends with an error and no file with an end line.
 func TestRunWithCertificatesThatAreNone(t *testing.T) {
 	out := t.TempDir()
-	args := []string{"-row", "4", "-run", "r", "-out", out, "-image", "pause:1", "-kubeconfig", kubeconfig(t, adminConf)}
+	args := []string{"-row", "4", "-run", "r", "-out", out, "-image", "pause:1", "-kubeconfig", kubeconfig(t, adminConf),
+		"-prometheus", "http://prom:9090", "-rules", rulesFile(t, rulesYAML)}
 	err := run(context.Background(), args, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "the CA holds no certificate") {
 		t.Fatalf("error %v", err)
