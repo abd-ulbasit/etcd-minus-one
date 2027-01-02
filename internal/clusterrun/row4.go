@@ -32,9 +32,14 @@ const (
 	programsLimit = time.Minute
 )
 
-// Lengths are how long each step of healing lasts. The first counts from the answer to the last
-// request, the others from the moment the restarted program is ready again.
+// Lengths are how long each step of healing lasts. The first counts from where the judge counts it
+// (package clusterverdict): from the answer to the last request or the end of the last stop of etcd,
+// whichever is later. The others count from the moment the restarted program is ready again.
 type Lengths struct{ First, AfterAPIServer, AfterKubelet time.Duration }
+
+// Full are the lengths of a run that counts. The judge asks for 20, 5 and 5 minutes. The first step
+// is 22, because an alert about a stuck rollout can fire as late as 20.5 minutes.
+var Full = Lengths{22 * time.Minute, 5 * time.Minute, 5 * time.Minute}
 
 // Run does the steps of the row, the healing and the last write.
 func (c *Client) Run(ctx context.Context, l Lengths) error {
@@ -66,14 +71,24 @@ func (c *Client) row4(ctx context.Context) (record.Request, error) {
 	return c.create(ctx, record.ResourcePods, reader, c.config.Row.Object.Name)
 }
 
-// heal does the three steps of healing. last is when our last request was answered.
+// countFrom is when the first step of healing begins to count, for the judge and so for us. last is
+// when our last request was answered. Row 7 puts its copy back after that.
+func (c *Client) countFrom(last int64) int64 {
+	for _, s := range c.stops {
+		last = max(last, s.end)
+	}
+	return last
+}
+
+// heal does the three steps of healing. last is when our last request was answered. The rounds
+// without a pause count from there and not from a stop: they are about an answer that is held.
 func (c *Client) heal(ctx context.Context, last int64, l Lengths) error {
 	for c.config.Now() < last+burst.Microseconds() {
 		if _, err := c.round(ctx); err != nil {
 			return err
 		}
 	}
-	if err := c.roundsBeforeStop(ctx, last+l.First.Microseconds()); err != nil {
+	if err := c.roundsBeforeStop(ctx, c.countFrom(last)+l.First.Microseconds()); err != nil {
 		return err
 	}
 	if err := c.readAlerts(ctx); err != nil {

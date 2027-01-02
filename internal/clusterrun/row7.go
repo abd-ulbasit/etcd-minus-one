@@ -26,7 +26,7 @@ const (
 	// updates of the object of the row put the revision of ghost well above that of the copy.
 	updates = 5
 	// writeGap is how long nobody writes in default before a stop (issue 127). The rows before use
-	// twice that before they begin: here every second counts towards the 4 minutes.
+	// twice that before they begin: here every second counts towards youngest.
 	writeGap = 5 * time.Second
 	// ghostLimit is how long ghost has to be Ready, and backLimit how long after etcd.sh a get and
 	// a list have to succeed.
@@ -35,8 +35,9 @@ const (
 	// etcdLimit is for one call of etcd.sh, which itself waits 60 seconds for etcd to end.
 	etcdLimit = 3 * time.Minute
 	// youngest is how old the API server may at most be when the older copy is back. Every 5
-	// minutes it cleans up old history and keeps a key for that, which the copy must not lack.
-	youngest = 4 * time.Minute
+	// minutes it cleans up old history and keeps a key for that, which the copy must not lack. The
+	// key comes 300 seconds after the start of its container or later, so this leaves 15.
+	youngest = 4*time.Minute + 45*time.Second
 )
 
 // row7 gives the last request of the row, the create of ghost.

@@ -84,7 +84,7 @@ func TestTheCommandLine(t *testing.T) {
 	if c.Server != "https://node:6443" || string(c.CA) != "ca" || string(c.Cert) != "cert" || string(c.Key) != "key" ||
 		c.Row.Number != 4 || c.Dir != "o" || c.Image != "pause:1" || c.Health != "http://127.0.0.1:10248/healthz" ||
 		s.run.ID != "r" || s.run.Part != record.PartB || s.run.Commit == "" ||
-		s.lengths != (clusterrun.Lengths{First: 20 * time.Minute, AfterAPIServer: 5 * time.Minute, AfterKubelet: 5 * time.Minute}) {
+		s.lengths != (clusterrun.Lengths{First: 22 * time.Minute, AfterAPIServer: 5 * time.Minute, AfterKubelet: 5 * time.Minute}) {
 		t.Errorf("%+v", s)
 	}
 	if c.Prometheus != "http://prom:9090" || !slices.Equal(c.Rules, []string{"First", "not:this", "EtcdMinusOneKeepExists"}) {

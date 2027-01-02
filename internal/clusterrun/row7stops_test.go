@@ -131,7 +131,7 @@ func TestTheLimitsOfRow7(t *testing.T) {
 	if past(61_000_000, 1_000_000, time.Minute) || !past(61_000_001, 1_000_000, time.Minute) {
 		t.Error("a minute is over just after it")
 	}
-	if tooOld(4*time.Minute-time.Microsecond) || !tooOld(4*time.Minute) {
-		t.Error("the API server has to be younger than 4 minutes")
+	if tooOld(285*time.Second-time.Microsecond) || !tooOld(285*time.Second) {
+		t.Error("the API server has to be younger than 4 minutes and 45 seconds")
 	}
 }

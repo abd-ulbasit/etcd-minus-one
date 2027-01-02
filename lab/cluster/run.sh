@@ -218,7 +218,9 @@ unset ETCD_PORT ETCD_PEER_PORT MINUS_PORT API_PORT RUN_NAME RUN_ID MINUS_FLAGS M
 need=lab/cluster/alerts.sh
 [[ " $* " != *" 7:"* ]] || need="$need lab/cluster/etcd.sh"
 for file in $need; do [ -f "$ROOT/$file" ] || fail "$file is not there: these runs need it"; done
-minutes=20,5,5 quick=${CLUSTER_QUICK:-}
+# The judge wants 20 minutes or more for the first. 22, because one alert about a rollout that stands
+# still fires 19.5 to 20.5 minutes after the change (docs/PRD.md), and luck is not to decide that.
+minutes=22,5,5 quick=${CLUSTER_QUICK:-}
 [ -z "$quick" ] || minutes=4,4,4
 
 # What the machine must have, before anything starts. 4 GiB for each run side by side and 10 GB of
@@ -230,8 +232,8 @@ memory=$(docker info -f '{{.MemTotal}}') && [[ $memory =~ ^[1-9][0-9]*$ ]] ||
 disk=$(df -Pk "$ROOT" | awk 'NR == 2 { print $4 }')
 [ "$disk" -ge $((10 * 1000 * 1000)) ] || fail "$((disk / 1000 / 1000)) GB of disk are free: want 10 GB"
 echo "machine: Docker has $((memory / 1024 / 1024)) MiB of memory, $((disk / 1000 / 1000)) GB of disk are free"
-# 3 minutes beside the three steps: docs/milestones/3.md has 33 minutes for a run with 30 of steps.
-echo "runs ($*), side by side: about $((${minutes//,/+} + 3)) minutes"
+# 5 minutes beside the three steps: docs/milestones/3.md has 37 minutes for a run with 32 of steps.
+echo "runs ($*), side by side: about $((${minutes//,/+} + 5)) minutes"
 note() { [ -z "$quick" ] || echo "A quick run: 4 minutes for each step. It does not count and is not evidence."; }
 note
 
