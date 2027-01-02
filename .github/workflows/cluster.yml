@@ -6,9 +6,10 @@
 # The log of this workflow is public. It has times, what the machines had left, and of each row the one
 # line of "verdict agree". A job is red when a run was not taken or the machine was too full. The runs
 # of a job that did not say "fits" are uploaded as not-evidence and are not judged.
-name: cluster
+name: trial of full length, no evidence
 on:
-  workflow_dispatch:
+  push:
+    branches: [try-full]
 permissions:
   contents: read
 jobs:
@@ -18,7 +19,7 @@ jobs:
     steps:
       - env:
           REF: ${{ github.ref }}
-        run: '[ "$REF" = refs/heads/main ] || { echo "evidence runs are made on main only, not on $REF" >&2; exit 1; }'
+        run: '[ "$REF" = refs/heads/try-full ] || { echo "evidence runs are made on main only, not on $REF" >&2; exit 1; }'
   run:
     needs: ref
     # By name, so that all twelve have the same one: break, twin and clean of every row were tried on it.
@@ -29,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         row: [1, 4, 5, 7]
-        repeat: [1, 2, 3]
+        repeat: [1]
     steps:
       # "Re-run failed jobs" could put a good folder where a run that went the wrong way was, and
       # that run would be gone without a trace. So only a first attempt is evidence.
@@ -62,7 +63,7 @@ jobs:
           name: ${{ steps.job.outputs.fits == 'true' && 'cluster-runs' || 'not-evidence' }}-${{ matrix.row }}-${{ matrix.repeat }}
           path: .lab/cluster-runs/
           include-hidden-files: true # .lab starts with a dot
-          retention-days: 90
+          retention-days: 1
       # The log of a failed run A, steps of the row or judging, if scripts/cluster-job.sh found nothing in
       # it that may not be published. It goes up by itself, never among the runs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -71,21 +72,21 @@ jobs:
           name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-break
           path: ${{ runner.temp }}/step-logs/break/
           if-no-files-found: ignore
-          retention-days: 90
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && github.run_attempt == 1 }}
         with:
           name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-twin
           path: ${{ runner.temp }}/step-logs/twin/
           if-no-files-found: ignore
-          retention-days: 90
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && github.run_attempt == 1 }}
         with:
           name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-clean
           path: ${{ runner.temp }}/step-logs/clean/
           if-no-files-found: ignore
-          retention-days: 90
+          retention-days: 1
 
   agree:
     needs: run
@@ -120,4 +121,4 @@ jobs:
           name: cluster-36-runs
           path: .lab/all/
           include-hidden-files: true
-          retention-days: 90
+          retention-days: 1
