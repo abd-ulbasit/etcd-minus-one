@@ -39,6 +39,9 @@ type Config struct {
 	Now           func() int64    // record.Clock.Now, or a clock of a test
 	Out           *record.Writer
 
+	// Where Prometheus answers, as http://host:port.
+	Prometheus string
+
 	// What only a whole run needs. Record sets Out, Metrics and RunID.
 	Metrics *record.Writer
 	RunID   string
@@ -65,11 +68,14 @@ type Client struct {
 	scraped       int64             // when /metrics was last read
 	metricsFailed error             // of the last read, nil after a good one
 	metricsLost   error             // the read before the stop of the API server failed
+
+	prom        *http.Client
+	promTimeout time.Duration // of one question to Prometheus
 }
 
 // New takes the certificates. It does not call the server.
 func New(c Config) (*Client, error) {
-	if c.Row.Number != 4 {
+	if !built(c.Row.Number) {
 		return nil, fmt.Errorf("making a client: row %d is not built yet", c.Row.Number)
 	}
 	roots := x509.NewCertPool()
@@ -125,7 +131,7 @@ func (c *Client) ask(ctx context.Context, method, path string, body []byte) ([]b
 		return nil, err
 	}
 	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Content-Type", contentType(method))
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
@@ -144,6 +150,14 @@ func (c *Client) ask(ctx context.Context, method, path string, body []byte) ([]b
 		return nil, refusal(response.StatusCode, answer)
 	}
 	return answer, nil
+}
+
+// contentType says what a body is: a PATCH of ours is a merge patch.
+func contentType(method string) string {
+	if method == http.MethodPatch {
+		return "application/merge-patch+json"
+	}
+	return "application/json"
 }
 
 // refusal is an answer that is not a success, as an error.

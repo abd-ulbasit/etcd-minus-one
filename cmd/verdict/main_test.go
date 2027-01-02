@@ -83,3 +83,42 @@ func TestOFlagNamesTheFile(t *testing.T) {
 		}
 	}
 }
+
+// A folder whose want.json says "cluster" is judged by the rules for a cluster, and one such folder
+// among others is enough. The rules themselves are tested where they are.
+func TestAFolderOfAClusterGoesToItsRules(t *testing.T) {
+	cluster, other := t.TempDir(), t.TempDir()
+	want := []byte(`{"row":1,"variant":"twin","run":"x","cluster":true,"network":"10.0.0.0/16"}`)
+	if err := os.WriteFile(filepath.Join(cluster, "want.json"), want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"run", cluster}, {"agree", "1", other, cluster}, {"agree", cluster}} {
+		var out, errors strings.Builder
+		if code := verdict(args, &out, &errors); code != agree.ExitUsage ||
+			!strings.Contains(errors.String(), "runs of a cluster are judged only into a file") {
+			t.Errorf("%q: %d, %q", args, code, errors.String())
+		}
+	}
+	rules := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rules, "a.yaml"), []byte("- alert: A\n  expr: x > 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A row of a cluster wants the alert rules.
+	var out, errors strings.Builder
+	args := []string{"agree", "-o", filepath.Join(t.TempDir(), "none.json"), "1", cluster}
+	if code := verdict(args, &out, &errors); code != agree.ExitUsage || !strings.Contains(errors.String(), "-rules DIR") {
+		t.Errorf("without rules: %d, %q", code, errors.String())
+	}
+	for _, args := range [][]string{{"run"}, {"agree", "-rules", rules, "1", other}} {
+		file := filepath.Join(t.TempDir(), "verdict.json")
+		args = append([]string{args[0], "-o", file}, args[1:]...)
+		args = append(args, cluster)
+		var out, errors strings.Builder
+		code := verdict(args, &out, &errors)
+		data, err := os.ReadFile(file)
+		if err != nil || code != agree.ExitRefused || !strings.Contains(string(data), `"accepted": false`) ||
+			!strings.Contains(out.String(), "cluster, row ") || !strings.Contains(out.String(), "refused, see "+file) {
+			t.Errorf("%q: %d, %v, %q, %q", args, code, err, out.String(), errors.String())
+		}
+	}
+}

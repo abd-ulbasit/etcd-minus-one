@@ -50,6 +50,7 @@ func TestNoFullPathIsInAVerdict(t *testing.T) {
 		}
 		all = append(all, run)
 	}
+	all = append(all, Agree(1, dirs, filepath.Join(root, "norules")))
 	data, err := json.Marshal(all)
 	check(t, err)
 	for _, path := range []string{root, resolved} {
@@ -84,6 +85,7 @@ func TestNoRelativePathIsInAVerdict(t *testing.T) {
 		}
 		all = append(all, run)
 	}
+	all = append(all, Agree(1, []string{"somewhere/noaudit"}, "somewhere/../somewhere/norules"))
 	data, err := json.Marshal(all)
 	check(t, err)
 	if i := strings.Index(string(data), "somewhere"); i >= 0 {

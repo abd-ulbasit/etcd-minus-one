@@ -2,6 +2,7 @@ package clusterverdict
 
 import (
 	"github.com/abd-ulbasit/etcd-minus-one/internal/fired"
+	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/storejudge"
 )
@@ -36,6 +37,12 @@ type Run struct {
 
 	// The rest decides nothing.
 	Watches []Watch `json:"watches"` // opened after a restart of ours, from the audit log
+	// Signals are counters that grew and warning or error lines. A file of a row leaves them out.
+	Signals []Signal `json:"signals,omitempty"`
+	Alerts  Alerts   `json:"alerts"`
+	// heard is what package noticed said, as it is. A row compares this and not the fields above, so
+	// that nothing that package adds is lost on the way.
+	heard noticed.Raised
 }
 
 // Commit is the commit that one file of a run names.
@@ -107,4 +114,73 @@ type Watch struct {
 	Code        int64               `json:"code"`
 	Message     string              `json:"message"`
 	Answer      *record.AuditAnswer `json:"answer"`
+}
+
+// Signal is a counter that grew or a line of the API server's log, before its restart.
+type Signal struct {
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Labels string `json:"labels"`
+}
+
+// Alerts is what package noticed heard about one run, with the alerts by name.
+type Alerts struct {
+	// Answered says that there was data all through the time before the restart of the API server.
+	// Without it the run says nothing about which alerts fired then, also not that none did.
+	Answered bool     `json:"answered"`
+	Why      string   `json:"why"` // why there is no answer
+	Fired    []string `json:"fired"`
+	// Unanswered fired before the restart in a run without an answer. It is listed and never counted.
+	Unanswered []string `json:"unanswered"`
+	Later      []string `json:"later"` // after the restart: listed, never counted
+	// Pending was waiting in the last reading before the restart. It did not fire: never read it so.
+	Pending []string `json:"pending"`
+	// HeardLater says that a reading after the restart had data. LaterGap says that one had none, or
+	// that there is a hole between the restart and the end of the run, and LaterWhy says which. Only
+	// with HeardLater and without LaterGap did an alert that Later lacks not fire.
+	HeardLater bool   `json:"heard_later"`
+	LaterGap   bool   `json:"later_gap"`
+	LaterWhy   string `json:"later_why"`
+}
+
+// Row is the verdict on the nine folders of a row. "verdict agree -o FILE ROW DIR..." writes it into
+// FILE as JSON. A row that is not Accepted is not done: nothing here can leave a run or a row out.
+type Row struct {
+	Row      int      `json:"row"`
+	Accepted bool     `json:"accepted"`
+	Refusals []string `json:"refusals"`
+	// Runs are the nine, as they were given. Nothing is averaged: every number is that of one run.
+	Runs []Run `json:"runs"`
+	// Disagreements are the answers in which the breaks differ. They do not refuse the row.
+	Disagreements []Disagreement `json:"breaks_disagree"`
+	Commit        string         `json:"commit"`
+	Kubernetes    string         `json:"kubernetes"`
+	Etcd          string         `json:"etcd"`
+	// AlertNames is how many names the alerts have that were read for who noticed. The folder is
+	// that of the pinned chart, never lab/cluster.
+	AlertNames int `json:"alert_names_read"`
+	// Signals and Alerts say who noticed. They are empty for a row that is not Accepted.
+	Signals []SignalCount       `json:"signals"`
+	Alerts  noticed.AlertReport `json:"alerts"` // its methods say it in words
+}
+
+// Disagreement is a question of a step that the three breaks do not answer alike.
+type Disagreement struct {
+	Step     int `json:"step"`
+	Question int `json:"question"` // 1, 5 or 6
+}
+
+// Counts is how many of the runs of each variant something holds for, of three.
+type Counts struct {
+	Breaks int `json:"breaks"`
+	Twins  int `json:"twins"`
+	Clean  int `json:"clean"`
+}
+
+// SignalCount is a signal that more of the breaks raised than of the twins and than of the clean runs.
+type SignalCount struct {
+	Signal
+	Runs    Counts   `json:"runs"`
+	Noticed bool     `json:"noticed"` // every break raised it and no other run
+	Alerts  []string `json:"alerts_that_name_it"`
 }

@@ -14,6 +14,7 @@ vet: ## run go vet
 	go vet ./...
 
 test: ## run the Go tests with -race; every package but main needs 85% covered
+	@lab/fetch.sh rules # one test counts the alert names of the chart, and is skipped without it
 	scripts/coverage.sh
 
 coverage-test: ## check that the coverage floor fails when it must
@@ -52,7 +53,7 @@ shellcheck: ## check the shell scripts
 check-text: ## look for em dashes, home paths, emails and tokens
 	scripts/check-text.sh
 
-mutants: ## change the judge one line at a time, then fuzz; slow, CI runs it in parts (PART="part 1 11")
+mutants: ## change the judge one line at a time, then fuzz; slow, CI runs it in parts (PART="part 1 12")
 	case "$(PART)" in part*) ;; *) scripts/mutants-test.sh ;; esac # once in CI, not in every part
 	scripts/mutants.sh $(PART)
 

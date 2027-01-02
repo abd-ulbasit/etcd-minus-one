@@ -68,7 +68,9 @@ func podsJSON(all []sandbox) string {
 	items := []any{}
 	for _, s := range all {
 		item := map[string]any{"id": s.id, "metadata": map[string]any{"name": s.name, "uid": "uid-" + s.name, "namespace": s.namespace}}
-		if s.mark != "" {
+		if mark, ofTemplate := strings.CutPrefix(s.mark, "template:"); ofTemplate {
+			item["annotations"] = map[string]string{"em1/template": mark}
+		} else if s.mark != "" {
 			item["annotations"] = map[string]string{"em1/" + s.mark: ""}
 		}
 		items = append(items, item)

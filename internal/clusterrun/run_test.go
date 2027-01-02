@@ -243,7 +243,8 @@ func TestTwoFailedListsDoNotCompareEqual(t *testing.T) {
 func TestAPodRunsWhenItIsOursThatRuns(t *testing.T) {
 	var r record.Round
 	r.Node.Items = record.NodePods{{Name: "keep", Containers: []record.Container{{State: record.StateRunning}}}}
-	for _, pod := range []record.Pod{{Name: "other", Phase: record.PhaseRunning}, {Name: "keep", Phase: record.PhasePending}} {
+	for _, pod := range []record.Pod{{Name: "other", Phase: record.PhaseRunning, Ready: true},
+		{Name: "keep", Phase: record.PhasePending, Ready: true}, {Name: "keep", Phase: record.PhaseRunning}} {
 		r.After.Pods.Items = record.Pods{pod}
 		if runs(r, "keep") {
 			t.Errorf("with %+v in the list", pod)

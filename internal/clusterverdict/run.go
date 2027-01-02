@@ -79,6 +79,7 @@ func (r *Run) judge(f *runfolder.Cluster, row rows.ClusterRow, report fired.Repo
 			"found %q, want %q", said, f.Kubernetes)
 	}
 	r.checkStore(f, row)
+	r.hear(f)
 	writes, err := situation.Check(situation.Files{Log: f.LogB, Audit: f.Audit, Cluster: f.Lines},
 		row, f.Variant, report)
 	if err != nil {

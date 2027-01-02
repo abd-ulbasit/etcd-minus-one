@@ -60,11 +60,11 @@ func TestAGetOfAnotherObject(t *testing.T) {
 	}
 }
 
-func TestOnlyRow4IsBuilt(t *testing.T) {
+func TestARowThatIsNotBuilt(t *testing.T) {
 	f := newFakeWith(t, false)
 	w, _ := newOut(t)
 	config := f.client(w).config
-	for _, number := range []int{1, 5, 7} {
+	for _, number := range []int{5, 7} {
 		config.Row.Number = number
 		if _, err := New(config); err == nil || !strings.Contains(err.Error(), "is not built yet") {
 			t.Errorf("row %d: %v", number, err)
@@ -141,7 +141,7 @@ func TestTheObjectOfTheRowIsKept(t *testing.T) {
 	list := `{"kind":"ConfigMapList","metadata":{"resourceVersion":"9"},"items":[
 {"metadata":{"name":"kube-root-ca.crt","uid":"u1","resourceVersion":"1"}},
 {"metadata":{"name":"ghost","uid":"u2","resourceVersion":"2"}}]}`
-	objects, err := readObjects([]byte(list), "ghost")
+	objects, err := readObjects([]byte(list), record.ResourceConfigMaps, "ghost")
 	if err != nil || len(objects) != 1 || objects[0].Name != "ghost" {
 		t.Errorf("%+v, %v", objects, err)
 	}

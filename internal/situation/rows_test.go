@@ -269,6 +269,58 @@ func rounds(variant fired.Variant, t float64, change func(*record.Round)) func()
 
 var noRound = "a round has pods ghost running on the node and Ready"
 
+// counted is row 7 with count created and updated at other times.
+func counted(variant fired.Variant, createdAt float64, updatedAt ...float64) func() (*world, fired.Report) {
+	return func() (*world, fired.Report) { return row7Count(variant, createdAt, updatedAt...) }
+}
+
+// A copy that was taken after the updates has them all: etcd still goes back behind ghost, and the
+// run shows nothing about count.
+var countCases = []rowCase{
+	{"an update before the first stop", 7, fired.Break, counted(fired.Break, 6, 8, 13, 13.5, 14, 14.5),
+		[]string{"only by updates after the first stop", "the patch of configmaps count at 9000000", "not between 13000000 and 16000000"}},
+	{"all updates before the copy", 7, fired.Twin, counted(fired.Twin, 6, 7, 7.5, 8, 8.5, 9),
+		[]string{"the patch of configmaps count at 8000000"}},
+	{"an update during the first stop", 7, fired.Break, counted(fired.Break, 6, 11, 13, 13.5, 14, 14.5),
+		[]string{"the patch of configmaps count at 12000000"}},
+	// etcd may have taken it before it stopped, and then the copy has it.
+	{"an update that began in the first stop and ended after it", 7, fired.Break, counted(fired.Break, 6, 11.95, 13, 13.5, 14, 14.5),
+		[]string{"the patch of configmaps count at 12950000"}},
+	{"an update after ghost", 7, fired.Break, counted(fired.Break, 6, 12.5, 13, 13.5, 14, 16),
+		[]string{"the patch of configmaps count at 17000000"}},
+	{"an update that ends after ghost was asked for", 7, fired.Twin, counted(fired.Twin, 6, 12.5, 13, 13.5, 14, 14.95),
+		[]string{"the patch of configmaps count at 15950000"}},
+	{"updates from the end of the stop until ghost", 7, fired.Break, counted(fired.Break, 6, 12, 13, 13.5, 14, 14.9), nil},
+	{"an update is missing", 7, fired.Break, counted(fired.Break, 6, 12.5, 13, 13.5, 14),
+		[]string{"configmaps count is updated 5 times before the create of pods ghost", "the audit log has 4"}},
+	{"an update too many", 7, fired.Twin, counted(fired.Twin, 6, 12.5, 13, 13.5, 14, 14.25, 14.5),
+		[]string{"the audit log has 6"}},
+	{"a delete in place of an update", 7, fired.Break, of(7, fired.Break, func(w *world, _ *fired.Report) {
+		w.event(verbPatch, countMap, 14.5).Verb = verbDelete
+	}), []string{"only by updates", "the delete of configmaps count"}},
+	{"an update that was refused is none", 7, fired.Break, of(7, fired.Break, func(w *world, _ *fired.Report) {
+		w.req(us, verbPatch, "", countMap, 0, 8, 8.1)
+		w.Audit[len(w.Audit)-1].Code = 409
+	}), nil},
+	{"count was created after the first stop", 7, fired.Break, counted(fired.Break, 12.2, 12.5, 13, 13.5, 14, 14.5),
+		[]string{"configmaps count was there before the first stop", "created at 13299999, the stop at 11000000"}},
+	{"count was created as the first stop began", 7, fired.Twin, counted(fired.Twin, 9.9, 12.5, 13, 13.5, 14, 14.5),
+		[]string{"configmaps count was there before the first stop", "created at 11000000"}},
+	{"count was created just before the first stop", 7, fired.Twin, counted(fired.Twin, 9.8, 12.5, 13, 13.5, 14, 14.5), nil},
+	{"count was not created", 7, fired.Break, of(7, fired.Break, func(w *world, _ *fired.Report) {
+		w.event(verbCreate, countMap, 6).Verb = verbUpdate
+	}), []string{"configmaps count was created once"}},
+	// A clean run has no stop: the updates lie between the two creates.
+	{"a clean run with updates before its first stop would be", 7, fired.Clean,
+		counted(fired.Clean, 6, 6.1, 8, 11, 14, 14.9), nil},
+	{"a clean run with an update before count was created", 7, fired.Clean,
+		counted(fired.Clean, 6, 5.5, 13, 13.5, 14, 14.5), []string{"the patch of configmaps count at 6500000"}},
+	{"a clean run with an update after ghost", 7, fired.Clean, counted(fired.Clean, 6, 12.5, 13, 13.5, 14, 16),
+		[]string{"the patch of configmaps count at 17000000", "not between 7100000 and 16000000"}},
+	{"a clean run with an update too few", 7, fired.Clean, counted(fired.Clean, 6, 12.5, 13, 13.5, 14),
+		[]string{"the audit log has 4"}},
+}
+
 var row7Cases = []rowCase{
 	{"ghost ran and was not Ready", 7, fired.Break, rounds(fired.Break, 20, func(r *record.Round) { r.Gets[0].Pod.Ready = false }),
 		[]string{noRound, "revision 30"}},
@@ -330,7 +382,7 @@ func anyRowCases() []rowCase {
 }
 
 func allRowCases() []rowCase {
-	return slices.Concat(row1Cases, row4Cases, row5Cases, row7Cases, edgeCases, anyRowCases())
+	return slices.Concat(row1Cases, row4Cases, row5Cases, row7Cases, countCases, edgeCases, anyRowCases())
 }
 
 func TestTheRowsRefuse(t *testing.T) {

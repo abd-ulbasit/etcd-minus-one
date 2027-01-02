@@ -2,7 +2,7 @@ package clusterrun
 
 // The gets and lists, and what we keep of their answers. A list never sets a resourceVersion:
 // with 0 it is answered from the cache at once, and without one the API server asks etcd how far
-// its watch is. That answer is the later message the twin of row 4 needs.
+// its watch is. That answer is the later message that the twins of rows 1 and 4 need.
 
 import (
 	"context"
@@ -36,14 +36,17 @@ func marksOf(annotations map[string]string) []string {
 	return marks
 }
 
-// apiObject is what we read of a Pod, a ConfigMap or a list of them. No other content is kept.
+// apiObject is what we read of a Pod, of the object of a row or of a list of them. No other content is
+// kept.
 type apiObject struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
 		Name, UID, ResourceVersion, Continue string
+		Generation                           int64
 		DeletionTimestamp                    *string
 		Annotations                          map[string]string
 	} `json:"metadata"`
+	Spec   json.RawMessage `json:"spec"`
 	Status json.RawMessage `json:"status"`
 	Items  *[]apiObject    `json:"items"`
 }
@@ -133,8 +136,8 @@ func readPods(body []byte) (record.Pods, error) {
 }
 
 // readObjects keeps the object of the row alone: of a ConfigMap we did not create, nothing.
-func readObjects(body []byte, name string) (record.ClusterObjects, error) {
-	items, err := readList(body, "ConfigMap")
+func readObjects(body []byte, resource, name string) (record.ClusterObjects, error) {
+	items, err := readList(body, kindOf(resource))
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +146,7 @@ func readObjects(body []byte, name string) (record.ClusterObjects, error) {
 		if item.Metadata.Name != name {
 			continue
 		}
-		o, err := item.configMap()
+		o, err := item.object(resource)
 		if err != nil {
 			return nil, err
 		}
@@ -167,9 +170,9 @@ func (c *Client) listPods(ctx context.Context) record.PodList {
 func (c *Client) listObjects(ctx context.Context) record.ObjectList {
 	list := record.ObjectList{Resource: c.config.Row.Object.Resource}
 	list.Asked = c.timed(func() error {
-		body, err := c.ask(ctx, http.MethodGet, namespace+list.Resource, nil)
+		body, err := c.ask(ctx, http.MethodGet, collection(list.Resource), nil)
 		if err == nil {
-			list.Items, err = readObjects(body, c.config.Row.Object.Name)
+			list.Items, err = readObjects(body, list.Resource, c.config.Row.Object.Name)
 		}
 		return err
 	})
@@ -180,7 +183,7 @@ func (c *Client) listObjects(ctx context.Context) record.ObjectList {
 func (c *Client) get(ctx context.Context, resource, name string) record.Get {
 	g := record.Get{Resource: resource, Name: name}
 	g.Asked = c.timed(func() error {
-		body, err := c.ask(ctx, http.MethodGet, namespace+resource+"/"+name, nil)
+		body, err := c.ask(ctx, http.MethodGet, collection(resource)+"/"+name, nil)
 		if errors.Is(err, errNotFound) {
 			g.Found = new(bool)
 			return nil
@@ -195,11 +198,7 @@ func (c *Client) get(ctx context.Context, resource, name string) record.Get {
 
 // readGot fills a get from the object that answered it, and sets nothing when it cannot.
 func readGot(g *record.Get, body []byte) error {
-	isPod, kind := g.Resource == record.ResourcePods, "ConfigMap"
-	if isPod {
-		kind = "Pod"
-	}
-	o, err := readAnswer(body, kind)
+	o, err := readAnswer(body, kindOf(g.Resource))
 	if err != nil {
 		return err
 	}
@@ -207,14 +206,14 @@ func readGot(g *record.Get, body []byte) error {
 		return fmt.Errorf("the answer is about %q, not %s", o.Metadata.Name, g.Name)
 	}
 	found := true
-	if isPod {
+	if g.Resource == record.ResourcePods {
 		pod, err := o.pod()
 		if err == nil {
 			g.Found, g.Pod = &found, &pod
 		}
 		return err
 	}
-	object, err := o.configMap()
+	object, err := o.object(g.Resource)
 	if err == nil {
 		g.Found, g.Object = &found, &object
 	}
