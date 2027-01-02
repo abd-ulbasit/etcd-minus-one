@@ -75,7 +75,7 @@ done
 # was given. The copy of the Makefile is for "make rows".
 tree=$T/tree
 mkdir -p "$tree/lab" "$tree/scripts"
-cp "$ROOT/lab/"{rows.sh,env.sh,collect.sh} "$tree/lab/"
+cp "$ROOT/lab/"{rows.sh,env.sh,collect.sh,search.sh} "$tree/lab/"
 cp "$ROOT/scripts/check-text.sh" "$tree/scripts/"
 cp "$ROOT/Makefile" "$tree/"
 printf '#!/bin/sh\n' >"$tree/lab/fetch.sh"

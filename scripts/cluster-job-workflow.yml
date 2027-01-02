@@ -1,0 +1,101 @@
+name: cluster
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          REF: ${{ github.ref }}
+        run: '[ "$REF" = refs/heads/main ] || { echo "evidence runs are made on main only, not on $REF" >&2; exit 1; }'
+  run:
+    needs: ref
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        row: [1, 4, 5, 7]
+        repeat: [1, 2, 3]
+    steps:
+      - env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: '[ "$ATTEMPT" = 1 ] || { echo "attempt $ATTEMPT of this run: evidence is a first attempt only, start a new run" >&2; exit 1; }'
+      - uses: actions/checkout@PINNED
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@PINNED
+        with:
+          go-version-file: go.mod
+      - id: job
+        timeout-minutes: 55
+        env:
+          ROW: ${{ matrix.row }}
+        run: scripts/cluster-job.sh "$ROW" break twin clean
+      - if: failure() && steps.job.outputs.fits == ''
+        run: |
+          grep -E '^row[1457]-[a-z]+: .* (started|done in [0-9]+s)$' "$RUNNER_TEMP/run.log"
+      - uses: actions/upload-artifact@PINNED
+        if: ${{ !cancelled() && github.run_attempt == 1 }}
+        with:
+          name: ${{ steps.job.outputs.fits == 'true' && 'cluster-runs' || 'not-evidence' }}-${{ matrix.row }}-${{ matrix.repeat }}
+          path: .lab/cluster-runs/
+          include-hidden-files: true # .lab starts with a dot
+          retention-days: 90
+      - uses: actions/upload-artifact@PINNED
+        if: ${{ !cancelled() && github.run_attempt == 1 }}
+        with:
+          name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-break
+          path: ${{ runner.temp }}/step-logs/break/
+          if-no-files-found: ignore
+          retention-days: 90
+      - uses: actions/upload-artifact@PINNED
+        if: ${{ !cancelled() && github.run_attempt == 1 }}
+        with:
+          name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-twin
+          path: ${{ runner.temp }}/step-logs/twin/
+          if-no-files-found: ignore
+          retention-days: 90
+      - uses: actions/upload-artifact@PINNED
+        if: ${{ !cancelled() && github.run_attempt == 1 }}
+        with:
+          name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-clean
+          path: ${{ runner.temp }}/step-logs/clean/
+          if-no-files-found: ignore
+          retention-days: 90
+  agree:
+    needs: run
+    if: ${{ !cancelled() && needs.run.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: '[ "$ATTEMPT" = 1 ] || { echo "attempt $ATTEMPT of this run: evidence is a first attempt only, start a new run" >&2; exit 1; }'
+      - uses: actions/checkout@PINNED
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@PINNED
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@PINNED
+        with:
+          pattern: cluster-runs-*
+          path: .lab/all/runs
+          merge-multiple: true
+      - run: |
+          lab/fetch.sh rules
+          mkdir -p .lab/all/runs # there is nothing in it when no run left a folder
+          go build -o .lab/bin/ ./cmd/verdict
+      - timeout-minutes: 25
+        run: scripts/agree-cluster.sh .lab/all
+      - uses: actions/upload-artifact@PINNED
+        if: ${{ !cancelled() }}
+        with:
+          name: cluster-36-runs
+          path: .lab/all/
+          include-hidden-files: true
+          retention-days: 90
