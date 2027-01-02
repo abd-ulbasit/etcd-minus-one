@@ -48,7 +48,11 @@ type fakeNode struct {
 	life  life      // restarts, and what else a whole run needs
 	// bodies are those of the creates and patches, as they came.
 	bodies []string
-	out    string // the cluster.jsonl of a test that makes its own client
+	out    string  // the cluster.jsonl of a test that makes its own client
+	born   int64   // when the API server was created, if not long ago
+	etcdAt []int64 // when etcd.sh was called
+	// wroteAt is when the fake kubelet wrote the status of ghost a second time.
+	wroteAt int64
 	// connections counts those the server accepted.
 	connections atomic.Int64
 }

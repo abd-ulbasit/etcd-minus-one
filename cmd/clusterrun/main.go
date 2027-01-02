@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,10 +45,12 @@ func parse(args []string, out io.Writer) (setup, error) {
 	text := func(into *string, name, usage string) {
 		once(f, name, usage, func(value string) error { *into = value; return nil })
 	}
-	text(&row, "row", "the row whose steps to do: 1, 4 or 5")
+	text(&row, "row", "the row whose steps to do: 1, 4, 5 or 7")
 	text(&s.run.ID, "run", "ID of this run, as minus was given it")
 	text(&s.config.Dir, "out", "folder for the files")
 	text(&s.config.Image, "image", "the node's pause image, for every Pod")
+	text(&s.config.Variant, "variant", "break, twin or clean: only row 7 needs it, its steps differ")
+	text(&s.config.EtcdScript, "etcd", "lab/cluster/etcd.sh in the node, for row 7 (default /em1/etcd.sh)")
 	text(&kubeconfig, "kubeconfig", "of an administrator (default /etc/kubernetes/admin.conf)")
 	text(&s.config.Prometheus, "prometheus", "where Prometheus answers, as http://host:port")
 	text(&rules, "rules", "the rules file that Prometheus has to have loaded")
@@ -64,6 +67,12 @@ func parse(args []string, out io.Writer) (setup, error) {
 		if required.value == "" {
 			return s, fmt.Errorf("-%s is missing", required.name)
 		}
+	}
+	if !slices.Contains([]string{"", clusterrun.Break, clusterrun.Twin, clusterrun.Clean}, s.config.Variant) {
+		return s, fmt.Errorf("-variant %s: want break, twin or clean", s.config.Variant)
+	}
+	if s.config.EtcdScript == "" {
+		s.config.EtcdScript = "/em1/etcd.sh"
 	}
 	var err error
 	if s.config.Row, err = rowOf(row); err != nil {

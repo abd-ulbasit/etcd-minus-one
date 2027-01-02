@@ -119,7 +119,7 @@ func TestTheRowWaitsForOurRule(t *testing.T) {
 	const late = 50_000_000
 	h := hear(t, func(p *fakeProm, began int64) { p.ruleFrom = began + late })
 	h.covered(t)
-	if h.from < epoch+late+quietFor.Microseconds() {
+	if h.from < epoch+late+rowQuiet.Microseconds() {
 		t.Errorf("the row began at %d", h.from-epoch)
 	}
 	for _, r := range h.readings {

@@ -21,7 +21,7 @@ func Record(ctx context.Context, config Config, run record.Run, l Lengths) error
 	if err := os.MkdirAll(config.Dir, 0o755); err != nil {
 		return fmt.Errorf("making the folder for the files: %w", err)
 	}
-	// Before the files: a row that is not built leaves none.
+	// Before the files: a setup that is refused leaves none.
 	client, err := New(config)
 	if err != nil {
 		return err

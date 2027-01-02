@@ -51,7 +51,7 @@ func checkRow5(t *testing.T, held bool) {
 		first, second = second, first
 	}
 	// GO comes when nothing has changed for 10 seconds, the status writes included.
-	if marker.Start < busyUntil+quietFor.Microseconds()-every.Microseconds() {
+	if marker.Start < busyUntil+rowQuiet.Microseconds()-every.Microseconds() {
 		t.Errorf("GO at %d, and the controller wrote until %d", marker.Start, busyUntil)
 	}
 	if slices.ContainsFunc(p.rounds, func(r record.Round) bool { return r.Start >= marker.Start && r.Start < second.End }) {

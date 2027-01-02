@@ -5,9 +5,9 @@ package clusterrun
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/cluster"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
@@ -29,12 +29,10 @@ func playRow(t *testing.T, number int, change func(*fakeNode, *controller)) (*fa
 func playRowWith(t *testing.T, number int, change func(*fakeNode, *controller, *Config)) (*fakeNode, *controller, played) {
 	t.Helper()
 	f, config := whole(t)
-	row, err := rows.ClusterByNumber(number)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.Row = row
+	config.Row = rowNumber(t, number)
 	f.out = filepath.Join(config.Dir, "cluster.jsonl")
+	f.born = epoch - 26_000_000
+	f.containers()
 	apps := control(f)
 	change(f, apps, &config)
 	if err := play(config); err != nil {
@@ -56,6 +54,25 @@ func playRowWith(t *testing.T, number int, change func(*fakeNode, *controller, *
 		}
 	}
 	return f, apps, p
+}
+
+func rowNumber(t *testing.T, number int) rows.ClusterRow {
+	t.Helper()
+	row, err := rows.ClusterByNumber(number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// number reads a version.
+func number(t *testing.T, version string) int {
+	t.Helper()
+	n, err := strconv.Atoi(version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func asked(p played) []string {
@@ -102,7 +119,7 @@ func TestRow1(t *testing.T) {
 	}
 	marker, update := p.requests[2], p.requests[3]
 	// GO comes when web-0 has been Ready and nothing has changed for 10 seconds.
-	if marker.Start < busyUntil+quietFor.Microseconds() {
+	if marker.Start < busyUntil+10_000_000 { // rows 1, 4 and 5 wait 10 seconds, as issue 127 says
 		t.Errorf("GO at %d, and web-0 was not Ready before %d", marker.Start, busyUntil)
 	}
 	// The last write of the controller before GO, seen by a round that began a little before it.
@@ -112,7 +129,7 @@ func TestRow1(t *testing.T) {
 			wrote = w.Confirmed
 		}
 	}
-	if marker.Start < wrote+(quietFor-time.Second).Microseconds() {
+	if marker.Start < wrote+9_000_000 {
 		t.Errorf("GO at %d, and the controller wrote at %d", marker.Start, wrote)
 	}
 	between := slices.ContainsFunc(p.rounds, func(r record.Round) bool {
@@ -182,7 +199,7 @@ func TestRow1EndsAtARefusal(t *testing.T) {
 		"update statefulsets web": func(_ *fakeNode, a *controller) { a.refused = "PATCH" },
 	} {
 		f, config := whole(t)
-		config.Row, _ = rows.ClusterByNumber(1)
+		config.Row = rowNumber(t, 1)
 		plant(f, control(f))
 		if err := play(config); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%s: error %v", says, err)

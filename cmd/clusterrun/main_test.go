@@ -94,7 +94,16 @@ func TestTheCommandLine(t *testing.T) {
 	if err != nil || s.lengths != (clusterrun.Lengths{First: 4 * time.Minute, AfterAPIServer: 3 * time.Minute, AfterKubelet: 2 * time.Minute}) {
 		t.Errorf("-minutes 4,3,2: %+v, %v", s.lengths, err)
 	}
+	// Row 7 needs the variant and etcd.sh, which is beside the client in the node.
+	if c.Variant != "" || c.EtcdScript != "/em1/etcd.sh" {
+		t.Errorf("variant %q, script %q", c.Variant, c.EtcdScript)
+	}
+	s, err = parse(append(slices.Clone(good), "-variant", "twin", "-etcd", "/x.sh"), io.Discard)
+	if err != nil || s.config.Variant != clusterrun.Twin || s.config.EtcdScript != "/x.sh" {
+		t.Errorf("%+v, %v", s.config, err)
+	}
 	bad := map[string][]string{
+		"-variant brake":         append(slices.Clone(good), "-variant", "brake"),
 		"-row is missing":        good[2:],
 		"-run is missing":        append(good[:2:2], good[4:]...),
 		"-out is missing":        append(good[:4:4], good[6:]...),

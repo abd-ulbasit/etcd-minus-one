@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -57,6 +58,10 @@ type Config struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 	// Execute runs a program of the node. nil means the real thing.
 	Execute func(ctx context.Context, out, said io.Writer, name string, args ...string) error
+
+	// Only row 7 needs these two, since only there the variants differ in what the client does.
+	Variant    string // Break, Twin or Clean
+	EtcdScript string // where lab/cluster/etcd.sh is in the node
 }
 
 // Client asks one API server and one node.
@@ -84,8 +89,9 @@ type Client struct {
 
 // New takes the certificates. It does not call the server.
 func New(c Config) (*Client, error) {
-	if !built(c.Row.Number) {
-		return nil, fmt.Errorf("making a client: row %d is not built yet", c.Row.Number)
+	if c.Row.Number == 7 && (!slices.Contains([]string{Break, Twin, Clean}, c.Variant) || c.EtcdScript == "") {
+		return nil, fmt.Errorf("making a client: row 7 needs a variant, break, twin or clean, and etcd.sh: "+
+			"variant %q, script %q", c.Variant, c.EtcdScript)
 	}
 	// Without Prometheus or the rules a run could not say which alerts fired.
 	if address, err := url.Parse(c.Prometheus); err != nil || address.Scheme != "http" || address.Host == "" {

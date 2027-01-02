@@ -4,6 +4,7 @@ package clusterrun
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -19,7 +20,13 @@ import (
 // hurried sleeps 20 times as long as asked, for runs in which only the end matters. A round is
 // real requests and processes, so fewer of them is faster.
 func hurried(f *fakeNode, c Config) Config {
-	c.Sleep = func(ctx context.Context, d time.Duration) error { return f.sleep(ctx, 20*d) }
+	// A wait that has lost its limit would go on for ever here, and a test that hangs names nothing.
+	c.Sleep = func(ctx context.Context, d time.Duration) error {
+		if f.time() > epoch+(2*time.Hour).Microseconds() {
+			return errors.New("the client still waits after 2 hours of the fake")
+		}
+		return f.sleep(ctx, 20*d)
+	}
 	return c
 }
 
@@ -223,7 +230,7 @@ func TestTenQuietSecondsLookAtVersions(t *testing.T) {
 	if err := client.waitQuiet(context.Background(), keep); err != nil {
 		t.Fatal(err)
 	}
-	if over := f.time(); changed == 0 || over-changed < quietFor.Microseconds() {
+	if over := f.time(); changed == 0 || over-changed < 10_000_000 { // the 10 seconds of issue 127, for rows 1, 4 and 5
 		t.Errorf("quiet %d us after the last change", over-changed)
 	}
 }
@@ -281,7 +288,7 @@ func TestTenQuietSecondsSeeAChangeInsideARound(t *testing.T) {
 		t.Fatal(err)
 	}
 	// From the start of the round with the change, which is a little before it.
-	if over := f.time(); changed == 0 || over-changed < (quietFor-time.Second).Microseconds() {
+	if over := f.time(); changed == 0 || over-changed < (rowQuiet-time.Second).Microseconds() {
 		t.Errorf("quiet %d us after the change", over-changed)
 	}
 }

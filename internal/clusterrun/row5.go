@@ -32,7 +32,7 @@ func (c *Client) row5(ctx context.Context) (record.Request, error) {
 		return none, err
 	}
 	// Quiet includes the status that the controller writes: the object is in both lists.
-	if err := c.waitUntilQuiet(ctx, keep+" and a Pod of "+appName, keepAndWebRun); err != nil {
+	if _, err := c.waitUntilQuiet(ctx, rowQuiet, keep+" and a Pod of "+appName, keepAndWebRun); err != nil {
 		return none, err
 	}
 	// No round from GO to the second patch: nothing is to happen between them.

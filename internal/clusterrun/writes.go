@@ -46,6 +46,14 @@ func (c *Client) create(ctx context.Context, resource, name, mounts string) (rec
 	return q, err
 }
 
+// update adds the mark of the request to an object, with a merge patch: the marks before it stay.
+func (c *Client) update(ctx context.Context, resource, name string) (record.Request, error) {
+	mark := c.nextMark(resource, name)
+	patch := map[string]any{"metadata": map[string]any{"annotations": annotated(mark)}}
+	return c.write(ctx, record.Request{Op: record.OpUpdate, Resource: resource, Name: name, Mark: mark},
+		http.MethodPatch, namespace+resource+"/"+name, patch, nil)
+}
+
 // podSpec is a Pod of the node's pause image. It asks for no token of a service account.
 func (c *Client) podSpec(mounts string) map[string]any {
 	pause := map[string]any{"name": "pause", "image": c.config.Image, "imagePullPolicy": "Never"}
@@ -57,8 +65,9 @@ func (c *Client) podSpec(mounts string) map[string]any {
 	return spec
 }
 
-// write sends one change and records it. It is ours if q does not say whose it is. A failed one ends the run: the rows build on each other.
-// started, if given, is called once the start is read and before the request is sent.
+// write sends one change and records it. It is ours if q does not say whose it is. A failed one
+// ends the run: the rows build on each other. started, if given, is called once the start is read
+// and before the request is sent.
 func (c *Client) write(ctx context.Context, q record.Request, method, path string, body any,
 	started func()) (record.Request, error) {
 	data, err := json.Marshal(body)

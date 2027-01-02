@@ -60,18 +60,6 @@ func TestAGetOfAnotherObject(t *testing.T) {
 	}
 }
 
-func TestARowThatIsNotBuilt(t *testing.T) {
-	f := newFakeWith(t, false)
-	w, _ := newOut(t)
-	config := f.client(w).config
-	for _, number := range []int{7} {
-		config.Row.Number = number
-		if _, err := New(config); err == nil || !strings.Contains(err.Error(), "is not built yet") {
-			t.Errorf("row %d: %v", number, err)
-		}
-	}
-}
-
 // answering replaces what is behind the client: every request gets this answer.
 func answering(c *Client, answer func(*http.Request) (int, io.Reader)) {
 	c.http.Transport = roundTripper(func(q *http.Request) (*http.Response, error) {

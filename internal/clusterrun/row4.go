@@ -23,9 +23,9 @@ const (
 	// makes the API server ask etcd how far its watch is, and that answer is the later message
 	// that has to wait behind the held one.
 	burst = 3 * time.Second
-	// quietFor is how long nothing may change before the row begins, and quietLimit how long we
+	// rowQuiet is how long nothing may change before the row begins, and quietLimit how long we
 	// wait for that.
-	quietFor   = 10 * time.Second
+	rowQuiet   = 10 * time.Second
 	quietLimit = 3 * time.Minute
 	// programsLimit is how long after the end of a step we go on waiting for a round that read the
 	// programs, before a stop of ours.
@@ -142,23 +142,31 @@ func (c *Client) roundsBeforeStop(ctx context.Context, end int64) error {
 // waitQuiet makes rounds until the Pods run, are Ready, and what the lists show has not changed for
 // 10 seconds.
 func (c *Client) waitQuiet(ctx context.Context, pods ...string) error {
-	return c.waitUntilQuiet(ctx, strings.Join(pods, " and "), func(r record.Round) bool {
-		return !slices.ContainsFunc(pods, func(pod string) bool { return !runs(r, pod) })
-	})
+	_, err := c.waitUntilQuiet(ctx, rowQuiet, strings.Join(pods, " and "), allRun(pods))
+	return err
 }
 
-// waitUntilQuiet is waitQuiet for Pods whose names we do not know: ready says whether a round shows
-// them, and who names them in the error.
-func (c *Client) waitUntilQuiet(ctx context.Context, who string, ready func(record.Round) bool) error {
+// allRun says of a round whether it shows that all of these Pods run and are Ready.
+func allRun(pods []string) func(record.Round) bool {
+	return func(r record.Round) bool {
+		return !slices.ContainsFunc(pods, func(pod string) bool { return !runs(r, pod) })
+	}
+}
+
+// waitUntilQuiet is waitQuiet for another length of quiet, or for Pods whose names we do not know:
+// ready says whether a round shows them, and who names them in the error. It gives the end of the
+// last round that showed a change: what changed was written before that.
+func (c *Client) waitUntilQuiet(ctx context.Context, quietFor time.Duration, who string,
+	ready func(record.Round) bool) (int64, error) {
 	began := c.config.Now()
-	var since int64
+	var since, changed int64
 	var before string
 	gaveUp := false
 	err := c.rounds(ctx, func(r record.Round) bool {
 		shown := view(r.Before)
 		stopped := !ready(r)
 		if shown != view(r.After) || shown != before || stopped {
-			since = r.Start
+			since, changed = r.Start, r.End
 		}
 		before = view(r.After)
 		gaveUp = r.Start > began+quietLimit.Microseconds()
@@ -168,7 +176,7 @@ func (c *Client) waitUntilQuiet(ctx context.Context, who string, ready func(reco
 		err = fmt.Errorf("waiting for %s: not all run and are Ready, or something in default keeps changing",
 			who)
 	}
-	return err
+	return changed, err
 }
 
 // view is what two lists showed, as text to compare. A failed list compares equal to none.
