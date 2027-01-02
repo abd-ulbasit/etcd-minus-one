@@ -37,7 +37,7 @@ stand_ins() {
   export W=$T/world
   mkdir -p "$T/bin" "$TREE/lab/cluster" "$TREE/scripts"
   TREE=$(cd -P "$TREE" && pwd)
-  cp "$ROOT/lab/env.sh" "$ROOT/lab/collect.sh" "$TREE/lab/"
+  cp "$ROOT/lab/env.sh" "$ROOT/lab/collect.sh" "$ROOT/lab/search.sh" "$TREE/lab/"
   cp "$ROOT/lab/cluster/run.sh" "$ROOT/lab/cluster/common.sh" "$ROOT/lab/cluster/rules.yaml" "$TREE/lab/cluster/"
   echo "# the etcd.sh of row 7" >"$TREE/lab/cluster/etcd.sh" # run.sh only copies it
   cp "$ROOT/scripts/check-text.sh" "$TREE/scripts/"

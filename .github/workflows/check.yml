@@ -27,9 +27,11 @@ concurrency:
 # (scripts/tested-tree.sh). It always runs the mutation tests: main tries every package, a pull request
 # only those it can reach.
 # GitHub runs 20 jobs of one account at once: https://docs.github.com/en/actions/reference/limits
-# A pull request has 12 at most: check, specs and then baseline in its place, ten of mutants, and rows
-# in the place of check. That leaves room for the mutation tests of main and for rows.yml on a pull
-# request, one job each. Nothing here can hold two pull requests to one limit.
+# A pull request has 17 at most: check, specs, ten of mutants, the four of cluster and cluster-scripts
+# run first. rows then takes the place of check, and baseline that of specs. That leaves room for the
+# mutation tests of main and for rows.yml on a pull request, one job each. The twelve jobs of
+# cluster.yml, run by hand, then wait for a free place. Nothing here can hold two pull requests to one
+# limit.
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -44,6 +46,8 @@ jobs:
       baseline: ${{ steps.draft.outputs.baseline || steps.main.outputs.baseline }}
       mutants: ${{ steps.draft.outputs.mutants }}
       rows: ${{ steps.draft.outputs.rows || steps.main.outputs.rows }}
+      cluster: ${{ steps.pr.outputs.cluster }}
+      cluster-scripts: ${{ steps.pr.outputs.cluster-scripts }}
       tested: ${{ steps.main.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,6 +69,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: scripts/tested-tree.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+      # The jobs of a cluster are long, so a pull request that is ready asks too what it changed.
+      - id: pr
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: scripts/affected-outputs.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
   check:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check != 'false') }}
@@ -176,8 +188,81 @@ jobs:
             .lab/rows-*/*.log
           include-hidden-files: true # .lab starts with a dot
           retention-days: 14
+  # Break and twin of one row in a whole cluster, side by side, too short to count. Only for a pull
+  # request that is ready: a draft skips it, and gate is then red. Where nothing changed that such a
+  # run is made of or judged by, and on a commit of main, it passes with its steps left out, so that
+  # gate needs no rule of its own.
+  cluster:
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-24.04 # as in cluster.yml
+    timeout-minutes: 35
+    env:
+      NEEDED: ${{ github.event_name != 'push' && (needs.changes.result != 'success' || needs.changes.outputs.cluster != 'false') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        row: [1, 4, 5, 7]
+    steps:
+      - if: env.NEEDED != 'true'
+        run: echo "nothing that a run in a cluster is made of or judged by has changed"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.NEEDED == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.NEEDED == 'true'
+        with:
+          go-version-file: go.mod
+      # Its own limit, under that of the job, so that a hang still leaves time for the upload.
+      - if: env.NEEDED == 'true'
+        timeout-minutes: 30
+        env:
+          ROW: ${{ matrix.row }}
+          CLUSTER_QUICK: "1"
+        run: scripts/cluster-job.sh "$ROW" break twin
+      # Only what lab/collect.sh accepted is in the first folder. The second has what verdict said of it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && env.NEEDED == 'true'
+        with:
+          name: cluster-quick-failed-${{ matrix.row }}
+          path: |
+            .lab/cluster-runs/
+            .lab/cluster-verdicts/
+          include-hidden-files: true # .lab starts with a dot
+          retention-days: 14
+      # The log of a failed run A, steps of the row or judging, as in cluster.yml.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && env.NEEDED == 'true'
+        with:
+          name: cluster-quick-step-logs-${{ matrix.row }}
+          path: ${{ runner.temp }}/step-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+  # The whole test of the scripts that make a cluster, when one of them changed. Its quick part is in
+  # "make baseline".
+  cluster-scripts:
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEEDED: ${{ github.event_name != 'push' && (needs.changes.result != 'success' || needs.changes.outputs.cluster-scripts != 'false') }}
+    steps:
+      - if: env.NEEDED != 'true'
+        run: echo "no script that makes a cluster has changed"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.NEEDED == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.NEEDED == 'true'
+        with:
+          go-version-file: go.mod
+      - if: env.NEEDED == 'true'
+        run: lab/test-cluster.sh
   gate:
-    needs: [changes, check, specs, baseline, mutants, rows]
+    needs: [changes, check, specs, baseline, mutants, rows, cluster, cluster-scripts]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
