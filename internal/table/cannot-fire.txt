@@ -1,0 +1,23 @@
+# Alerts of lab/cluster/rules.yaml that can not fire in the cluster of a run: one control-plane node
+# with the system's Deployments and DaemonSets, and the objects of the row (docs/milestones/3.md).
+# The second table counts from this list and from lab/cluster/rules.yaml. An alert that is not here
+# is not said to be able to fire: "at most" is all that the counts say.
+#
+# ALERT ROWS REASON. ROWS is "all", or the rows in which it can not fire.
+KubeJobNotCompleted all no Job
+KubeJobFailed all no Job
+KubeHpaReplicasMismatch all no HorizontalPodAutoscaler
+KubeHpaMaxedOut all no HorizontalPodAutoscaler
+KubePdbNotEnoughHealthyPods all no PodDisruptionBudget
+KubePersistentVolumeErrors all no PersistentVolume
+KubeCPUQuotaOvercommit all no ResourceQuota
+KubeMemoryQuotaOvercommit all no ResourceQuota
+KubeQuotaAlmostFull all no ResourceQuota
+KubeQuotaFullyUsed all no ResourceQuota
+KubeQuotaExceeded all no ResourceQuota
+KubeStateMetricsShardingMismatch all one kube-state-metrics
+KubeStateMetricsShardsMissing all one kube-state-metrics
+KubeContainerWaiting all it waits 1 hour, longer than a run
+KubeStatefulSetReplicasMismatch 4,5,7 no StatefulSet
+KubeStatefulSetGenerationMismatch 4,5,7 no StatefulSet
+KubeStatefulSetUpdateNotRolledOut 4,5,7 no StatefulSet

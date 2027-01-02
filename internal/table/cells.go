@@ -20,6 +20,11 @@ func cell(runs []agree.Facts, of func(agree.Facts) string) string {
 	for _, run := range runs {
 		values = append(values, of(run))
 	}
+	return shared(values)
+}
+
+// shared is the value that all share, or each of them.
+func shared(values []string) string {
 	if len(slices.Compact(slices.Clone(values))) == 1 {
 		return fmt.Sprintf("%s in all %d", values[0], len(values))
 	}
