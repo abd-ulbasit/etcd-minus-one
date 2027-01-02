@@ -175,8 +175,11 @@ which reads such a watch, is not run there either. The real controllers take its
 Milestone 3 therefore does not show directly whether a watch missed a change, got one twice or got them in another order. It shows what
 the cluster made of it. The table and the README have to say so. On one API server, question 3 asks it directly.
 
-Healing is looked for in three steps, one after the other: 20 minutes, then a restart of the API server and 5 minutes, then a restart of
-the kubelet, the program that runs the Pods of a node, and 5 minutes. The API server and the kubelet each keep a copy of their own.
+Healing is looked for in three steps, one after the other: at least 20 minutes, then a restart of the API server and 5 minutes, then a
+restart of the kubelet, the program that runs the Pods of a node, and 5 minutes. The API server and the kubelet each keep a copy of their own.
+The first step counts from the last request or the end of the last stop of etcd, whichever is later, and our runs take 22 minutes for it.
+One alert of the chart, about a rollout of a StatefulSet that stands still, fires 19.5 to 20.5 minutes after the change, if Prometheus had
+read the object before. That follows from its rule and the 30 seconds between two readings. At exactly 20 minutes, luck would decide.
 The questions are answered for each step. Twins and clean runs must be yes in all three.
 `get` and `list` must agree from 30 seconds after the last request was answered, as on one API server. A restart or a stop starts no
 new wait for them. What the node runs counts from 3 minutes after the last request was answered, or after a stopped program was
