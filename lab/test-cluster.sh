@@ -14,6 +14,10 @@
 # It exists because every run in a cluster is set up by these scripts. If they were wrong without a
 # test noticing, a run could go around minus, lack half of its audit log, or leave a cluster behind.
 set -euo pipefail
+# Some plants end a shell or a program by a crash or by SIGQUIT, on purpose. On a runner of GitHub,
+# once kind has made a cluster, each then leaves a file "core" in the folder it ran in, which is this
+# repository, with the memory of the shell in it.
+ulimit -c 0
 # shellcheck source=lab/env.sh
 source "$(dirname "$0")/env.sh"
 up=$ROOT/lab/cluster/up.sh down=$ROOT/lab/cluster/down.sh
@@ -132,8 +136,15 @@ source "$ROOT/lab/test-cluster-standin-down.sh"
 source "$ROOT/lab/test-cluster-standin-unread.sh"
 # shellcheck source=lab/test-cluster-audit.sh
 source "$ROOT/lab/test-cluster-audit.sh"
+# no_core: no core file was written in this checkout since the test began.
+no_core() {
+  local found
+  found=$(find "$ROOT" -type f \( -name core -o -name 'core.[0-9]*' \) -newer "$T/began")
+  [ -z "$found" ] || bad "a core file was left: $found"
+}
 quick_all() {
   local cluster
+  : >"$T/began"
   quick
   quick_audit
   set -m # as in quick_cluster: with job control, or it would ignore SIGINT and SIGQUIT
@@ -142,6 +153,10 @@ quick_all() {
   set +m
   quick_up
   wait "$cluster" || bad "a check with the cluster of stand-ins failed"
+  no_core
+  : >"$T/core" # a plant: the check sees a file of that name
+  caught "a core file was left" no_core
+  rm "$T/core"
 }
 case "$*" in
   quick) quick_all; echo "quick checks passed"; exit 0 ;;
