@@ -26,11 +26,10 @@ concurrency:
 # A commit of main skips the jobs that a pull request passed on exactly the same files
 # (scripts/tested-tree.sh). It always runs the mutation tests: main tries every package, a pull request
 # only those it can reach.
-# Not more than eight jobs of this repository should run at once (issue 25). A pull request has seven at
-# most: check, specs and then baseline in its place, five of mutants, and rows in the place of check.
-# That leaves one for the mutation tests of main, or for rows.yml on a pull request, which runs one job
-# at a time there. A commit of main that has to run everything takes two more, for some minutes.
-# Nothing here can hold two pull requests to one limit.
+# GitHub runs 20 jobs of one account at once: https://docs.github.com/en/actions/reference/limits
+# A pull request has 12 at most: check, specs and then baseline in its place, ten of mutants, and rows
+# in the place of check. That leaves room for the mutation tests of main and for rows.yml on a pull
+# request, one job each. Nothing here can hold two pull requests to one limit.
 jobs:
   changes:
     runs-on: ubuntu-latest

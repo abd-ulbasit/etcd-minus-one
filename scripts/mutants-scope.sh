@@ -6,7 +6,7 @@
 # shellcheck disable=SC2154,SC2034 # set there and read there
 
 # Each line is one part of the CI job. They are spread by their time in CI, to stay well under the
-# limit of 20 minutes for each, which is there to end a job that hangs. The slowest, agree:negation, took
+# limit of 40 minutes for each, which is there to end a job that hangs. The slowest, agree:negation, took
 # 14 and then 15 on two machines of GitHub. agree, cluster, clusterrun, fired, questions and table are in
 # two or three shares in as many parts: cluster in one piece took its part 27 to 36 minutes, clusterrun
 # with the alerts of its run up to 37, and the job has 40.
