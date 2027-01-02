@@ -215,8 +215,14 @@ func TestWhatTheLastRoundOfTheWaitFindsCounts(t *testing.T) {
 	p.now, p.noRules = f.time, true
 	c.Prometheus = p.server.URL
 	var slept time.Duration
-	now := int64(epoch)
-	c.Now = func() int64 { return now }
+	now, asked := int64(epoch), 0
+	c.Now = func() int64 {
+		// Only a sleep moves this clock. A client that no longer sleeps would wait for it for ever.
+		if asked++; asked > 2000 {
+			now += time.Second.Microseconds()
+		}
+		return now
+	}
 	enough := errors.New("the wait is behind us")
 	c.Sleep = noEnd(func(ctx context.Context, d time.Duration) error {
 		if slept >= ruleLimit {
