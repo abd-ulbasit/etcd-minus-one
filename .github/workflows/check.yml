@@ -129,7 +129,7 @@ jobs:
       max-parallel: ${{ github.event_name == 'push' && 1 || 10 }}
       fail-fast: false
       matrix:
-        part: ["part 1 11", "part 2 11", "part 3 11", "part 4 11", "part 5 11", "part 6 11", "part 7 11", "part 8 11", "part 9 11", "part 10 11", "part 11 11", "fuzz"]
+        part: ["part 1 12", "part 2 12", "part 3 12", "part 4 12", "part 5 12", "part 6 12", "part 7 12", "part 8 12", "part 9 12", "part 10 12", "part 11 12", "part 12 12", "fuzz"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
