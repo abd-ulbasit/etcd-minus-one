@@ -73,7 +73,7 @@ rows-quick: ## any rows, 2 minutes: make rows-quick ROWS="2 5". Break and twin: 
 	@ROWS_QUICK=1 ROWS_MINUTES=2 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin)
 
 # Break, then twin: a laptop has room for one cluster. A run that a signal ended stops the second.
-cluster: ## a row in a whole cluster: make cluster ROW=4. About 70 minutes
+cluster: ## a row in a whole cluster: make cluster ROW=4. About 74 minutes
 	@$(call both,)
 
 cluster-quick: ## the same with 4 minutes for each step, which does not count: make cluster-quick ROW=4
