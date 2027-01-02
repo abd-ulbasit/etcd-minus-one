@@ -94,7 +94,7 @@ func checkOrder(t *testing.T, p played) {
 			quietSince = r.Start
 		}
 	}
-	if quietSince == 0 || ghost-quietSince < quietFor.Microseconds() {
+	if quietSince == 0 || ghost-quietSince < rowQuiet.Microseconds() {
 		t.Errorf("ghost was created %d us after the first round that showed keep", ghost-quietSince)
 	}
 }

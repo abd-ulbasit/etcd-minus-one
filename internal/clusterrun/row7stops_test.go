@@ -23,10 +23,12 @@ func TestRow7WithGhostReadyAtOnce(t *testing.T) {
 	checkStopsOfRow7(t, f, "break", p, outages, pairs)
 }
 
-// A write after ghost was Ready, as of the kubelet, starts the time without writes again.
+// A write after ghost was Ready, as of the kubelet, starts the 5 seconds without writes again. They
+// count from the write, not from the start of the round that saw it, and they are not much more.
 func TestRow7WaitsAfterALaterWriteOfGhost(t *testing.T) {
-	f, _, outages, _ := playRow7(t, "break", 0, 7_000_000)
-	if f.wroteAt == 0 || len(outages) != 2 || outages[1].Start < f.wroteAt+5_000_000 {
+	f, _, outages, _ := playRow7(t, "break", 0, 3_000_000)
+	if f.wroteAt == 0 || len(outages) != 2 || outages[1].Start < f.wroteAt+5_000_000 ||
+		outages[1].Start > f.wroteAt+8_000_000 {
 		t.Errorf("ghost was written at %d, and the stops are %+v", f.wroteAt, outages)
 	}
 }

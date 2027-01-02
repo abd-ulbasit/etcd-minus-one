@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/cluster"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
@@ -120,7 +119,7 @@ func TestRow1(t *testing.T) {
 	}
 	marker, update := p.requests[2], p.requests[3]
 	// GO comes when web-0 has been Ready and nothing has changed for 10 seconds.
-	if marker.Start < busyUntil+quietFor.Microseconds() {
+	if marker.Start < busyUntil+10_000_000 { // rows 1, 4 and 5 wait 10 seconds, as issue 127 says
 		t.Errorf("GO at %d, and web-0 was not Ready before %d", marker.Start, busyUntil)
 	}
 	// The last write of the controller before GO, seen by a round that began a little before it.
@@ -130,7 +129,7 @@ func TestRow1(t *testing.T) {
 			wrote = w.Confirmed
 		}
 	}
-	if marker.Start < wrote+(quietFor-time.Second).Microseconds() {
+	if marker.Start < wrote+9_000_000 {
 		t.Errorf("GO at %d, and the controller wrote at %d", marker.Start, wrote)
 	}
 	between := slices.ContainsFunc(p.rounds, func(r record.Round) bool {

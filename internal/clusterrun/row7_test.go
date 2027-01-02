@@ -56,6 +56,8 @@ func playRow7(t *testing.T, variant string, readyAfter, writtenAgain int64) (*fa
 			if f.time() >= ghostAt+readyAfter {
 				// The kubelet writes the status once more, some time after ghost was Ready.
 				if writtenAgain > 0 && f.wroteAt == 0 && f.time() >= ghostAt+readyAfter+writtenAgain {
+					// The get takes 2 seconds, so the write comes well after its round began.
+					f.sleep(context.Background(), 2*time.Second)
 					annotations := f.pods[ghost]["metadata"].(map[string]any)["annotations"].(map[string]string)
 					f.pods[ghost], f.wroteAt = f.object("Pod", ghost, annotations), f.time()
 				}

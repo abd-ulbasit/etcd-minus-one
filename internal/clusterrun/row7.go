@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
@@ -24,6 +25,9 @@ const (
 	ghost = "ghost" // the Pod of row 7
 	// updates of the object of the row put the revision of ghost well above that of the copy.
 	updates = 5
+	// writeGap is how long nobody writes in default before a stop (issue 127). The rows before use
+	// twice that before they begin: here every second counts towards the 4 minutes.
+	writeGap = 5 * time.Second
 	// ghostLimit is how long ghost has to be Ready, and backLimit how long after etcd.sh a get and
 	// a list have to succeed.
 	ghostLimit = time.Minute
@@ -45,10 +49,7 @@ func (c *Client) row7(ctx context.Context) (record.Request, error) {
 	if _, err := c.create(ctx, object.Resource, object.Name, ""); err != nil {
 		return none, err
 	}
-	// Before a stop nothing may be written in default, so that no write overlaps it. The issue wants
-	// 5 seconds. waitQuiet wants 10 without a change, whoever wrote, in what we look at: the Pods and,
-	// of the ConfigMaps, count. Those are the objects that we write in this row.
-	if err := c.waitQuiet(ctx, keep); err != nil {
+	if err := c.waitBeforeStop(ctx, keep); err != nil {
 		return none, err
 	}
 	stops := c.config.Variant != Clean
@@ -73,10 +74,22 @@ func (c *Client) row7(ctx context.Context) (record.Request, error) {
 		return last, nil
 	}
 	// The last writes were not ours: the kubelet's, which made ghost Ready, and any after those.
-	if err := c.waitQuiet(ctx, keep, ghost); err != nil {
+	if err := c.waitBeforeStop(ctx, keep, ghost); err != nil {
 		return none, err
 	}
 	return last, c.putBack(ctx)
+}
+
+// waitBeforeStop makes rounds until the Pods run and nothing has changed, whoever wrote, in what we
+// look at: the Pods and, of the ConfigMaps, count, the objects that this row writes. Then it waits
+// until writeGap has passed since anything that changed can have been written, so that no write
+// overlaps the stop.
+func (c *Client) waitBeforeStop(ctx context.Context, pods ...string) error {
+	changed, err := c.waitUntilQuiet(ctx, writeGap, strings.Join(pods, " and "), allRun(pods))
+	if err != nil {
+		return err
+	}
+	return c.config.Sleep(ctx, writeGap-time.Duration(c.config.Now()-changed)*time.Microsecond)
 }
 
 // past says whether more than the limit lies between began and now, both in microseconds.
