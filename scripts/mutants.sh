@@ -17,7 +17,7 @@ set -euo pipefail
 # call that a failure ("context deadline exceeded", https://github.com/golang/go/issues/75804). Each is
 # more than 30 seconds gave on any machine of GitHub in the four runs that were looked at. The one of
 # kinds is less: it took about 20 seconds for each of its three readers in one run there. They are tiny.
-fuzzed=("record 2000000x" "breaks 500000x" "kinds 1000000x")
+fuzzed=("record 2000000x" "breaks 500000x" "kinds 1000000x" "fits 1000000x")
 
 gremlins_version=v0.6.0
 # The test run of a mutant may take this many times the test run of the unchanged package.

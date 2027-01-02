@@ -18,7 +18,7 @@ parts=(
   "record storejudge runfolder follow rows kinds"
   "fired:rest"
   "fired:negation"
-  "questions:negation breaks"
+  "questions:negation breaks fits"
   "agree:others runshape"
   "table:negation situation clusterverdict"
   "table:rest cluster:rest"

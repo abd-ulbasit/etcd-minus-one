@@ -27,7 +27,7 @@ func (s *story) checkAsked(variant fired.Variant, got []fired.Got) error {
 	if err != nil {
 		return err
 	}
-	asked, err := firstAsked(s.files.Audit, ghost)
+	asked, err := GhostAsked(s.files.Audit)
 	if err != nil {
 		return err
 	}
@@ -50,6 +50,12 @@ func (s *story) checkAsked(variant fired.Variant, got []fired.Got) error {
 			"at %d, revision %d left at %d", ghost, asked, created.calls[0].told.Revision, released)
 	}
 	return nil
+}
+
+// GhostAsked is when a node first asked for ghost of row 4, as the rule of the row reads it. Package
+// fits prints how long before the release that was, so that there is one reading of it.
+func GhostAsked(events []record.AuditEvent) (int64, error) {
+	return firstAsked(events, object{record.ResourceConfigMaps, "ghost"})
 }
 
 // firstAsked is the start of the first watch of the object, with its first contents, that a node

@@ -264,14 +264,15 @@ fuzz_test() {
   printf 'package %s\n\nimport "testing"\n\nfunc FuzzIt(f *testing.F) {\n\tf.Add([]byte("a"))\n\tf.Fuzz(func(t *testing.T, b []byte) { %s })\n}\n' \
     "$1" "$2" >"$dir/internal/$1/fuzz_test.go"
 }
-for name in record breaks kinds; do
+for name in record breaks kinds fits; do
   mkdir -p "$dir/internal/$name" && echo "package $name" >"$dir/internal/$name/p.go"
 done
 export MUTANTS_FUZZCOUNT=20000x
 expect fail 'record: no fuzz test' fuzz
-fuzz_test record '' && fuzz_test breaks '' && fuzz_test kinds ''
+fuzz_test record '' && fuzz_test breaks '' && fuzz_test kinds '' && fuzz_test fits ''
 expect pass 'ok[[:space:]]+tmp/internal/breaks' fuzz
 expect pass 'ok[[:space:]]+tmp/internal/kinds' fuzz
+expect pass 'ok[[:space:]]+tmp/internal/fits' fuzz
 MUTANTS_FUZZCOUNT=100x expect fail 'FuzzIt tried [0-9]+ inputs, want at least' fuzz
 MUTANTS_FUZZCOUNT=30s expect fail 'record: fuzz for a count such as 20000x, not for 30s' fuzz
 fuzz_test breaks 't.Error("planted")'
