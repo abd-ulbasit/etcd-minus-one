@@ -208,6 +208,29 @@ func TestTheWaitIsOverAtItsLimitAndNotAfter(t *testing.T) {
 	}
 }
 
+// The last round of the wait counts: when it finds both, the row begins.
+func TestWhatTheLastRoundOfTheWaitFindsCounts(t *testing.T) {
+	f, c := whole(t)
+	p := newProm(t)
+	p.now, p.noRules = f.time, true
+	c.Prometheus = p.server.URL
+	var slept time.Duration
+	now := int64(epoch)
+	c.Now = func() int64 { return now }
+	enough := errors.New("the wait is behind us")
+	c.Sleep = noEnd(func(ctx context.Context, d time.Duration) error {
+		if slept >= ruleLimit {
+			return enough // the first sleep after the wait
+		}
+		slept, now = slept+d, now+d.Microseconds()
+		p.noRules = slept < ruleLimit
+		return f.sleep(ctx, d)
+	})
+	if err := play(c); !errors.Is(err, enough) {
+		t.Errorf("error %v", err)
+	}
+}
+
 // Between two questions less than settle apart there is no new time to read.
 func TestNoTimeToReadIsNotAsked(t *testing.T) {
 	p := newProm(t)
