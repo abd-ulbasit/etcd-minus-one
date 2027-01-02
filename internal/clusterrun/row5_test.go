@@ -4,6 +4,8 @@ package clusterrun
 
 import (
 	"context"
+	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -104,6 +106,38 @@ func waitForTheFirstPatch(apps *controller, config *Config) {
 			}
 		}
 		return sleep(ctx, d)
+	}
+}
+
+// A slow machine may have the answer of a patch before it asks whether the patch was sent. It was
+// sent all the same. The wait runs many times: one that can pick either would be right some times.
+func TestAPatchThatIsAnsweredAtOnceWasSent(t *testing.T) {
+	c := &Client{config: Config{Now: func() int64 { return 7 }}}
+	for run := range 100 {
+		patch := c.sendAhead(func(started func()) (record.Request, error) {
+			started()
+			return record.Request{Name: "web"}, nil
+		})
+		for len(patch.done) == 0 {
+			runtime.Gosched()
+		}
+		if at, sent := patch.sentAt(); !sent || at != 7 {
+			t.Fatalf("run %d: sent %v at %d, want sent at 7", run, sent, at)
+		}
+		if first := <-patch.done; first.q.Name != "web" || first.err != nil {
+			t.Fatalf("run %d: the answer is %+v", run, first)
+		}
+	}
+}
+
+func TestAPatchThatFailedBeforeItWasSent(t *testing.T) {
+	refused := errors.New("no body")
+	patch := new(Client).sendAhead(func(func()) (record.Request, error) { return record.Request{}, refused })
+	if at, sent := patch.sentAt(); sent {
+		t.Fatalf("sent at %d, want not sent", at)
+	}
+	if first := <-patch.done; first.err != refused {
+		t.Errorf("error %v, want %v", first.err, refused)
 	}
 }
 
