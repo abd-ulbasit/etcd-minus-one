@@ -201,6 +201,17 @@ func TestRow7EndsAtARefusal(t *testing.T) {
 		"create configmaps count": func(f *fakeNode, _ *Config) { f.life.refused = "count" },
 		"update configmaps count": func(f *fakeNode, _ *Config) { f.life.refused = "patch count" },
 		"create pods ghost":       func(f *fakeNode, _ *Config) { f.life.refused = ghost },
+		// Somebody writes ghost all the time.
+		"waiting for keep and ghost": func(f *fakeNode, _ *Config) {
+			f.fault = func(what string, _ http.ResponseWriter) bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if what == "LIST pods" && f.pods[ghost] != nil {
+					f.pods[ghost] = f.object("Pod", ghost, map[string]string{"em1/w1": ""})
+				}
+				return false
+			}
+		},
 		"stopping etcd for put-back-now": func(_ *fakeNode, c *Config) {
 			run := c.Execute
 			c.Execute = func(ctx context.Context, out, said io.Writer, name string, args ...string) error {

@@ -25,8 +25,10 @@ echo $((looks + 1)) >"$EM1_NODE/looks"
 exit 0
 `
 
-// The mv of this node ends the script, once, right after it moved the folder of etcd away.
+// The mv of this node ends the script, once, right after it moved the folder of etcd away. It notes
+// when the manifest goes back while the folder is not there: etcd would begin with an empty one.
 const fakeMv = `#!/bin/sh
+case "$2" in */manifests/etcd.yaml) [ -e "$EM1_NODE/var/lib/etcd" ] || echo "$*" >>"$EM1_NODE/early" ;; esac
 /bin/mv "$@"
 case "$2" in *replaced) [ ! -e "$EM1_NODE/cut" ] || { rm "$EM1_NODE/cut"; exit 1; } ;; esac
 `
@@ -95,7 +97,7 @@ func (n node) etcd(args ...string) error {
 		n.t.Errorf("after %q the manifest is away", args)
 	}
 	if n.has("early") {
-		n.t.Errorf("%q copied while etcd may have run", args)
+		n.t.Errorf("%q touched the folder while etcd may have run", args)
 	}
 	return err
 }
@@ -174,6 +176,19 @@ func TestAPutBackCutBetweenItsMoves(t *testing.T) {
 	n.write("cut", "")
 	if err := n.etcd("put-back", "old"); err == nil || !n.has("var/lib/etcd/first") {
 		t.Errorf("error %v, and etcd starts without its folder", err)
+	}
+}
+
+// A put back of now that was cut left its copy. A second one would put that back, which is older.
+func TestNoSecondCopyOfNow(t *testing.T) {
+	n := newNode(t)
+	n.write("cut", "")
+	if err := n.etcd("put-back", "now"); err == nil {
+		t.Error("it was cut, and there is no error")
+	}
+	n.write("var/lib/etcd/later", "later")
+	if err := n.etcd("put-back", "now"); err == nil || !n.has("var/lib/etcd/later") {
+		t.Errorf("error %v, and the older copy is in place", err)
 	}
 }
 

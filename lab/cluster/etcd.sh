@@ -25,14 +25,15 @@ fail() { echo "etcd.sh: $1" >&2; exit 1; }
 case $* in
   copy) [ ! -e "$copy" ] || fail "there is a copy already" ;;
   "put-back old") [ -d "$copy" ] || fail "there is no copy to put back" ;;
-  "put-back now") ;;
+  "put-back now") [ ! -e "$copy_now" ] || fail "there is a copy of now already" ;;
   *) fail "usage: etcd.sh copy | put-back old | put-back now" ;;
 esac
 [ "$*" = copy ] || [ ! -e "$replaced" ] || fail "a copy was put back already"
 [ -e "$manifest" ] || fail "there is no manifest of etcd"
 
-# The manifest goes back on every way out, and only with a whole folder there. A signal can come
-# after the folder was moved away and before the copy has its name.
+# The manifest goes back when the script ends, also after a failure or one signal, and only with a
+# whole folder there: a signal can come after the folder was moved away and before the copy has its
+# name. A kill leaves the manifest away. The client kills after 3 minutes, and the run then ends.
 back() {
   [ -e "$data" ] || [ ! -e "$replaced" ] || mv "$replaced" "$data"
   [ ! -e "$away" ] || mv "$away" "$manifest"

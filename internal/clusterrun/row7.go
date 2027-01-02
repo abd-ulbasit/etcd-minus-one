@@ -46,8 +46,8 @@ func (c *Client) row7(ctx context.Context) (record.Request, error) {
 		return none, err
 	}
 	// Before a stop nothing may be written in default, so that no write overlaps it. The issue wants
-	// 5 seconds. waitQuiet wants 10 without a change in the lists of Pods and ConfigMaps, which are
-	// all that the judge holds against a stop in this row, whoever wrote.
+	// 5 seconds. waitQuiet wants 10 without a change, whoever wrote, in what we look at: the Pods and,
+	// of the ConfigMaps, count. Those are the objects that we write in this row.
 	if err := c.waitQuiet(ctx, keep); err != nil {
 		return none, err
 	}
