@@ -19,7 +19,9 @@ An attempt is one start of the workflow on `main`. "Re-run" on GitHub makes no e
 
 Every start on `main` is listed here with its link and what came of it, also one that was cancelled or broke off.
 
-No attempt yet.
+- [2027-01-02](https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/53288077099), commit 45a2567. Whole. All twelve jobs said "fits" and took 37 to 38 minutes. All 36 runs were accepted, each with an answer about alerts, and `verdict agree` accepted each of the four rows. Before it, `check.yml` by hand was green on that commit (run 53281754015). When this was written, nobody had looked at what the runs showed.
+
+A start that left no run folder says so at the end of its line, in the words "It left no run folder." Only links to attempts and trials stand in this section: a script holds them against the list of the table.
 
 Trials of full length, which are no evidence:
 
