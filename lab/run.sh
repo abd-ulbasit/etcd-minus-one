@@ -86,7 +86,7 @@ stop_group() {
   if kill -- "-$1" 2>/dev/null; then
     for _ in $(seq 300); do kill -0 -- "-$1" 2>/dev/null || break; sleep 0.1; done
     if kill -9 -- "-$1" 2>/dev/null; then
-      echo "process group $1 did not stop on SIGTERM and was killed" >&2
+      say "process group $1 did not stop on SIGTERM and was killed"
       status=1
     fi
   fi
@@ -99,7 +99,8 @@ etcd_started="" # set once etcd has been up
 cleanup() {
   local status=$? i server
   trap '' HUP INT TERM
-  : >"$RUN/stopping" # from here on apiserver.sh and etcd.sh start nothing
+  trap '' PIPE; echo >/dev/null # no message may end this, nor one that failed before: see say
+  : >"$RUN/stopping" || true # from here on the server scripts start nothing; the folder may be gone
   # Newest first. The command goes before the servers because it may be restarting one, and then
   # whichever server runs after that is the one to stop.
   for ((i = ${#pids[@]} - 1; i >= 0; i--)); do
@@ -112,7 +113,7 @@ cleanup() {
   done
   # A wanted stop removes the pid file, so a number left there without its process is a server that died.
   if [ -f "$RUN/apiserver.pid" ] && ! kill -0 "$(cat "$RUN/apiserver.pid")" 2>/dev/null; then
-    echo "kube-apiserver ended before the run did" >&2
+    say "kube-apiserver ended before the run did"
     [ "$status" -ne 0 ] || status=1
   fi
   "$ROOT/lab/apiserver.sh" stop || status=1
@@ -120,23 +121,23 @@ cleanup() {
   # without them, or without the end line of its log, the run proves nothing.
   if [ -n "$minus" ]; then
     if ! kill -0 "$minus" 2>/dev/null; then
-      echo "minus ended before the run did" >&2
+      say "minus ended before the run did"
       [ "$status" -ne 0 ] || status=1
     fi
     stop_group "$minus" || status=1
     if [ "$ended" -ne 0 ]; then
-      echo "minus ended with status $ended" >&2
+      say "minus ended with status $ended"
       [ "$status" -ne 0 ] || status=1
     fi
   fi
   # No pid file: etcd.sh stopped it, or a later start failed. A dead etcd is for "stop" to say.
   if [ -n "$etcd_started" ] && [ ! -f "$RUN/etcd.pid" ]; then
-    echo "etcd was stopped and not started again before the run ended" >&2
+    say "etcd was stopped and not started again before the run ended"
     [ "$status" -ne 0 ] || status=1
   fi
   "$ROOT/lab/etcd.sh" stop || [ "$status" -ne 0 ] || status=1
   rm "$lock"
-  [ "$status" -eq 0 ] || echo "failed: logs are in .lab/$RUN_NAME" >&2
+  [ "$status" -eq 0 ] || say "failed: logs are in .lab/$RUN_NAME"
   exit "$status"
 }
 trap cleanup EXIT
