@@ -150,6 +150,8 @@ func (c *Client) stopEtcd(ctx context.Context, what string, args ...string) erro
 		return err
 	}
 	outage.Ready = c.config.Now()
+	// etcd was away: what a Lease and the kubelet say about that time is not asked.
+	c.stops = append(c.stops, stop{start: outage.Start, end: outage.Ready})
 	return errors.Join(c.config.Out.Add(outage), c.config.Out.Add(pair))
 }
 
