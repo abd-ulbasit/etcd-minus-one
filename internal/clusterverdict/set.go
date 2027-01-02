@@ -17,17 +17,17 @@ import (
 const allRuns = 3 * agree.PerVariant
 
 // Agree judges every folder again from its raw files and gives the verdict on the row with this
-// number.
-func Agree(number int, dirs []string) Row {
+// number. rulesDir holds the alert rules: without them no row is accepted.
+func Agree(number int, dirs []string, rulesDir string) Row {
 	var runs []Run
 	for _, dir := range dirs {
 		runs = append(runs, Judge(dir))
 	}
-	return combine(number, runs)
+	return combine(number, runs, rulesDir)
 }
 
 // combine is what the nine runs must show together.
-func combine(number int, runs []Run) Row {
+func combine(number int, runs []Run, rulesDir string) Row {
 	row := Row{Row: number, Runs: runs}
 	if len(runs) != allRuns {
 		row.refuse("rule: a row has nine folders: found %d, want %d", len(runs), allRuns)
@@ -43,6 +43,13 @@ func combine(number int, runs []Run) Row {
 	row.checkCommits()
 	row.checkSame()
 	row.Disagreements = disagreements(runs)
+	row.whoNoticed(rulesDir)
+	// What each run raised is compared now. It stays in the file of the run: nine times some 900
+	// lines would be most of the file of the row.
+	row.Runs = slices.Clone(row.Runs)
+	for i := range row.Runs {
+		row.Runs[i].Signals = nil
+	}
 	row.Accepted = len(row.Refusals) == 0
 	return row
 }
