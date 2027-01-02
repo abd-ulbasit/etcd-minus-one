@@ -2,6 +2,7 @@
 # Check lab/cluster/up.sh and down.sh.
 # Usage: lab/test-cluster.sh        on real clusters: needs Docker, Go, jq and about 10 minutes
 #        lab/test-cluster.sh quick  what needs only jq, with stand-ins for the rest: "make baseline" runs it
+# Do not start the quick one with "&" from a script: SIGINT is then ignored, and a check of it fails.
 # The whole of it is not part of "make check" or "make baseline". It makes and removes clusters
 # named em1-tc-*, and one container that stands for another project's. Volumes are compared before and
 # after, so nothing else should make Docker volumes meanwhile. The whole of it may remove the
@@ -153,6 +154,7 @@ quick_all() {
   set +m
   quick_up
   wait "$cluster" || bad "a check with the cluster of stand-ins failed"
+  "$ROOT/lab/test-cluster-run.sh" # lab/cluster/run.sh, with stand-ins for up.sh and down.sh
   no_core
   : >"$T/core" # a plant: the check sees a file of that name
   caught "a core file was left" no_core
