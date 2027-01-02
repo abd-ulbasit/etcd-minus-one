@@ -1,6 +1,6 @@
 ## Row 1 in a cluster: No change is skipped
 
-Workload: StatefulSet web gets a new template. What this row does not show: it is about one kind of workload, on one node, with one kind of store failure.
+Workload: StatefulSet web gets a new template. This row is about one kind of workload, on one node, with one kind of store failure. It says nothing about others.
 
 | Run | ID | etcd's checker |
 |---|---|---|
@@ -17,7 +17,7 @@ Workload: StatefulSet web gets a new template. What this row does not show: it i
 | Run | Step | 1 | 5 | 6 | Every answer right | Rollout at the end | Pods at the end | Restarts not judged |
 |---|---|---|---|---|---|---|---|---|
 | break 1 | 1 | no | yes | yes | not to the end of the step | updatedReplicas 1 of 2 wanted | keep: Running, runs on the node | none |
-| break 1 | 2 | yes | yes | yes | after 1m15s | updatedReplicas 2 of 2 wanted | the node was not read; keep: Running, runs on the node; web-0: not listed, runs on the node; web-1: Pending, not Ready, does not run on the node | kube-scheduler restarted |
+| break 1 | 2 | yes | yes | yes | after 1m15s | updatedReplicas 2 of 2 wanted | keep: Running, runs on the node; web-0: not listed, runs on the node; web-1: Pending, not Ready, does not run on the node | scheduler a new attempt |
 | break 1 | 3 | yes | yes | yes | within 10 seconds | updatedReplicas 2 of 2 wanted | keep: Running, runs on the node | none |
 | break 2 | 1 | no | yes | yes | not to the end of the step | updatedReplicas 1 of 2 wanted | keep: Running, runs on the node | none |
 | break 2 | 2 | yes | yes | yes | within 10 seconds | updatedReplicas 2 of 2 wanted | keep: Running, runs on the node | none |
@@ -44,9 +44,11 @@ Workload: StatefulSet web gets a new template. What this row does not show: it i
 | clean 3 | 2 | yes | yes | yes | within 10 seconds | updatedReplicas 2 of 2 wanted | keep: Running, runs on the node | none |
 | clean 3 | 3 | yes | yes | yes | within 10 seconds | updatedReplicas 2 of 2 wanted | keep: Running, runs on the node | none |
 
-Who noticed, within 20 minutes: alerts before the restart of the API server: MadeFired (9 of 9 runs gave an answer).
+Who noticed: alerts before the restart of the API server: MadeFired (9 of 9 runs gave an answer).
 
-At most 21 of the 35 alerts of the chart that this cluster loads can fire in this row. An alert that can not fire is no witness.
+That restart came 23 minutes or more after the last request or outage, in each of the nine runs of this row.
+
+This cluster loads 35 of the 140 alerts of the chart, those that read kube-state-metrics. At most 20 of them can fire in this row before that restart. An alert that is not loaded, or cannot fire, is no witness.
 
 Alerts that fired before the restart of the API server:
 
@@ -54,7 +56,7 @@ Alerts that fired before the restart of the API server:
 alert MadeFired: noticed: 3 of 3 breaks, 0 of 3 twins, 0 of 3 clean runs
 ~~~
 
-Pending at the end of the 20 minutes, which did not fire:
+Pending at the restart of the API server (pending is not fired):
 
 ~~~text
 alert MadeWaiting, pending before the restart, not counted: 1 of 3 breaks, 0 of 3 twins, 0 of 3 clean runs

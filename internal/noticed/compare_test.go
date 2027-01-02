@@ -267,7 +267,7 @@ func TestCompareClusterWantsThreeOfEach(t *testing.T) {
 
 func TestClusterNote(t *testing.T) {
 	for _, said := range []string{"first request", "restart of the API server", "Pending", "no answer", "Gauges",
-		"recording rule", "after a restart", "pending at the restart", "at least 20 minutes after the last request"} {
+		"recording rule", "after a restart", "pending at the restart"} {
 		if !strings.Contains(ClusterNote(), said) {
 			t.Errorf("the note does not speak of %q: %s", said, ClusterNote())
 		}

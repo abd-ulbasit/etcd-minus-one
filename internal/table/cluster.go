@@ -45,6 +45,9 @@ func clusterTable(dirs []string, loadedRules string, judgeRow clusterJudge) (str
 	if err != nil {
 		return "", err
 	}
+	if err := againstTheRuns(judged, counts); err != nil {
+		return "", err
+	}
 	return clusterMarkdown(judged, counts), nil
 }
 

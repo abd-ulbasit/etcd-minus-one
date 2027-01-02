@@ -8,6 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"strings"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/agree"
 )
@@ -33,6 +36,9 @@ func writeClusterTable(read clusterReader, args []string, stderr io.Writer) int 
 	var err error
 	quiet := quietly(func() { text, err = read(set.Args(), *rules, *loaded) })
 	if err = errors.Join(quiet, err); err == nil {
+		err = onlyItsOwn(*file, text)
+	}
+	if err == nil {
 		err = publish(*file, text)
 	}
 	if err != nil {
@@ -41,4 +47,21 @@ func writeClusterTable(read clusterReader, args []string, stderr io.Writer) int 
 	}
 	fmt.Fprintf(stderr, "wrote %s\n", *file)
 	return agree.ExitOK
+}
+
+// onlyItsOwn says that the file at path may be replaced by text: there is none, or it begins with the
+// same line. So a wrong -o can not put the second table over the first one, docs/TABLE.md.
+func onlyItsOwn(path, text string) error {
+	old, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("looking at the file that the table would replace: %w", err)
+	}
+	head, _, _ := strings.Cut(text, "\n")
+	if first, _, _ := strings.Cut(string(old), "\n"); first != head {
+		return fmt.Errorf("%s holds something else than this table: it does not begin with %q", path, head)
+	}
+	return nil
 }

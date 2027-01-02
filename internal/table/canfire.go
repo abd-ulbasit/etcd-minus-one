@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/abd-ulbasit/etcd-minus-one/internal/clusterverdict"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
 )
 
@@ -20,8 +21,14 @@ var cannotFire string
 
 var loadedAlert = regexp.MustCompile(`(?m)^\s*- alert:\s*(\S+)`)
 
-// alertCounts is what the table says about the loaded alerts of one row.
-type alertCounts struct{ loaded, canFire int }
+// alertCounts is what the table says about the loaded alerts of one row. never has those that cannot
+// fire in it, each with its reason.
+type alertCounts struct {
+	loaded int
+	never  map[string]string
+}
+
+func (c alertCounts) canFire() int { return c.loaded - len(c.never) }
 
 // countCanFire reads the rules that a cluster loads from the file at path, and counts for each row
 // those that the list does not name. Our own rule, which fires all the time, is not counted.
@@ -32,7 +39,7 @@ func countCanFire(path string, rowNumbers []int) (map[int]alertCounts, error) {
 	}
 	var loaded []string
 	for _, found := range loadedAlert.FindAllStringSubmatch(string(text), -1) {
-		if found[1] != noticed.OwnAlert && !slices.Contains(loaded, found[1]) {
+		if found[1] != noticed.OwnAlert {
 			loaded = append(loaded, found[1])
 		}
 	}
@@ -41,7 +48,7 @@ func countCanFire(path string, rowNumbers []int) (map[int]alertCounts, error) {
 	}
 	counts := map[int]alertCounts{}
 	for _, n := range rowNumbers {
-		counts[n] = alertCounts{loaded: len(loaded), canFire: len(loaded)}
+		counts[n] = alertCounts{len(loaded), map[string]string{}}
 	}
 	return counts, takeOff(counts, loaded, cannotFire)
 }
@@ -61,8 +68,22 @@ func takeOff(counts map[int]alertCounts, loaded []string, list string) error {
 		seen[fields[0]] = true
 		for n, c := range counts {
 			if fields[1] == "all" || slices.Contains(strings.Split(fields[1], ","), fmt.Sprint(n)) {
-				c.canFire--
-				counts[n] = c
+				c.never[fields[0]] = strings.Join(fields[2:], " ")
+			}
+		}
+	}
+	return nil
+}
+
+// againstTheRuns holds the list against what was seen before the restart of the API server, which is
+// what it speaks of: an alert that fired there can fire.
+func againstTheRuns(judged []clusterverdict.Row, counts map[int]alertCounts) error {
+	for _, row := range judged {
+		for _, run := range row.Runs {
+			for _, name := range slices.Concat(run.Alerts.Fired, run.Alerts.Unanswered) {
+				if counts[row.Row].never[name] != "" {
+					return fmt.Errorf("row %d: an alert fired that cannot-fire.txt says cannot fire there", row.Row)
+				}
 			}
 		}
 	}

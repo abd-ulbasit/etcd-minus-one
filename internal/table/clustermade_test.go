@@ -26,21 +26,24 @@ var (
 	noAnswer  = clusterverdict.Answer{Verdict: clusterverdict.No, Reason: "invented"}
 )
 
-// madeRun is a run in which every answer is yes, and every step right from two seconds after it began.
+// madeRun is a run in which every answer is yes, and every step right two seconds after its change or
+// restart was over.
 func madeRun(number int, variant fired.Variant, n int) clusterverdict.Run {
 	run := clusterverdict.Run{Row: number, Variant: variant, ID: fmt.Sprintf("r%d-%s-%d", number, variant, n),
-		Accepted: true, FirstRequest: int64(1000*number + 10*order(variant) + n),
+		Accepted: true, FirstRequest: int64(1000*number + 10*order(variant) + n), LastStart: 70 * second,
+		Restarts: []clusterverdict.Restart{{What: "apiserver", Start: 1500 * second, Ready: 1560 * second},
+			{What: "kubelet", Start: 3000 * second, Ready: 3004 * second}},
 		Checker: storejudge.Result{Assumptions: storejudge.Passed, Linearization: storejudge.Passed,
 			Watch: storejudge.Passed, Serializable: storejudge.Passed, Name: "pass"}}
 	for i := range 3 {
 		from := int64(i) * 1500 * second
-		step := clusterverdict.Step{Number: i + 1, From: from, RightFrom: from + 2*second,
-			Confirmed: yesAnswer, Runs: yesAnswer, Agrees: yesAnswer,
+		step := clusterverdict.Step{Number: i + 1, From: from, Confirmed: yesAnswer, Runs: yesAnswer, Agrees: yesAnswer,
 			Pods: clusterverdict.Pods{Items: []clusterverdict.PodAtEnd{{Name: "keep", Listed: true,
 				Phase: "Running", Ready: true, Runs: true}}}}
 		if number == 1 || number == 5 {
 			step.Numbers = &record.Rollout{Wanted: 2, UpdatedReplicas: 2}
 		}
+		step.RightFrom = countsFrom(run, step) + 2*second
 		run.Steps = append(run.Steps, step)
 	}
 	return run
@@ -49,7 +52,7 @@ func madeRun(number int, variant fired.Variant, n int) clusterverdict.Run {
 // madeRow is a row that is accepted, in which nobody noticed anything.
 func madeRow(number int) clusterverdict.Row {
 	row := clusterverdict.Row{Row: number, Accepted: true, Commit: "c0ffee1", Kubernetes: "v1.37.0",
-		Etcd: "3.7.0", Alerts: noticed.AlertReport{Answered: noticed.PerVariant{3, 3, 3},
+		Etcd: "3.7.0", AlertNames: 140, Alerts: noticed.AlertReport{Answered: noticed.PerVariant{3, 3, 3},
 			HeardAfter: noticed.PerVariant{3, 3, 3}}}
 	for _, variant := range []fired.Variant{fired.Break, fired.Twin, fired.Clean} {
 		for n := 1; n <= 3; n++ {
@@ -71,11 +74,10 @@ func eventful() map[int]clusterverdict.Row {
 		s.Numbers = &record.Rollout{Wanted: 2, UpdatedReplicas: 1}
 	}
 	first := &one.Runs[0].Steps[1]
-	first.RightFrom = first.From + 75*second + second/3
-	first.Unasked = []clusterverdict.Unasked{{Program: "kube-scheduler", What: "restarted"}}
+	first.RightFrom = one.Runs[0].Restarts[0].Ready + 75*second + second/3
+	first.Unasked = []clusterverdict.Unasked{{Program: "scheduler", What: "a new attempt"}}
 	first.Pods.Items = append(first.Pods.Items, clusterverdict.PodAtEnd{Name: "web-0", Runs: true},
 		clusterverdict.PodAtEnd{Name: "web-1", Listed: true, Phase: "Pending"})
-	first.Pods.NodeUnread = "invented"
 	one.Runs[0].Checker.Name, one.Runs[0].Checker.Linearization = "Invented", storejudge.NotRun
 	one.Signals = []clusterverdict.SignalCount{
 		{Signal: clusterverdict.Signal{Kind: noticed.LogLine, Name: "W x.go:#] invented | line"},

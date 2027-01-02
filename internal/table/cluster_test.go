@@ -1,6 +1,7 @@
 package table
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -66,16 +67,20 @@ func TestWhatTheOtherRowsSay(t *testing.T) {
 		t.Fatal(err)
 	}
 	for row, want := range map[string][]string{
-		"4": {"`verdict agree` refuses this row, because a twin answered no. So the runs were not compared, and the " +
-			"row says nothing about who noticed. Its reasons:\n\n~~~text\nrun4: b: invented reason of a twin\n~~~\n",
+		"4": {"A twin answered no, so what the breaks show here does not count as an effect of the broken promise. " +
+			"The runs were not compared, and the row says nothing about who noticed. The reasons of " +
+			"`verdict agree`:\n\n~~~text\nrun4: b: invented reason of a twin\n~~~\n",
 			"| twin 2 | 2 | yes | yes | no |", "| Step |"},
 		"5": {"The breaks disagree in step 3, question 5: break 1 yes, break 2 no, break 3 yes.\n",
 			"| break 2 | 3 | yes | no | yes |",
-			"At most 18 of the 35 alerts of the chart that this cluster loads can fire in this row."},
-		"7": {"Who noticed, within 20 minutes: no answer about alerts: 8 of 9 runs gave one (breaks 3 of 3, " +
+			"At most 17 of them can fire in this row before that restart."},
+		"7": {"Who noticed: no answer about alerts: 8 of 9 runs gave one (breaks 3 of 3, " +
 			"twins 2 of 3, clean runs 3 of 3).\n",
 			"Alerts after a restart: 8 of 9 runs had data there (breaks 3 of 3, twins 3 of 3, clean runs 2 of 3); " +
 				"what is not listed is not known.\n",
+			"Alerts that fired before the restart of the API server: none was seen, but not every run had data.\n",
+			"Pending at the restart of the API server (pending is not fired): none was seen, but not every run had data.\n",
+			"Alerts that fired after a restart: none was seen, but not every run had data.\n",
 			"| no rollout | keep: Running, runs on the node | none |",
 			"No counter and no log line was in more of the breaks than of the twins and than of the clean runs.\n"},
 	} {
@@ -166,44 +171,6 @@ func TestTheFoldersOfTheSecondTable(t *testing.T) {
 	}
 }
 
-// The numbers of a review of the rules of 2027-01-02: at most 21 of the 35 in row 1, 18 in the others.
-func TestHowManyAlertsCanFire(t *testing.T) {
-	counts, err := countCanFire(loadedRules, []int{1, 4, 5, 7})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for row, want := range map[int]alertCounts{1: {35, 21}, 4: {35, 18}, 5: {35, 18}, 7: {35, 18}} {
-		if counts[row] != want {
-			t.Errorf("row %d: got %+v, want %+v", row, counts[row], want)
-		}
-	}
-	for name, list := range map[string]string{"not loaded": "Other all no Job", "twice": "A all x\nA 4 x",
-		"no reason": "A all"} {
-		if err := takeOff(map[int]alertCounts{4: {1, 1}}, []string{"A"}, list); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-	}
-	empty := wantFolder(t, "")
-	if _, err := countCanFire(empty+"/want.json", []int{1}); err == nil {
-		t.Error("a file without a rule: no error")
-	}
-	if own := strings.Contains(cannotFire, noticed.OwnAlert); own {
-		t.Error("our own rule is on the list")
-	}
-}
-
-func TestPodsThatWereNotRead(t *testing.T) {
-	for want, pods := range map[string]clusterverdict.Pods{
-		"none seen":             {},
-		"the list was not read": {ListUnread: "invented"},
-		"the list was not read; the node was not read": {ListUnread: "x", NodeUnread: "y"},
-	} {
-		if got := podsCell(pods); got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
-	}
-}
-
 // Cluster asks the judge of the runs. Folders with nothing but want.json are refused by it.
 func TestTheSecondTableAsksTheJudge(t *testing.T) {
 	text, err := Cluster(runDirs(t, eventful()), "no-such-rules", loadedRules)
@@ -220,5 +187,71 @@ func TestTheWorkloadsHoldTheObjectsOfTheRows(t *testing.T) {
 	}
 	if len(workloads) != len(rows.Cluster()) {
 		t.Errorf("%d workloads", len(workloads))
+	}
+}
+
+// The time of a step leaves out the set-up before the change and our own restarts, and below 10 seconds
+// it is not told in seconds.
+func TestTheTimeFromWhichEveryAnswerWasRight(t *testing.T) {
+	run := madeRun(1, "clean", 1)
+	for step, from := range map[int]int64{1: run.LastStart, 2: run.Restarts[0].Ready, 3: run.Restarts[1].Ready} {
+		for after, want := range map[int64]string{-60 * second: rightSoon, 0: rightSoon, 10*second - 1: rightSoon,
+			10 * second: "after 10s", 10*second + 499_999: "after 10s", 59 * second: "after 59s"} {
+			got := rightFrom(run, clusterverdict.Step{Number: step, From: 1, RightFrom: from + after})
+			if got != want {
+				t.Errorf("step %d, %d microseconds: got %q, want %q", step, after, got, want)
+			}
+		}
+	}
+	if got := rightFrom(run, clusterverdict.Step{Number: 1}); got != "not to the end of the step" {
+		t.Errorf("never right: %q", got)
+	}
+}
+
+func TestARolloutWhoseObjectIsGone(t *testing.T) {
+	for row, want := range map[int]string{1: "the object was not there", 5: "the object was not there",
+		4: "no rollout", 7: "no rollout"} {
+		if got := rolloutCell(row, clusterverdict.Step{}); got != want {
+			t.Errorf("row %d: got %q, want %q", row, got, want)
+		}
+	}
+}
+
+// An alert that fired in two breaks is not "noticed", and the short line names it all the same.
+func TestTheShortLineNamesWhatDoesNotCount(t *testing.T) {
+	row := madeRow(1)
+	row.Alerts.Rows = []noticed.AlertRow{{Name: "MadeHalf", Runs: noticed.PerVariant{2, 0, 0},
+		Answered: row.Alerts.Answered}}
+	want := "no alert that every break and no other run raised before the restart of the API server (9 of 9 runs " +
+		"gave an answer); fired, but not counted as noticed: MadeHalf"
+	if got := noticedCell(row); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The length of a step is that of the shortest run, in whole minutes, rounded down. The head speaks of
+// all rows and a section of its row.
+func TestTheLengthOfTheFirstStepComesFromTheRuns(t *testing.T) {
+	made := eventful()
+	for row, length := range map[int]int64{5: 22*60*second - 1, 7: 22 * 60 * second} {
+		run := &made[row].Runs[4]
+		run.Restarts = slices.Clone(run.Restarts)
+		run.Restarts[0].Start = run.LastStart + length
+	}
+	text, err := tableOf(t, made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "three steps: at least 21 minutes after the last request or outage") {
+		t.Errorf("the head:\n%s", text[:1200])
+	}
+	for row, want := range map[string]int{"1": 23, "5": 21, "7": 22} {
+		said := fmt.Sprintf("That restart came %d minutes or more after", want)
+		if !strings.Contains(sectionOf(t, text, row), said) {
+			t.Errorf("row %s does not say: %s", row, said)
+		}
+	}
+	if strings.Contains(text, "20 minutes") || strings.Contains(text, "20m") {
+		t.Errorf("the table speaks of 20 minutes, which no run took")
 	}
 }

@@ -16,13 +16,14 @@ import (
 func clusterSection(row clusterverdict.Row, alerts alertCounts) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n## Row %d in a cluster: %s\n\n", row.Row, promises[row.Row])
-	fmt.Fprintf(&b, "Workload: %s. What this row does not show: it is about one kind of workload, on one node, "+
-		"with one kind of store failure.\n", workloads[row.Row])
+	fmt.Fprintf(&b, "Workload: %s. This row is about one kind of workload, on one node, with one kind of store "+
+		"failure. It says nothing about others.\n", workloads[row.Row])
 	b.WriteString(disagreeing(row))
 	b.WriteString(runList(row) + stepList(row))
 	if !row.Accepted {
-		b.WriteString("\n`verdict agree` refuses this row, because a twin answered no. So the runs were not " +
-			"compared, and the row says nothing about who noticed. Its reasons:\n\n" + block(row.Refusals))
+		b.WriteString("\nA twin answered no, so what the breaks show here does not count as an effect of the broken " +
+			"promise. The runs were not compared, and the row says nothing about who noticed. The reasons of " +
+			"`verdict agree`:\n\n" + block(row.Refusals))
 		return b.String()
 	}
 	b.WriteString(alertText(row, alerts) + signalText(row))
@@ -69,8 +70,8 @@ func stepList(row clusterverdict.Row) string {
 	for _, run := range row.Runs {
 		for _, s := range run.Steps {
 			a := answers(s)
-			b.WriteString(cells(runName(row, run), fmt.Sprint(s.Number), a[0], a[1], a[2], rightFrom(s),
-				rolloutCell(s), podsCell(s.Pods), unaskedCell(s)))
+			b.WriteString(cells(runName(row, run), fmt.Sprint(s.Number), a[0], a[1], a[2], rightFrom(run, s),
+				rolloutCell(row.Row, s), podsCell(s.Pods), unaskedCell(s)))
 		}
 	}
 	return b.String()
@@ -79,8 +80,12 @@ func stepList(row clusterverdict.Row) string {
 // block puts lines that may hold anything into a code block.
 func block(lines []string) string { return "~~~text\n" + strings.Join(lines, "\n") + "\n~~~\n" }
 
-// listed is a heading and a block, or the heading and "none".
-func listed(heading string, rows []noticed.AlertRow) string {
+// listed is a heading and a block, or the heading and "none". told counts the runs that had data: what
+// none of them saw may still have been there in the others.
+func listed(heading string, rows []noticed.AlertRow, told noticed.PerVariant) string {
+	if len(rows) == 0 && told != (noticed.PerVariant{agree.PerVariant, agree.PerVariant, agree.PerVariant}) {
+		return "\n" + heading + ": none was seen, but not every run had data.\n"
+	}
 	if len(rows) == 0 {
 		return "\n" + heading + ": none.\n"
 	}
@@ -92,13 +97,23 @@ func listed(heading string, rows []noticed.AlertRow) string {
 }
 
 func alertText(row clusterverdict.Row, alerts alertCounts) string {
-	text := fmt.Sprintf("\nWho noticed, within 20 minutes: %s.\n", row.Alerts.Who())
-	text += fmt.Sprintf("\nAt most %d of the %d alerts of the chart that this cluster loads can fire in this "+
-		"row. An alert that can not fire is no witness.\n", alerts.canFire, alerts.loaded)
-	text += listed("Alerts that fired before the restart of the API server", row.Alerts.Rows)
-	text += listed("Pending at the end of the 20 minutes, which did not fire", row.Alerts.Pending)
+	text := fmt.Sprintf("\nWho noticed: %s.\n", row.Alerts.Who())
+	text += fmt.Sprintf("\nThat restart came %d minutes or more after the last request or outage, in each of the "+
+		"nine runs of this row.\n", watchedMinutes(row))
+	text += fmt.Sprintf("\nThis cluster loads %d of the %d alerts of the chart, those that read "+
+		"kube-state-metrics. At most %d of them can fire in this row before that restart. An alert that is not "+
+		"loaded, or cannot fire, is no witness.\n", alerts.loaded, row.AlertNames, alerts.canFire())
+	text += listed("Alerts that fired before the restart of the API server", row.Alerts.Rows, row.Alerts.Answered)
+	text += listed("Pending at the restart of the API server (pending is not fired)", row.Alerts.Pending,
+		row.Alerts.Answered)
+	for _, r := range row.Alerts.Pending {
+		if why := alerts.never[r.Name]; why != "" {
+			text += "\n" + r.Name + " cannot fire in this row before that " +
+				"restart, however long it is pending: " + why + ".\n"
+		}
+	}
 	text += "\n" + strings.ToUpper(row.Alerts.AfterRestart()[:1]) + row.Alerts.AfterRestart()[1:] + ".\n"
-	return text + listed("Alerts that fired after a restart", row.Alerts.After)
+	return text + listed("Alerts that fired after a restart", row.Alerts.After, row.Alerts.HeardAfter)
 }
 
 // signalText lists the counters and log lines, and for a counter the alerts of the whole chart that

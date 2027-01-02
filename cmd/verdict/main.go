@@ -38,8 +38,9 @@ A folder whose want.json says "cluster" is of a whole cluster. Its verdict is JS
 and that of a row needs -rules too: the folder of the pinned chart that lab/fetch.sh rules makes,
 not lab/cluster.
 table and stop-rule take the folders of all nine rows. table replaces FILE.
-cluster-table takes the 36 folders of the four rows of a cluster and replaces FILE. -loaded is the
-file of the alert rules that a cluster loads, lab/cluster/rules.yaml.
+cluster-table takes the 36 folders of the four rows of a cluster and replaces FILE, which must be
+new or hold this table, so never that of "table". -loaded is the file of the alert rules that a
+cluster loads, lab/cluster/rules.yaml.
 `
 
 // verdict does what the arguments say and returns the exit code.
