@@ -43,7 +43,7 @@ func parse(args []string, out io.Writer) (setup, error) {
 	text := func(into *string, name, usage string) {
 		once(f, name, usage, func(value string) error { *into = value; return nil })
 	}
-	text(&row, "row", "the row whose steps to do: 1 or 4")
+	text(&row, "row", "the row whose steps to do: 1, 4 or 5")
 	text(&s.run.ID, "run", "ID of this run, as minus was given it")
 	text(&s.config.Dir, "out", "folder for the files")
 	text(&s.config.Image, "image", "the node's pause image, for every Pod")

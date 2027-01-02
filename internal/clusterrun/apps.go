@@ -88,11 +88,21 @@ func (c *Client) createWorkload(ctx context.Context, resource string) (record.Re
 
 // setTemplate rolls the object to a new template: a merge patch of the mark of the object and of
 // the mark of the template. A Pod of the new template carries the latter.
-func (c *Client) setTemplate(ctx context.Context, resource string) (record.Request, error) {
+func (c *Client) setTemplate(ctx context.Context, resource string, started func()) (record.Request, error) {
 	mark := c.nextMark(resource, appName)
 	patch := map[string]any{"metadata": map[string]any{"annotations": annotated(mark)},
 		"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{
 			"annotations": map[string]any{templateMark: mark}}}}}
 	return c.write(ctx, record.Request{Op: record.OpUpdate, Resource: resource, Name: appName, Mark: mark},
+		http.MethodPatch, collection(resource)+"/"+appName, patch, started)
+}
+
+// setReplicas asks, as another client, for that many Pods: a merge patch of the mark of the object
+// and of the replicas. It leaves the template alone.
+func (c *Client) setReplicas(ctx context.Context, resource string, replicas int) (record.Request, error) {
+	mark := c.nextMark(resource, appName)
+	patch := map[string]any{"metadata": map[string]any{"annotations": annotated(mark)},
+		"spec": map[string]any{"replicas": replicas}}
+	return c.write(ctx, record.Request{Who: other, Op: record.OpUpdate, Resource: resource, Name: appName, Mark: mark},
 		http.MethodPatch, collection(resource)+"/"+appName, patch, nil)
 }

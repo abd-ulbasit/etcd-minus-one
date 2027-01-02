@@ -32,5 +32,5 @@ func (c *Client) row1(ctx context.Context) (record.Request, error) {
 	if _, err := c.create(ctx, record.ResourceConfigMaps, marker, ""); err != nil {
 		return none, err
 	}
-	return c.setTemplate(ctx, record.ResourceStatefulSets)
+	return c.setTemplate(ctx, record.ResourceStatefulSets, nil)
 }
