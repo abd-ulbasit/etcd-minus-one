@@ -283,6 +283,9 @@ var countCases = []rowCase{
 		[]string{"the patch of configmaps count at 8000000"}},
 	{"an update during the first stop", 7, fired.Break, counted(fired.Break, 6, 11, 13, 13.5, 14, 14.5),
 		[]string{"the patch of configmaps count at 12000000"}},
+	// etcd may have taken it before it stopped, and then the copy has it.
+	{"an update that began in the first stop and ended after it", 7, fired.Break, counted(fired.Break, 6, 11.95, 13, 13.5, 14, 14.5),
+		[]string{"the patch of configmaps count at 12950000"}},
 	{"an update after ghost", 7, fired.Break, counted(fired.Break, 6, 12.5, 13, 13.5, 14, 16),
 		[]string{"the patch of configmaps count at 17000000"}},
 	{"an update that ends after ghost was asked for", 7, fired.Twin, counted(fired.Twin, 6, 12.5, 13, 13.5, 14, 14.95),
