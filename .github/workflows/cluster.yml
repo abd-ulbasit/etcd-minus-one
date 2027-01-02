@@ -1,0 +1,123 @@
+# The evidence runs of rows 1, 4, 5 and 7 in a whole cluster: break, twin and clean of a row side by
+# side, each row three times, in twelve jobs at once, then judged row by row by "verdict agree". Started
+# by hand, on main only, and only a first attempt counts. The job rows-in-a-cluster of check.yml makes
+# short runs for pull requests.
+#
+# The log of this workflow is public. It has times, what the machines had left, and of each row the one
+# line of "verdict agree". A job is red when a run was not taken or the machine was too full. The runs
+# of a job that did not say "fits" are uploaded as not-evidence and are not judged.
+name: cluster
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          REF: ${{ github.ref }}
+        run: '[ "$REF" = refs/heads/main ] || { echo "evidence runs are made on main only, not on $REF" >&2; exit 1; }'
+  run:
+    needs: ref
+    # By name, so that all twelve have the same one: break, twin and clean of every row were tried on it.
+    # https://github.com/abd-ulbasit/etcd-minus-one/actions/runs/53228048947
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        row: [1, 4, 5, 7]
+        repeat: [1, 2, 3]
+    steps:
+      # "Re-run failed jobs" could put a good folder where a run that went the wrong way was, and
+      # that run would be gone without a trace. So only a first attempt is evidence.
+      - env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: '[ "$ATTEMPT" = 1 ] || { echo "attempt $ATTEMPT of this run: evidence is a first attempt only, start a new run" >&2; exit 1; }'
+      # A normal checkout, so that Go records the commit. .lab/ is ignored by git, so what the runs
+      # download and write does not count as a change.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Its own limit, under that of the job, so that a hang still leaves time for the upload.
+      - id: job
+        timeout-minutes: 55
+        env:
+          ROW: ${{ matrix.row }}
+        run: scripts/cluster-job.sh "$ROW" break twin clean
+      # A step that is ended at its limit prints nothing, so its times are told here.
+      - if: failure() && steps.job.outputs.fits == ''
+        run: |
+          grep -E '^row[1457]-[a-z]+: .* (started|done in [0-9]+s)$' "$RUNNER_TEMP/run.log"
+      # Only what lab/collect.sh accepted is in this folder, also the runs that verdict refused. A job
+      # that did not say that it fits leaves them under a name that the last job does not take.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.run_attempt == 1 }}
+        with:
+          name: ${{ steps.job.outputs.fits == 'true' && 'cluster-runs' || 'not-evidence' }}-${{ matrix.row }}-${{ matrix.repeat }}
+          path: .lab/cluster-runs/
+          include-hidden-files: true # .lab starts with a dot
+          retention-days: 90
+      # The log of a failed run A, steps of the row or judging, if scripts/cluster-job.sh found nothing in
+      # it that may not be published. It goes up by itself, never among the runs.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.run_attempt == 1 }}
+        with:
+          name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-break
+          path: ${{ runner.temp }}/step-logs/break/
+          if-no-files-found: ignore
+          retention-days: 90
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.run_attempt == 1 }}
+        with:
+          name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-twin
+          path: ${{ runner.temp }}/step-logs/twin/
+          if-no-files-found: ignore
+          retention-days: 90
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.run_attempt == 1 }}
+        with:
+          name: step-log-${{ matrix.row }}-${{ matrix.repeat }}-clean
+          path: ${{ runner.temp }}/step-logs/clean/
+          if-no-files-found: ignore
+          retention-days: 90
+
+  agree:
+    needs: run
+    # Also when a run failed: the files say what agree makes of the others.
+    if: ${{ !cancelled() && needs.run.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: '[ "$ATTEMPT" = 1 ] || { echo "attempt $ATTEMPT of this run: evidence is a first attempt only, start a new run" >&2; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cluster-runs-*
+          path: .lab/all/runs
+          merge-multiple: true
+      - run: |
+          lab/fetch.sh rules
+          mkdir -p .lab/all/runs # there is nothing in it when no run left a folder
+          go build -o .lab/bin/ ./cmd/verdict
+      - timeout-minutes: 25
+        run: scripts/agree-cluster.sh .lab/all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: cluster-36-runs
+          path: .lab/all/
+          include-hidden-files: true
+          retention-days: 90
