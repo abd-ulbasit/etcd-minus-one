@@ -102,3 +102,31 @@ func TestAPendingAlertThatCannotFire(t *testing.T) {
 		t.Errorf("got\n%s", section)
 	}
 }
+
+// KubeDeploymentRolloutStuck takes 25 minutes. So it can fire after the restart, and that is a result
+// and no mistake of the list.
+func TestAnAlertOfTheListThatFiresAfterTheRestart(t *testing.T) {
+	made := eventful()
+	made[5].Runs[0].Alerts.Later = []string{"KubeDeploymentRolloutStuck"}
+	if text, err := tableOf(t, made); text == "" || err != nil {
+		t.Errorf("got %v and %d bytes", err, len(text))
+	}
+}
+
+// A first step so long that an alert of the list had the time to fire gives no table. One run is enough.
+func TestAFirstStepThatIsTooLongForTheList(t *testing.T) {
+	for length, want := range map[int64]string{24*60*second - 1: "", 24 * 60 * second: "row 5: the first step of a run took " +
+		"24m0s, and cannot-fire.txt is counted for less than 24m0s"} {
+		made := eventful()
+		run := &made[5].Runs[7]
+		run.Restarts = slices.Clone(run.Restarts)
+		run.Restarts[0].Start = run.LastStart + length
+		text, err := tableOf(t, made)
+		if want == "" && (err != nil || text == "") {
+			t.Errorf("%d: %v", length, err)
+		}
+		if want != "" && (err == nil || text != "" || err.Error() != want) {
+			t.Errorf("%d: got %v and %d bytes", length, err, len(text))
+		}
+	}
+}

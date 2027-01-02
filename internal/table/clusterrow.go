@@ -104,7 +104,7 @@ func alertText(row clusterverdict.Row, alerts alertCounts) string {
 		"kube-state-metrics. At most %d of them can fire in this row before that restart. An alert that is not "+
 		"loaded, or cannot fire, is no witness.\n", alerts.loaded, row.AlertNames, alerts.canFire())
 	text += listed("Alerts that fired before the restart of the API server", row.Alerts.Rows, row.Alerts.Answered)
-	text += listed("Pending at the restart of the API server (pending is not fired)", row.Alerts.Pending,
+	text += listed("Pending in the last reading before the restart of the API server (pending is not fired)", row.Alerts.Pending,
 		row.Alerts.Answered)
 	for _, r := range row.Alerts.Pending {
 		if why := alerts.never[r.Name]; why != "" {

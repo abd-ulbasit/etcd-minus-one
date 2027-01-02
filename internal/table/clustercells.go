@@ -56,17 +56,23 @@ func notAllYes(s clusterverdict.Step) bool {
 	return slices.ContainsFunc(answers(s), func(a string) bool { return a != clusterverdict.Yes })
 }
 
+// firstStep is how long a run looked before the restart of the API server, from its last request or
+// outage. That is what the judge counts too (package clusterverdict, checkLength).
+func firstStep(run clusterverdict.Run) time.Duration {
+	return time.Duration(run.Restarts[0].Start-run.LastStart) * time.Microsecond // agree refuses a run without both
+}
+
 // watchedMinutes is how long the shortest of these runs looked before the restart of the API server,
 // counted from its last request or outage, in whole minutes, rounded down. The table takes the length
 // from the runs: the judge only asks for a least length, and the runs take longer.
 func watchedMinutes(judged ...clusterverdict.Row) int {
-	var each []int64
+	var each []time.Duration
 	for _, row := range judged {
 		for _, run := range row.Runs {
-			each = append(each, run.Restarts[0].Start-run.LastStart) // agree refuses a run without both restarts
+			each = append(each, firstStep(run))
 		}
 	}
-	return int(time.Duration(slices.Min(each)) * time.Microsecond / time.Minute)
+	return int(slices.Min(each) / time.Minute)
 }
 
 // countsFrom is when the time of a step starts: with the end of the last request or outage, and in
@@ -184,7 +190,7 @@ func noticedCell(row clusterverdict.Row) string {
 		said = append(said, "fired, but not counted as noticed: "+strings.Join(fired, ", "))
 	}
 	if waiting := unlike(row.Alerts.Pending); len(waiting) > 0 {
-		said = append(said, "pending at the restart of the API server: "+strings.Join(waiting, ", "))
+		said = append(said, "pending in the last reading before the restart of the API server: "+strings.Join(waiting, ", "))
 	}
 	if lines > 0 {
 		said = append(said, fmt.Sprintf("log lines that only every break wrote: %d", lines))

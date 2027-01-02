@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/abd-ulbasit/etcd-minus-one/internal/clusterverdict"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/noticed"
@@ -75,11 +76,21 @@ func takeOff(counts map[int]alertCounts, loaded []string, list string) error {
 	return nil
 }
 
+// longestStep is how long a first step may take for the list to be true. A rollout that stands still
+// raises KubeDeploymentRolloutStuck after 25 minutes. One minute less, because a step is counted from
+// the end of the last request, and a rollout may stand still from a little before it.
+const longestStep = 24 * time.Minute
+
 // againstTheRuns holds the list against what was seen before the restart of the API server, which is
-// what it speaks of: an alert that fired there can fire.
+// what it speaks of: an alert that fired there can fire. And no run may have looked so long that an
+// alert of the list had the time.
 func againstTheRuns(judged []clusterverdict.Row, counts map[int]alertCounts) error {
 	for _, row := range judged {
 		for _, run := range row.Runs {
+			if took := firstStep(run); took >= longestStep {
+				return fmt.Errorf("row %d: the first step of a run took %s, and cannot-fire.txt is counted for less "+
+					"than %s", row.Row, took, longestStep)
+			}
 			for _, name := range slices.Concat(run.Alerts.Fired, run.Alerts.Unanswered) {
 				if counts[row.Row].never[name] != "" {
 					return fmt.Errorf("row %d: an alert fired that cannot-fire.txt says cannot fire there", row.Row)

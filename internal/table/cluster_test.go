@@ -79,7 +79,8 @@ func TestWhatTheOtherRowsSay(t *testing.T) {
 			"Alerts after a restart: 8 of 9 runs had data there (breaks 3 of 3, twins 3 of 3, clean runs 2 of 3); " +
 				"what is not listed is not known.\n",
 			"Alerts that fired before the restart of the API server: none was seen, but not every run had data.\n",
-			"Pending at the restart of the API server (pending is not fired): none was seen, but not every run had data.\n",
+			"Pending in the last reading before the restart of the API server (pending is not fired): none was seen, " +
+				"but not every run had data.\n",
 			"Alerts that fired after a restart: none was seen, but not every run had data.\n",
 			"| no rollout | keep: Running, runs on the node | none |",
 			"No counter and no log line was in more of the breaks than of the twins and than of the clean runs.\n"},
@@ -226,6 +227,13 @@ func TestTheShortLineNamesWhatDoesNotCount(t *testing.T) {
 		"gave an answer); fired, but not counted as noticed: MadeHalf"
 	if got := noticedCell(row); got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+	// It fired in a run without an answer, which is no count. It did fire, so it is named.
+	row.Alerts.Answered = noticed.PerVariant{3, 2, 3}
+	row.Alerts.Rows = []noticed.AlertRow{{Name: "MadeUnanswered", Unanswered: noticed.PerVariant{0, 1, 0},
+		Answered: row.Alerts.Answered}}
+	if got := noticedCell(row); !strings.HasSuffix(got, "; fired, but not counted as noticed: MadeUnanswered") {
+		t.Errorf("got %q", got)
 	}
 }
 

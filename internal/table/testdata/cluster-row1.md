@@ -56,7 +56,7 @@ Alerts that fired before the restart of the API server:
 alert MadeFired: noticed: 3 of 3 breaks, 0 of 3 twins, 0 of 3 clean runs
 ~~~
 
-Pending at the restart of the API server (pending is not fired):
+Pending in the last reading before the restart of the API server (pending is not fired):
 
 ~~~text
 alert MadeWaiting, pending before the restart, not counted: 1 of 3 breaks, 0 of 3 twins, 0 of 3 clean runs
