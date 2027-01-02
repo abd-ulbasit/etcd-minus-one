@@ -262,6 +262,16 @@ for way in DEFAULT IGNORE; do
   unread_start "$way"
   unread_stop "$way"
 done
+# A docker that warns at each call. Its client is a Go program, which dies of SIGPIPE at a message on
+# stderr that nobody reads, also where SIGPIPE was ignored: a clean-up must not lose its work to that.
+mkdir -p "$T/warns"
+# shellcheck disable=SC2016 # that is perl
+printf '#!/bin/bash\n%s || exit 141\nexec "%s" "$@"\n' \
+  "/usr/bin/perl -e '\$SIG{PIPE} = q(DEFAULT); \$| = 1; print STDERR qq(WARNING\\n)'" "$T/stand/docker" >"$T/warns/docker"
+chmod +x "$T/warns/docker"
+for way in DEFAULT IGNORE; do
+  (PATH=$T/warns:$PATH && unread_stop "$way" && unread_ends_clean "$way" && echo "a docker that warns, $way: all gone")
+done
 # planted_unread WAY SED [CHECK] [TEXT]: with that change in alerts.sh, the check of WAY fails.
 planted_unread() {
   cp "$alerts" "$T/whole"
