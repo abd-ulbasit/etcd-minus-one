@@ -97,11 +97,11 @@ two() {
     [[ $(gzip -dc "$dir/b/minus.jsonl.gz") == *'"part":"B"'* ]] || bad "$tag: b/ does not have the log of run B"
     grep -q "^runid $tag $id$" "$W/calls" || bad "$tag: up.sh did not get the run ID $id"
   done
-  said "about 33 minutes"
+  said "about 37 minutes"
   silent "SECRET"
   silent "does not count"
   silent "no clean commit"
-  [ "$(awk '$1 == "minutes" { print $3 }' "$W/calls" | sort -u)" = 20,5,5 ] || bad "a full run has other lengths"
+  [ "$(awk '$1 == "minutes" { print $3 }' "$W/calls" | sort -u)" = 22,5,5 ] || bad "a full run has other lengths"
   awk '$1 == "port" { print $3 }' "$W/calls" | sort -n | awk 'NR > 1 && $1 - p < 4 { exit 1 } { p = $1 }' ||
     bad "two runs do not have four ports each"
   [ -z "$(find "$TREE/.lab" -name 'cluster-r4-*' -o -name 'ca-*' -o -name 'cluster-bin.*')" ] ||
@@ -127,7 +127,7 @@ dirty
 
 ends 0 CLUSTER_QUICK=1 "$run" 4:clean
 said "does not count"
-said "about 15 minutes"
+said "about 17 minutes"
 grep -q "^minutes 4:clean 4,4,4$" "$W/calls" || bad "a quick run does not have 4 minutes for each step"
 
 # --- the flags of all four rows, in both runs ---
