@@ -115,7 +115,10 @@ func (w *world) held(p rollout, first, second int64) {
 	w.message(record.DirRequest, p.held, func(m *record.Message) { m.Did, m.TOut = did, at(p.release) })
 }
 
-var ghostPod = object{record.ResourcePods, "ghost"}
+var (
+	ghostPod = object{record.ResourcePods, "ghost"}
+	countMap = object{record.ResourceConfigMaps, "count"}
+)
 
 // round is one round at t: ghost runs and is Ready, and the API server is at this attempt.
 func (w *world) round(t float64, attempt int64) {
@@ -129,8 +132,14 @@ func (w *world) round(t float64, attempt int64) {
 			Programs: &record.Programs{APIServer: record.StaticPod{Attempt: attempt, Start: at(0)}}}})
 }
 
-// row7: etcd stops from 10 to 12 and from 30 to 32, and our restart of the API server is at 50.
+// row7: count is created at 6 and updated 5 times from 12.5 on. ghost is created at 15.
 func row7(variant fired.Variant) (*world, fired.Report) {
+	return row7Count(variant, 6, 12.5, 13, 13.5, 14, 14.5)
+}
+
+// row7Count: etcd stops from 10 to 12 and from 30 to 32, and our restart of the API server is at 50.
+// count is created and updated at these times, which go up.
+func row7Count(variant fired.Variant, createdAt float64, updatedAt ...float64) (*world, fired.Report) {
 	w := newWorld()
 	row := rowOf(7)
 	whats := map[fired.Variant][]string{fired.Break: row.BreakOutages, fired.Twin: row.TwinOutages}[variant]
@@ -139,6 +148,17 @@ func row7(variant fired.Variant) (*world, fired.Report) {
 		w.Cluster.Lines = append(w.Cluster.Lines, record.Outage{What: what, Start: at(start), Ready: at(start + 2)})
 	}
 	w.round(5, 0)
+	w.ours(verbCreate, countMap, 20, createdAt)
+	for i, t := range updatedAt {
+		revision := int64(21 + i)
+		if t > 15 {
+			revision += 10 // after ghost, whose revision is 30
+		}
+		if t < createdAt {
+			revision -= 6 // before count, whose revision is 20
+		}
+		w.ours(verbPatch, countMap, revision, t)
+	}
 	w.ours(verbCreate, ghostPod, 30, 15)
 	w.round(20, 0)
 	w.round(40, 0)
