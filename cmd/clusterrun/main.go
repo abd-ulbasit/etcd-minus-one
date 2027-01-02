@@ -54,7 +54,7 @@ func parse(args []string, out io.Writer) (setup, error) {
 	text(&kubeconfig, "kubeconfig", "of an administrator (default /etc/kubernetes/admin.conf)")
 	text(&s.config.Prometheus, "prometheus", "where Prometheus answers, as http://host:port")
 	text(&rules, "rules", "the rules file that Prometheus has to have loaded")
-	text(&minutes, "minutes", "length of the three steps of healing (default 20,5,5)")
+	text(&minutes, "minutes", "length of the three steps of healing (default 22,5,5)")
 	if err := f.Parse(args); err != nil {
 		return s, err
 	}
@@ -106,11 +106,11 @@ func rowOf(value string) (rows.ClusterRow, error) {
 func lengthsOf(value string) (clusterrun.Lengths, error) {
 	var l clusterrun.Lengths
 	if value == "" {
-		value = "20,5,5"
+		return clusterrun.Full, nil
 	}
 	each := strings.Split(value, ",")
 	if len(each) != 3 {
-		return l, fmt.Errorf("-minutes %s: want three numbers, as 20,5,5", value)
+		return l, fmt.Errorf("-minutes %s: want three numbers, as 22,5,5", value)
 	}
 	for i, into := range []*time.Duration{&l.First, &l.AfterAPIServer, &l.AfterKubelet} {
 		n, err := strconv.Atoi(each[i])
