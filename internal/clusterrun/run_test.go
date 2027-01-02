@@ -4,6 +4,7 @@ package clusterrun
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -19,7 +20,13 @@ import (
 // hurried sleeps 20 times as long as asked, for runs in which only the end matters. A round is
 // real requests and processes, so fewer of them is faster.
 func hurried(f *fakeNode, c Config) Config {
-	c.Sleep = func(ctx context.Context, d time.Duration) error { return f.sleep(ctx, 20*d) }
+	// A wait that has lost its limit would go on for ever here, and a test that hangs names nothing.
+	c.Sleep = func(ctx context.Context, d time.Duration) error {
+		if f.time() > epoch+(2*time.Hour).Microseconds() {
+			return errors.New("the client still waits after 2 hours of the fake")
+		}
+		return f.sleep(ctx, 20*d)
+	}
 	return c
 }
 
