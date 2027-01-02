@@ -21,11 +21,14 @@ import (
 
 // The client is asked for exactly what the judge wants, so a wait counted from an earlier moment
 // than the judge's makes a run that is too short. With the default, which is longer, it would not.
+// Side by side, because the mutation tests run this again for every line they change.
 func TestTheJudgeFindsEveryRunLongEnough(t *testing.T) {
+	t.Parallel()
 	least := Lengths{agree.Watched, 5 * time.Minute, 5 * time.Minute}
 	for _, row := range rows.Cluster() {
 		for _, variant := range []string{Break, Twin, Clean} {
 			t.Run(fmt.Sprintf("row %d %s", row.Number, variant), func(t *testing.T) {
+				t.Parallel()
 				judgeTheLength(t, row, variant, least)
 			})
 		}
