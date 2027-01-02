@@ -69,13 +69,21 @@ func FuzzReadServices(f *testing.F) {
 func FuzzReadAnswers(f *testing.F) {
 	f.Add([]byte(`{"kind":"PodList","metadata":{},"items":[{"metadata":{"name":"a","uid":"u","resourceVersion":"1","annotations":{"em1/w1":""}},"status":{"phase":"Running"}}]}`))
 	f.Add([]byte(`{"kind":"ConfigMapList","items":[{"metadata":{"name":"ghost","uid":"u","resourceVersion":"1"}}]}`))
+	f.Add([]byte(`{"kind":"StatefulSetList","items":[{"metadata":{"name":"web","uid":"u","resourceVersion":"1","generation":1},"spec":{"replicas":1,"template":{"metadata":{"annotations":{"em1/template":"w1"}}}},"status":{"replicas":1}}]}`))
 	f.Fuzz(func(t *testing.T, body []byte) {
+		if sets, err := readObjects(body, record.ResourceStatefulSets, "web"); err == nil {
+			mustBeWritten(t, func(r *record.Round) {
+				r.After.Objects = record.ObjectList{Resource: record.ResourceStatefulSets, Asked: r.After.Objects.Asked, Items: sets}
+				r.Before.Objects.Resource = record.ResourceStatefulSets
+				r.Gets = record.Gets{{Resource: record.ResourceStatefulSets, Name: "web", Asked: r.Gets[0].Asked, Found: new(bool)}}
+			})
+		}
 		if pods, err := readPods(body); err == nil {
 			mustBeWritten(t, func(r *record.Round) {
 				r.After.Pods.Items = pods
 			})
 		}
-		if objects, err := readObjects(body, "ghost"); err == nil {
+		if objects, err := readObjects(body, record.ResourceConfigMaps, "ghost"); err == nil {
 			mustBeWritten(t, func(r *record.Round) { r.After.Objects.Items = objects })
 		}
 	})

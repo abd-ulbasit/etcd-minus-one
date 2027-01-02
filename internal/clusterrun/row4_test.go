@@ -9,10 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abd-ulbasit/etcd-minus-one/internal/cluster"
-	"github.com/abd-ulbasit/etcd-minus-one/internal/questions"
 	"github.com/abd-ulbasit/etcd-minus-one/internal/record"
-	"github.com/abd-ulbasit/etcd-minus-one/internal/rows"
 )
 
 var quick = Lengths{4 * time.Minute, 4 * time.Minute, 4 * time.Minute}
@@ -33,25 +30,7 @@ type played struct {
 
 func playRow4(t *testing.T) (*fakeNode, played) {
 	t.Helper()
-	f, c := whole(t)
-	if err := play(c); err != nil {
-		t.Fatal(err)
-	}
-	file, err := record.ReadCluster(filepath.Join(c.Dir, "cluster.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := played{file: file, log: f.log(), dir: c.Dir}
-	for _, line := range file.Lines {
-		switch l := line.(type) {
-		case record.Request:
-			p.requests = append(p.requests, l)
-		case record.Round:
-			p.rounds = append(p.rounds, l)
-		case record.Step:
-			p.steps = append(p.steps, l)
-		}
-	}
+	f, _, p := playRow(t, 4, nil)
 	return f, p
 }
 
@@ -208,16 +187,5 @@ func checkJudged(t *testing.T, p played) {
 	if last := p.rounds[len(p.rounds)-1]; end.Name != "end" || end.Start < last.End {
 		t.Errorf("the last write %+v, the last round ended at %d", end, last.End)
 	}
-	var writes []cluster.Write
-	for _, q := range p.requests {
-		writes = append(writes, cluster.Write{Resource: q.Resource, Name: q.Name, Version: q.Version, Asked: q.Start, Confirmed: q.End})
-	}
-	row, _ := rows.ClusterByNumber(4)
-	for i, step := range cluster.Judge(p.file, writes, row).Steps {
-		for _, r := range []questions.Result{step.Confirmed, step.Runs, step.Agrees} {
-			if r.Verdict != questions.Yes {
-				t.Errorf("step %d: %+v", i+1, r)
-			}
-		}
-	}
+	judgedAllYes(t, 4, 0, &controller{}, p)
 }

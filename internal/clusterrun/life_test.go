@@ -33,7 +33,8 @@ type life struct {
 	failMetrics func(read int) bool
 	reads       []int64 // when /metrics was read
 	restarted   bool    // the kubelet was restarted
-	refused     string  // the create of this name is answered with an error
+	apps        *controller
+	refused     string // the create of this name is answered with an error
 }
 
 func (f *fakeNode) time() int64 {
@@ -59,6 +60,8 @@ func (f *fakeNode) live(what string, w http.ResponseWriter, r *http.Request) boo
 		return true
 	}
 	switch {
+	case strings.HasPrefix(r.URL.Path, appsPath):
+		f.life.apps.serve(w, r)
 	case r.URL.Path == "/healthz":
 		f.healthz(w)
 	case r.URL.Path == "/metrics":

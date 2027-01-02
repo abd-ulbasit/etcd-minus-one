@@ -69,7 +69,7 @@ type Client struct {
 
 // New takes the certificates. It does not call the server.
 func New(c Config) (*Client, error) {
-	if c.Row.Number != 4 {
+	if !built(c.Row.Number) {
 		return nil, fmt.Errorf("making a client: row %d is not built yet", c.Row.Number)
 	}
 	roots := x509.NewCertPool()
@@ -125,7 +125,7 @@ func (c *Client) ask(ctx context.Context, method, path string, body []byte) ([]b
 		return nil, err
 	}
 	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Content-Type", contentType(method))
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
@@ -144,6 +144,14 @@ func (c *Client) ask(ctx context.Context, method, path string, body []byte) ([]b
 		return nil, refusal(response.StatusCode, answer)
 	}
 	return answer, nil
+}
+
+// contentType says what a body is: a PATCH of ours is a merge patch.
+func contentType(method string) string {
+	if method == http.MethodPatch {
+		return "application/merge-patch+json"
+	}
+	return "application/json"
 }
 
 // refusal is an answer that is not a success, as an error.
