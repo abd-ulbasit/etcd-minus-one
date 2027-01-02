@@ -28,6 +28,7 @@ import (
 const usage = `usage: verdict run [-o FILE] DIR
        verdict agree [-rules DIR] [-o FILE] [ROW] DIR...
        verdict table -rules DIR -o FILE DIR...
+       verdict cluster-table -rules DIR -loaded FILE -o FILE DIR...
        verdict stop-rule DIR...
 
 ROW is the number of a row. Without it the folders are those of row 1.
@@ -37,6 +38,9 @@ A folder whose want.json says "cluster" is of a whole cluster. Its verdict is JS
 and that of a row needs -rules too: the folder of the pinned chart that lab/fetch.sh rules makes,
 not lab/cluster.
 table and stop-rule take the folders of all nine rows. table replaces FILE.
+cluster-table takes the 36 folders of the four rows of a cluster and replaces FILE, which must be
+new or hold this table, so never that of "table". -loaded is the file of the alert rules that a
+cluster loads, lab/cluster/rules.yaml.
 `
 
 // verdict does what the arguments say and returns the exit code.
@@ -44,6 +48,8 @@ func verdict(args []string, out, stderr io.Writer) int {
 	switch {
 	case len(args) > 0 && args[0] == "table":
 		return writeTable(table.Read, args[1:], stderr)
+	case len(args) > 0 && args[0] == "cluster-table":
+		return writeClusterTable(table.Cluster, args[1:], stderr)
 	case len(args) > 0 && args[0] == "stop-rule":
 		return stopRule(table.Read, args[1:], out, stderr)
 	case len(args) > 0 && args[0] == "run":

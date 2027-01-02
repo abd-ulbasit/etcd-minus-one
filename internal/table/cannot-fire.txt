@@ -1,0 +1,26 @@
+# Alerts of lab/cluster/rules.yaml that can not fire in the cluster of a run before the restart of the
+# API server: one control-plane node with the system's Deployments and DaemonSets, and the objects of
+# the row (docs/milestones/3.md). Counted for a first step of 22 minutes, from the last request or
+# outage to that restart. An alert that waits longer than that is on the list.
+# The second table counts from this list and from lab/cluster/rules.yaml. An alert that is not here
+# is not said to be able to fire: "at most" is all that the counts say.
+#
+# ALERT ROWS REASON. ROWS is "all", or the rows in which it can not fire.
+KubeJobNotCompleted all no Job
+KubeJobFailed all no Job
+KubeHpaReplicasMismatch all no HorizontalPodAutoscaler
+KubeHpaMaxedOut all no HorizontalPodAutoscaler
+KubePdbNotEnoughHealthyPods all no PodDisruptionBudget
+KubePersistentVolumeErrors all no PersistentVolume
+KubeCPUQuotaOvercommit all no ResourceQuota
+KubeMemoryQuotaOvercommit all no ResourceQuota
+KubeQuotaAlmostFull all no ResourceQuota
+KubeQuotaFullyUsed all no ResourceQuota
+KubeQuotaExceeded all no ResourceQuota
+KubeStateMetricsShardingMismatch all one kube-state-metrics
+KubeStateMetricsShardsMissing all one kube-state-metrics
+KubeContainerWaiting all it waits 1 hour, longer than a run
+KubeDeploymentRolloutStuck all a rollout must stand still for 10 minutes, and then it waits 15: 25 minutes are more than the first step takes
+KubeStatefulSetReplicasMismatch 4,5,7 no StatefulSet
+KubeStatefulSetGenerationMismatch 4,5,7 no StatefulSet
+KubeStatefulSetUpdateNotRolledOut 4,5,7 no StatefulSet
