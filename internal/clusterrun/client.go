@@ -88,8 +88,8 @@ func New(c Config) (*Client, error) {
 		return nil, fmt.Errorf("making a client: reading our certificate and key: %w", err)
 	}
 	// Our requests follow one another, but for the two patches of row 5, so a connection is used
-	// again. A new one for each was thousands a run. When the server has closed the one we reuse, net/http sends a GET again by
-	// itself. The times of a request are around that too.
+	// again. A new one for each was thousands a run. When the server has closed the one we reuse,
+	// net/http sends a GET again by itself. The times of a request are around that too.
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{admin}}}
 	// A redirect would be a second request that the file does not show.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
