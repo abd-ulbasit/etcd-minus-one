@@ -252,7 +252,7 @@ unread_start() { # DEFAULT or IGNORE
 # A stop whose last line nobody reads has done its work, and says so by its status.
 unread_stop() { # DEFAULT or IGNORE
   local got=0
-  "$alerts" start q >/dev/null
+  "$alerts" start q >/dev/null || bad "the start before the stop failed" # "&&" below turns set -e off
   unread "$1" stop || got=$?
   nothing_of_q
   [ "$got" -eq 0 ] || bad "a stop whose last line nobody read ended with $got"
