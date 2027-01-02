@@ -72,6 +72,18 @@ rows: ## any rows, 20 minutes: make rows ROWS="2 5". Break, twin and clean: 3 AP
 rows-quick: ## any rows, 2 minutes: make rows-quick ROWS="2 5". Break and twin: 2 API servers a row
 	@ROWS_QUICK=1 ROWS_MINUTES=2 lab/rows.sh $(foreach r,$(ROWS),$(r):break $(r):twin)
 
+# Break, then twin: a laptop has room for one cluster. A run that a signal ended stops the second.
+cluster: ## a row in a whole cluster: make cluster ROW=4. About 70 minutes
+	@$(call both,)
+
+cluster-quick: ## the same with 4 minutes for each step, which does not count: make cluster-quick ROW=4
+	@$(call both,1)
+
+both = [ -n "$(ROW)" ] || { echo 'say which row: make $@ ROW=4' >&2; exit 2; }; failed=0; \
+	for variant in break twin; do \
+	  CLUSTER_QUICK=$(1) lab/cluster/run.sh "$(ROW):$$variant" || { failed=$$?; [ $$failed -lt 129 ] || exit $$failed; }; \
+	done; exit $$failed
+
 contract: ## rewrite contract/requests.txt on purpose
 	lab/baseline.sh write
 
@@ -81,4 +93,4 @@ specs: ## check the model (needs Java 21 and Node 22, or newer)
 clean: ## delete downloads and run files
 	rm -rf .lab
 
-.PHONY: help table rows rows-quick evidence check fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test shellcheck check-text mutants baseline contract specs clean
+.PHONY: help table rows rows-quick cluster cluster-quick evidence check fmt vet test coverage-test affected-test tested-tree-test short-runs-test held-test scrub-test shellcheck check-text mutants baseline contract specs clean
