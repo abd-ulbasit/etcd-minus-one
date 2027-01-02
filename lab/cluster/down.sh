@@ -9,6 +9,7 @@
 # containers, or cut off the log of minus and let that pass.
 set -euo pipefail
 trap '' HUP INT QUIT TERM # half a removal would leave a cluster
+trap '' PIPE              # and a message that nobody can read must not end it
 [ $# -eq 1 ] || { echo "usage: lab/cluster/down.sh NAME" >&2; exit 2; }
 # shellcheck source=lab/cluster/common.sh
 source "$(dirname "$0")/common.sh" "$1"
@@ -59,11 +60,11 @@ status=0
 # A node that is there is judged, with its log or without. With no node and no minus.jsonl, nothing was
 # ever started.
 if { [ -n "$mine" ] || [ -f "$NODEDIR/minus.jsonl" ]; } && ! { [ -f "$stopped" ] && ended; }; then
-  echo "down.sh: $why" >&2
+  say "down.sh: $why"
   status=1
 fi
 remove_ours || fail "could not remove the cluster $CLUSTER: try again"
 rm -rf "${KUBECONFIG:?}" "${KUBECACHEDIR:?}" "${LOCK:?}"
 [ -z "$other" ] || fail "a container of a cluster $CLUSTER is there that this folder did not make: left alone"
-echo "down: no cluster $CLUSTER of this folder is left"
+echo "down: no cluster $CLUSTER of this folder is left" || true # the status is about the run
 exit "$status"

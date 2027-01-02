@@ -54,6 +54,7 @@ case $1 in
         for f in "$CL"/later-*; do [ ! -e "$f" ] || mv "$f" "$CL/fail-${f##*/later-}"; done ;;
       *" journalctl "*) echo "the journal of the node" ;;
       *condition=Ready*) [ ! -e "$CL/slow" ] || { : >"$CL/at-$n"; exec /bin/sleep 60; } ;; # the signal ends it
+      *"delete configmap"*) [ -z "${LEAVES:-}" ] || "$LEAVES" ;; # see unread
       *"create configmap"*) echo "\"op\":\"put\",\"key\":\"/registry/configmaps/default/$last\"" >>"$node/minus.jsonl" ;;
       # With "hold" the stop of minus takes until "go", and minus ends well only if a program that
       # down.sh has started ignores each stop signal: bash 5 ignores SIGQUIT by itself, its programs
@@ -171,6 +172,15 @@ never_answers() {
   to_etcd minus kube-apiserver
   exits 1 "could not remove the cluster em1-m: run" up_q m
   [ -e "$CL/em1-m" ] && [ -e "$TREE/.lab/cluster-m.lock" ] || bad "the cluster or the lock of m is gone"
+  no_daemon_left
+  broken cluster/common.sh 's/ASK_SECONDS=0 ask containers >.dev.null || true; //' "does not say: Cannot connect" no_daemon_left
+}
+# no_daemon_left: remove_ours gives up because Docker is down, and says so.
+no_daemon_left() {
+  made_up g
+  : >"$CL/nodaemon"
+  REMOVE_SECONDS=0 exits 1 "Cannot connect to the Docker daemon" removing g
+  rm "$CL/nodaemon"
 }
 # without_retries: failed_twice fails if "ask" gives up at once, if a failed "inspect" reads as "not
 # ours", or if remove_ours gives up at a failed look.
@@ -226,7 +236,7 @@ quick_cluster() {
   cluster_stands
   set -m # or the groups, and all that they start, would ignore SIGINT and SIGQUIT
   for group in the_ordinary_run docker_that_fails never_answers two_signals down_group \
-    signals_at_cleanup signals_elsewhere down_judges asks_briefly looks_in_a_row; do
+    signals_at_cleanup signals_elsewhere down_judges asks_briefly looks_in_a_row unread_group; do
     (T=$T/$group; mkdir -p "$T"; world; "$group") &
     pids+=($!)
   done
