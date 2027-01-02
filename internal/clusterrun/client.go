@@ -39,6 +39,9 @@ type Config struct {
 	Now           func() int64    // record.Clock.Now, or a clock of a test
 	Out           *record.Writer
 
+	// Where Prometheus answers, as http://host:port.
+	Prometheus string
+
 	// What only a whole run needs. Record sets Out, Metrics and RunID.
 	Metrics *record.Writer
 	RunID   string
@@ -65,6 +68,9 @@ type Client struct {
 	scraped       int64             // when /metrics was last read
 	metricsFailed error             // of the last read, nil after a good one
 	metricsLost   error             // the read before the stop of the API server failed
+
+	prom        *http.Client
+	promTimeout time.Duration // of one question to Prometheus
 }
 
 // New takes the certificates. It does not call the server.
