@@ -166,6 +166,7 @@ func checkReadyWaitsFor(t *testing.T, late string) {
 // says the log on standard error.
 func TestStopAndLogsWithAProgram(t *testing.T) {
 	f, c := restarting(t)
+	f.programs()
 	c.config.Execute = execute
 	ctx := context.Background()
 	old, _, err := c.restartAPIServer(ctx)

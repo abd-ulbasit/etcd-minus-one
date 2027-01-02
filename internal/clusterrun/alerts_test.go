@@ -355,6 +355,7 @@ func TestWhatIsPlanted(t *testing.T) {
 		"the counters refused":   {func(p *fakeProm, _ int64) { p.refuse = "/metrics" }, all, "the counters"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel() // each plant has a node and a Prometheus of its own
 			h := hear(t, c.plant)
 			h.covered(t)
 			if c.check != nil {

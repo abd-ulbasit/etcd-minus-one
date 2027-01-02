@@ -76,18 +76,27 @@ func newFakeWith(t *testing.T, tls bool) *fakeNode {
 	}
 	t.Cleanup(func() { f.server.CloseClientConnections(); f.server.Close() })
 	f.pki = certificates(t, f.server)
-	bin := t.TempDir()
-	for name, script := range map[string]string{"crictl": fakeCrictl, "systemctl": fakeSystemctl} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	// Only a client of the TLS fake runs programs: the others have Execute.
+	if tls {
+		f.programs()
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKE", f.dir)
 	f.containers()
 	f.sandboxes()
 	f.services("active", "active")
 	return f
+}
+
+// programs puts a crictl and a systemctl of the fake on the PATH. A test that does this cannot run
+// beside others, as it sets the environment of the whole package.
+func (f *fakeNode) programs() {
+	bin := f.t.TempDir()
+	for name, script := range map[string]string{"crictl": fakeCrictl, "systemctl": fakeSystemctl} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	f.t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	f.t.Setenv("FAKE", f.dir)
 }
 
 // client is a client of the fake for row 4, with the real clock.
