@@ -6,6 +6,7 @@ package clusterrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -69,6 +70,10 @@ func (c *Client) missing(ctx context.Context) []string {
 // question that fails is in the readings as no data and does not end the run. The error is only that
 // of the file or of ctx.
 func (c *Client) readAlerts(ctx context.Context) error {
+	if c.askedTo == 0 {
+		// From 1970 on there are millions of readings.
+		return errors.New("reading the alerts: the row never waited for Prometheus")
+	}
 	w := window{from: c.askedTo, to: c.config.Now() - settle.Microseconds(), want: c.config.Rules, stops: c.stops}
 	if w.to <= w.from {
 		return ctx.Err()

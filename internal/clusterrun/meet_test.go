@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,48 @@ func TestEveryRowReadsItsAlerts(t *testing.T) {
 				t.Errorf("the last reading at %d, the last round at %d", last, end)
 			}
 		})
+	}
+}
+
+// The alerts are told of a stop of etcd as the file has it. A longer one would hide a real hole.
+func TestTheAlertsAreToldOfEachStop(t *testing.T) {
+	f, c := restarting(t)
+	f.addPod(ghost)
+	run := c.config.Execute
+	c.config.Execute = func(ctx context.Context, out, said io.Writer, name string, args ...string) error {
+		if name != "bash" {
+			return run(ctx, out, said, name, args...)
+		}
+		return f.sleep(ctx, 50*time.Second)
+	}
+	for _, what := range []string{record.WhatCopy, record.WhatPutBackOld} {
+		if err := c.stopEtcd(context.Background(), what); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.config.Out.End(); err != nil {
+		t.Fatal(err)
+	}
+	file, err := record.ReadCluster(f.out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []stop
+	for _, line := range file.Lines {
+		if o, ok := line.(record.Outage); ok {
+			want = append(want, stop{start: o.Start, end: o.Ready})
+		}
+	}
+	if len(want) != 2 || !slices.Equal(c.stops, want) {
+		t.Errorf("the alerts are told of %+v, and the file has %+v", c.stops, want)
+	}
+}
+
+// A row that never waited for Prometheus has no start of the time that is read.
+func TestNoReadingsWithoutTheWait(t *testing.T) {
+	_, c := restarting(t)
+	if err := c.readAlerts(context.Background()); err == nil || !strings.Contains(err.Error(), "never waited") {
+		t.Errorf("error %v", err)
 	}
 }
 
