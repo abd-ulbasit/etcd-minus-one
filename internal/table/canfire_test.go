@@ -27,6 +27,10 @@ func TestHowManyAlertsCanFire(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
+	// The shortest line that says everything: a reason of one word.
+	if err := takeOff(map[int]alertCounts{4: {1, map[string]string{}}}, []string{"A"}, "A all x"); err != nil {
+		t.Errorf("three fields: %v", err)
+	}
 	empty := wantFolder(t, "")
 	if _, err := countCanFire(empty+"/want.json", []int{1}); err == nil {
 		t.Error("a file without a rule: no error")
@@ -98,7 +102,8 @@ func TestAPendingAlertThatCannotFire(t *testing.T) {
 	}
 	section := sectionOf(t, text, "7")
 	if !strings.Contains(section, "\nKubeContainerWaiting cannot fire in this row before that restart, however long "+
-		"it is pending: it waits 1 hour, longer than a run.\n") || strings.Contains(section, "KubePodNotReady cannot fire") {
+		"it is pending: it waits 1 hour, longer than a run.\n") || strings.Contains(section, "KubePodNotReady cannot fire") ||
+		!strings.Contains(section, "\nWho noticed: ") {
 		t.Errorf("got\n%s", section)
 	}
 }

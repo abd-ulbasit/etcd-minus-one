@@ -172,6 +172,30 @@ func TestTheFoldersOfTheSecondTable(t *testing.T) {
 	}
 }
 
+// Every folder that is of no row is named, not only the first.
+func TestEveryFolderOfNoRowIsNamed(t *testing.T) {
+	first, second := wantFolder(t, `{"row": 2, "cluster": true}`), wantFolder(t, `{"row": 3, "cluster": true}`)
+	_, err := Cluster([]string{first, second}, "", loadedRules)
+	if err == nil || !strings.Contains(err.Error(), first+": want.json") || !strings.Contains(err.Error(), second+": want.json") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// "None" says that every run had data. With a row in it, a list is shown, whatever the other runs had.
+func TestAListOfAlertsWithAndWithoutData(t *testing.T) {
+	all, some := noticed.PerVariant{3, 3, 3}, noticed.PerVariant{3, 2, 3}
+	one := []noticed.AlertRow{{Name: "Made", Runs: noticed.PerVariant{1, 0, 0}, Answered: some}}
+	for want, got := range map[string]string{
+		"\nH: none.\n": listed("H", nil, all),
+		"\nH: none was seen, but not every run had data.\n": listed("H", nil, some),
+		"\nH:\n\n" + block([]string{one[0].String()}):       listed("H", one, some),
+	} {
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
 // Cluster asks the judge of the runs. Folders with nothing but want.json are refused by it.
 func TestTheSecondTableAsksTheJudge(t *testing.T) {
 	text, err := Cluster(runDirs(t, eventful()), "no-such-rules", loadedRules)
