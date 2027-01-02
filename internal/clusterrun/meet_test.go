@@ -51,6 +51,7 @@ func TestEveryRowReadsItsAlerts(t *testing.T) {
 	}{"row 1": {row: 1}, "row 4": {row: 4}, "row 5": {row: 5}, "row 7, break": {7, Break},
 		"row 7, twin": {7, Twin}, "row 7, clean": {7, Clean}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel() // each row has a node and a Prometheus of its own
 			_, _, p := playRowWith(t, c.row, func(f *fakeNode, _ *controller, config *Config) {
 				config.Variant, config.EtcdScript = c.variant, "etcd.sh"
 				stopping(t, f, config)
